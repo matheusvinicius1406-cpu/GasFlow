@@ -1,3 +1,4 @@
+// @ts-nocheck
 "use strict";
 /**
  * WhatsAppBridge — roda o serviço whatsapp/ como subprocesso e fala REST

@@ -1,3 +1,4 @@
+// @ts-nocheck
 "use strict";
 /**
  * Serviço de IA local (Ollama) — extração multimodal de pedidos.

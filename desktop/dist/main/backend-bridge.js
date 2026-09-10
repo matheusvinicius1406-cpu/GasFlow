@@ -1,3 +1,4 @@
+// @ts-nocheck
 "use strict";
 /**
  * BackendBridge — roda o backend FastAPI como subprocesso (uvicorn).

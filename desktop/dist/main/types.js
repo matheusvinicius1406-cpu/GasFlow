@@ -1,3 +1,4 @@
+// @ts-nocheck
 "use strict";
 /**
  * Tipos compartilhados do main process — espelham os contratos do agente

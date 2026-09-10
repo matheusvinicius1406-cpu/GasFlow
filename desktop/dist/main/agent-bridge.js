@@ -1,3 +1,4 @@
+// @ts-nocheck
 "use strict";
 /**
  * AgentBridge — roda o agente de integração como subprocesso (`node agent/dist/index.js --ipc`)

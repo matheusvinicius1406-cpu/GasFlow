@@ -1,3 +1,4 @@
+// @ts-nocheck
 "use strict";
 /**
  * Cliente HTTP para o backend GasFlow — mesmos endpoints do agente

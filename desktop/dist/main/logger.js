@@ -1,3 +1,4 @@
+// @ts-nocheck
 "use strict";
 /**
  * Logger do main process: escreve em electron-log (arquivo em userData) e
