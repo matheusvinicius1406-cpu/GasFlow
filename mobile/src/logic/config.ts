@@ -8,6 +8,8 @@
  * Módulo puro com override injetável — testável via node --test.
  */
 
+import { APP_VERSION } from "../generated/version.ts";
+
 export interface ConnectionConfig {
   lanBaseUrl: string;
   cloudBaseUrl: string;
@@ -50,10 +52,14 @@ export function getConnectionTargets(): {
 }
 
 /**
- * Retorna a versao atual do app (do build.gradle via React NativeDeviceInfo ou fallback).
- * No Android real, estoaria em buildConfig; para MVP, hardcoded + override possivel.
+ * Versao atual do app.
+ *
+ * Fonte unica: `mobile/version.json`, sincronizada para
+ * `src/generated/version.ts` por `npm run version:sync`. O Gradle le o mesmo
+ * JSON no build, entao `versionName` exibido e `versionName` do APK nao
+ * divergem. `setAppVersion` continua existindo apenas como override de teste.
  */
-let _appVersion = "1.2.1";
+let _appVersion: string = APP_VERSION.versionName;
 export function getCurrentAppVersion(): string {
   return _appVersion;
 }

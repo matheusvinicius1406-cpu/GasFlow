@@ -9,3 +9,5 @@ android/app/release/
 !debug.keystore
 # Segredos locais de assinatura (NUNCA versionar)
 android/keystore.properties
+# Manifesto/artefatos gerados localmente (o release publica via CI)
+dist/

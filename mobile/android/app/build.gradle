@@ -1,3 +1,4 @@
+import groovy.json.JsonSlurper
 import java.util.Properties
 
 apply plugin: "com.android.application"
@@ -5,18 +6,57 @@ apply plugin: "org.jetbrains.kotlin.android"
 apply plugin: "com.facebook.react"
 
 /**
+ * Versão: fonte única em `mobile/version.json` (lida aqui em runtime de build,
+ * sem cópia manual). `versionCode`/`versionName` nunca são digitados neste
+ * arquivo — quem publica atualiza o JSON e roda `npm run version:sync`.
+ */
+def mobileVersionFile = rootProject.file("../version.json")
+if (!mobileVersionFile.isFile()) {
+    throw new GradleException(
+        "mobile/version.json não encontrado. Rode `npm run version:sync` antes do build."
+    )
+}
+def mobileVersion = new JsonSlurper().parseText(mobileVersionFile.text)
+
+/**
  * Assinatura de release.
  *
  * A keystore NÃO vai para o repositório (ver .gitignore). Quem builda cria
- * `android/keystore.properties` (também gitignored) com storeFile/storePassword/
- * keyAlias/keyPassword. Sem o arquivo, o build de release cai na debug key
- * (só para desenvolvimento) — nunca falha por falta de assinatura local.
+ * `android/keystore.properties` (gitignored) com storeFile/storePassword/
+ * keyAlias/keyPassword.
+ *
+ * Regra: build de release SEM keystore falha na hora. A chave de debug é só
+ * para desenvolvimento e nunca pode assinar um APK de produção.
  */
 def keystorePropertiesFile = rootProject.file("keystore.properties")
 def keystoreProperties = new Properties()
-def hasReleaseKeystore = keystorePropertiesFile.exists()
+def hasReleaseKeystore = keystorePropertiesFile.isFile()
 if (hasReleaseKeystore) {
     keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+}
+
+def releaseRequested = gradle.startParameter.taskNames.any { name ->
+    def lower = name.toLowerCase()
+    lower.contains("release") && (
+        lower.contains("assemble") || lower.contains("bundle") ||
+        lower.contains("install") || lower.contains("package")
+    )
+}
+
+if (releaseRequested) {
+    if (!hasReleaseKeystore) {
+        throw new GradleException(
+            "Build de release exige mobile/android/keystore.properties (storeFile/storePassword/keyAlias/keyPassword). " +
+            "A debug key NUNCA é usada em release. Ver mobile/android/BUILD.md."
+        )
+    }
+    def declaredStore = keystoreProperties["storeFile"]
+    def resolvedStore = declaredStore ? file(declaredStore) : null
+    if (resolvedStore == null || !resolvedStore.isFile()) {
+        throw new GradleException(
+            "keystore.properties aponta para uma keystore inexistente: ${declaredStore}. Ver mobile/android/BUILD.md."
+        )
+    }
 }
 
 /**
@@ -99,8 +139,8 @@ android {
         applicationId "com.gasflowdriver"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 4
-        versionName "1.2.1"
+        versionCode mobileVersion.versionCode as Integer
+        versionName mobileVersion.versionName as String
     }
     signingConfigs {
         debug {
@@ -123,11 +163,32 @@ android {
             signingConfig signingConfigs.debug
         }
         release {
-            // Keystore própria quando configurada; senão, debug (dev).
-            // Ver mobile/README.md para custódia da keystore.
-            signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
+            // Só existe signingConfig de release quando a keystore está
+            // configurada. Se chegou até aqui sem ela, o guard acima já
+            // falhou — nunca cai na debug key.
+            if (hasReleaseKeystore) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
+        }
+    }
+}
+
+/**
+ * Guard de execução: cobre tarefas genéricas (`build`, `assemble`, `bundle`)
+ * que compilam a variante release sem ter "release" no nome. Sem isso,
+ * `./gradlew build` produziria um APK release NÃO assinado em vez de falhar.
+ */
+tasks.configureEach { task ->
+    if (task.name == "preReleaseBuild") {
+        task.doFirst {
+            if (!hasReleaseKeystore) {
+                throw new GradleException(
+                    "Build de release exige mobile/android/keystore.properties. " +
+                    "A debug key NUNCA é usada em release. Ver mobile/android/BUILD.md."
+                )
+            }
         }
     }
 }

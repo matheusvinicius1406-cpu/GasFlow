@@ -1,0 +1,87 @@
+name: Mobile CI
+
+# CI do app do entregador. Separado do `ci.yml` para poder ser exigido como
+# gate específico do release Android e para rodar também em mudanças de
+# versionamento/manifesto.
+on:
+  pull_request:
+    paths:
+      - "mobile/**"
+      - "scripts/generate_brand_icons.py"
+      - ".github/workflows/mobile-ci.yml"
+  push:
+    branches: [main]
+    paths:
+      - "mobile/**"
+      - "scripts/generate_brand_icons.py"
+      - ".github/workflows/mobile-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  mobile:
+    name: Versionamento + typecheck + testes
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          # `node --test` executa .ts via type stripping (Node >= 22.6).
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Versão sincronizada (version.json → package/lock/TS)
+        run: npm run version:check
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Testes (node --test)
+        run: npm test
+      - name: Validar manifesto versionado (quando existir)
+        run: |
+          if [ -f update/stable.json ]; then
+            node scripts/validate-manifest.mjs update/stable.json
+          else
+            echo "sem update/stable.json versionado — o manifesto é gerado no release"
+          fi
+
+  android-debug:
+    name: Android Debug build
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install dependencies
+        run: npm ci
+      - name: Build Debug (não usa keystore de produção)
+        working-directory: mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+      - name: Conferir APK Debug
+        run: |
+          test -f android/app/build/outputs/apk/debug/app-debug.apk
+          ls -lh android/app/build/outputs/apk/debug/app-debug.apk

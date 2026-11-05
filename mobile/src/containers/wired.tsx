@@ -59,13 +59,19 @@ interface ConnectionStore {
   connection: ResolvedConnection;
   /** Token compartilhado do relay (X-Relay-Token) — usado pelo rastreamento na nuvem. */
   relayToken: string;
+  /**
+   * `true` até o primeiro `resolveConnection` terminar. Sem isso a tela de
+   * login mostraria "Offline" durante o probe inicial, que é um estado falso.
+   */
+  checking: boolean;
   setConnection: (c: ResolvedConnection, relayToken?: string) => void;
 }
 import { create } from "zustand";
 export const useConnectionStore = create<ConnectionStore>((set) => ({
   connection: { mode: "offline", baseUrl: null },
   relayToken: "",
-  setConnection: (connection, relayToken = "") => set({ connection, relayToken }),
+  checking: true,
+  setConnection: (connection, relayToken = "") => set({ connection, relayToken, checking: false }),
 }));
 
 /**
@@ -401,6 +407,10 @@ export function makeTransport() {
 export function LoginScreenWired() {
   const setSession = useSessionStore((s) => s.setSession);
   const [initialServerUrl, setInitialServerUrl] = useState<string | null>(null);
+  // Estado real da conexão (LAN/nuvem/offline) — o login só exibe, não decide.
+  const connectionMode = useConnectionStore((s) =>
+    s.checking ? "checking" : s.connection.mode,
+  );
 
   useEffect(() => {
     void getServerUrlStorage()
@@ -454,7 +464,14 @@ export function LoginScreenWired() {
 
   // A navegação reage ao store (accessToken); o onLogin é redundante aqui.
   if (initialServerUrl === null) return null;
-  return <LoginScreen onLogin={() => undefined} doLogin={doLogin} initialServerUrl={initialServerUrl} />;
+  return (
+    <LoginScreen
+      onLogin={() => undefined}
+      doLogin={doLogin}
+      initialServerUrl={initialServerUrl}
+      connectionMode={connectionMode}
+    />
+  );
 }
 
 // ── Troca de senha obrigatória (wired) ───────────────────────

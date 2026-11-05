@@ -34,7 +34,6 @@ import { getConnectionTargets, setConnectionConfig } from "./src/logic/config";
 import { useConnectionStore, hydrateOfflineQueue } from "./src/containers/wired";
 import { requestLocationPermission } from "./src/logic/permissions";
 import UpdateScreen from "./src/screens/UpdateScreen";
-import { getCurrentAppVersion } from "./src/logic/config";
 
 /**
  * Storage do consentimento no RN: AsyncStorage (persiste entre reinicios).
@@ -66,9 +65,7 @@ setServerUrlStorage(createKeychainServerUrlStorage(Keychain as unknown as Keycha
 export default function App() {
   const [booted, setBooted] = useState(false);
   const [splashVisible, setSplashVisible] = useState(true);
-  const [showUpdate, setShowUpdate] = useState(true);
   const setConnection = useConnectionStore((s) => s.setConnection);
-  const connection = useConnectionStore((s) => s.connection);
 
   useEffect(() => {
     void (async () => {
@@ -110,14 +107,10 @@ export default function App() {
       <AnimatedSplash visible={splashVisible} />
       {booted && (
         <SafeAreaProvider>
+          {/* O atualizador checa sozinho, em segundo plano, e devolve null
+              quando não há nada a mostrar — nunca cobre o boot/login. */}
           <RootNavigator />
-          {showUpdate && connection.baseUrl ? (
-            <UpdateScreen
-              currentVersion={getCurrentAppVersion()}
-              baseUrl={connection.baseUrl}
-              onDismiss={() => setShowUpdate(false)}
-            />
-          ) : null}
+          <UpdateScreen />
         </SafeAreaProvider>
       )}
     </>

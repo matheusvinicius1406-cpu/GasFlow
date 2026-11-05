@@ -1,0 +1,129 @@
+/**
+ * Scripts de manifesto: geram a partir do APK real (hash/tamanho) e recusam
+ * inconsistências. Roda os scripts de verdade em um APK temporário.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const MOBILE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const NODE_FLAGS = ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON"];
+const APK_URL =
+  "https://github.com/matheusvinicius1406-cpu/GasFlow/releases/download/mobile-v1.2.2/GasFlowDriver-1.2.2.apk";
+
+function run(script: string, args: string[]): string {
+  return execFileSync(process.execPath, [...NODE_FLAGS, join(MOBILE_ROOT, "scripts", script), ...args], {
+    cwd: MOBILE_ROOT,
+    encoding: "utf8",
+  });
+}
+
+function runFails(script: string, args: string[]): string {
+  try {
+    run(script, args);
+  } catch (error) {
+    const output = error as { stdout?: string; stderr?: string };
+    return `${output.stdout ?? ""}${output.stderr ?? ""}`;
+  }
+  assert.fail(`${script} deveria falhar`);
+}
+
+function fixture(): { dir: string; apk: string; manifest: string } {
+  const dir = mkdtempSync(join(tmpdir(), "gasflow-manifest-"));
+  const apk = join(dir, "app-release.apk");
+  // 6 MiB: acima do mínimo de sanidade do manifesto.
+  writeFileSync(apk, Buffer.alloc(6 * 1024 * 1024, 7));
+  return { dir, apk, manifest: join(dir, "stable.json") };
+}
+
+test("generate-manifest calcula hash/tamanho e validate aceita", () => {
+  const { apk, manifest } = fixture();
+  const output = run("generate-manifest.mjs", [
+    "--apk",
+    apk,
+    "--apk-url",
+    APK_URL,
+    "--changelog",
+    "Teste automatizado.",
+    "--release-date",
+    "2026-11-05",
+    "--out",
+    manifest,
+  ]);
+  assert.match(output, /1\.2\.2 \(5\)/);
+
+  const parsed = JSON.parse(readFileSync(manifest, "utf8"));
+  assert.equal(parsed.application_id, "com.gasflowdriver");
+  assert.equal(parsed.version_name, "1.2.2");
+  assert.equal(parsed.version_code, 5);
+  assert.equal(parsed.channel, "stable");
+  assert.equal(parsed.apk_size_bytes, 6 * 1024 * 1024);
+  assert.match(parsed.apk_sha256, /^[0-9a-f]{64}$/);
+  assert.deepEqual(parsed.changelog, ["Teste automatizado."]);
+
+  assert.match(run("validate-manifest.mjs", [manifest]), /OK/);
+});
+
+test("validate recusa downgrade/republicação", () => {
+  const { apk, manifest } = fixture();
+  run("generate-manifest.mjs", ["--apk", apk, "--apk-url", APK_URL, "--out", manifest]);
+  const output = runFails("validate-manifest.mjs", [manifest, "--current-version-code", "5"]);
+  assert.match(output, /downgrade/);
+});
+
+test("validate recusa manifesto adulterado", () => {
+  const { apk, manifest } = fixture();
+  run("generate-manifest.mjs", ["--apk", apk, "--apk-url", APK_URL, "--out", manifest]);
+  const parsed = JSON.parse(readFileSync(manifest, "utf8"));
+  parsed.version_code = 99;
+  writeFileSync(manifest, JSON.stringify(parsed));
+  const output = runFails("validate-manifest.mjs", [manifest]);
+  assert.match(output, /version_code 99/);
+});
+
+test("generate recusa URL HTTP e host não autorizado", () => {
+  const { dir, apk } = fixture();
+  const httpOutput = runFails("generate-manifest.mjs", [
+    "--apk",
+    apk,
+    "--apk-url",
+    "http://github.com/app.apk",
+    "--out",
+    join(dir, "http.json"),
+  ]);
+  assert.match(httpOutput, /not_https/);
+
+  const hostOutput = runFails("generate-manifest.mjs", [
+    "--apk",
+    apk,
+    "--apk-url",
+    "https://evil.example.com/app.apk",
+    "--out",
+    join(dir, "host.json"),
+  ]);
+  assert.match(hostOutput, /untrusted_host/);
+});
+
+test("generate recusa APK inexistente e arquivo pequeno demais", () => {
+  const { dir } = fixture();
+  assert.match(
+    runFails("generate-manifest.mjs", [
+      "--apk",
+      join(dir, "nao-existe.apk"),
+      "--apk-url",
+      APK_URL,
+    ]),
+    /APK não encontrado/,
+  );
+
+  const tiny = join(dir, "tiny.apk");
+  writeFileSync(tiny, Buffer.alloc(1024));
+  assert.match(
+    runFails("generate-manifest.mjs", ["--apk", tiny, "--apk-url", APK_URL]),
+    /apk_size_bytes_invalid/,
+  );
+});

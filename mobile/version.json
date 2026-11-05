@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "versionName": "1.2.2",
+  "versionCode": 5,
+  "runtimeVersion": "gasflow-rn076-1",
+  "releaseChannel": "stable",
+  "minimumSupportedVersionCode": 4,
+  "minimumSupportedAndroid": 24
+}

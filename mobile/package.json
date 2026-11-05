@@ -1,12 +1,16 @@
 {
   "name": "gasflow-mobile",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "private": true,
   "description": "GasFlow App do Entregador — MVP React Native (Fase 2 do roadmap). Lógica de negócio testável sem toolchain RN; UI nativa compilada depois.",
   "main": "index.js",
   "scripts": {
     "test": "node --test \"tests/**/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "version:sync": "node scripts/sync-version.mjs",
+    "version:check": "node scripts/sync-version.mjs --check",
+    "update:manifest": "node scripts/generate-manifest.mjs",
+    "update:validate": "node scripts/validate-manifest.mjs",
     "android": "react-native run-android",
     "android:release": "adb install -r android/app/build/outputs/apk/release/app-release.apk",
     "start": "react-native start"
