@@ -251,11 +251,15 @@ def _authenticate_driver(authorization: Optional[str] = Header(None)) -> Dict[st
 # ═══════════════════════════════════════════════════════════
 
 
-def _check_idempotency(key: Optional[str]) -> Optional[Dict]:
+def _check_idempotency(key: Optional[str], tenant_id: str) -> Optional[Dict]:
     """Return previous result if idempotency key already processed.
 
     Database is the single source of truth.
     No in-memory fallback — DB failure returns None (allow processing).
+
+    P1 §12: a chave é escopada por `tenant_id`. Antes era global, então uma
+    chave repetida entre empresas fazia a operação da segunda ser respondida
+    como replay — o entregador recebia "sucesso" e a entrega não acontecia.
     """
     if not key:
         return None
@@ -265,14 +269,18 @@ def _check_idempotency(key: Optional[str]) -> Optional[Dict]:
         from app.infrastructure.repositories.delivery_persistence_repository import SQLAlchemyIdempotencyRepository
 
         idem_repo = SQLAlchemyIdempotencyRepository(db)
-        if idem_repo.exists(key):
+        if idem_repo.exists(key, tenant_id):
+            # Contrato §12: repetir a operação devolve o resultado ORIGINAL.
+            stored = idem_repo.get_result(key, tenant_id)
+            if stored:
+                return {**stored, "idempotent_replay": True}
             return {"success": True, "idempotent_replay": True}
     finally:
         db.close()
     return None
 
 
-def _record_idempotency(key: Optional[str]):
+def _record_idempotency(key: Optional[str], tenant_id: str, result: Optional[Dict] = None):
     """Record idempotency key to database."""
     if key:
         db = _get_db()
@@ -280,7 +288,7 @@ def _record_idempotency(key: Optional[str]):
             from app.infrastructure.repositories.delivery_persistence_repository import SQLAlchemyIdempotencyRepository
 
             idem_repo = SQLAlchemyIdempotencyRepository(db)
-            idem_repo.record(key)
+            idem_repo.record(key, tenant_id, result_json=result)
         finally:
             db.close()
 
@@ -553,7 +561,7 @@ async def handle_get_delivery(ctx: Dict, delivery_id: str) -> DriverDeliveryDeta
 
 
 async def handle_accept_delivery(ctx: Dict, delivery_id: str, req: ActionRequest) -> Dict:
-    replay = _check_idempotency(req.idempotency_key)
+    replay = _check_idempotency(req.idempotency_key, ctx["tenant_id"])
     if replay:
         return replay
 
@@ -576,7 +584,7 @@ async def handle_accept_delivery(ctx: Dict, delivery_id: str, req: ActionRequest
         if not record:
             raise HTTPException(409, detail="VERSION_CONFLICT")
 
-        _record_idempotency(req.idempotency_key)
+        _record_idempotency(req.idempotency_key, ctx["tenant_id"])
         publish_delivery_event(
             EventType.DELIVERY_ACCEPTED,
             delivery_id,
@@ -590,7 +598,7 @@ async def handle_accept_delivery(ctx: Dict, delivery_id: str, req: ActionRequest
 
 
 async def handle_start_delivery(ctx: Dict, delivery_id: str, req: ActionRequest) -> Dict:
-    replay = _check_idempotency(req.idempotency_key)
+    replay = _check_idempotency(req.idempotency_key, ctx["tenant_id"])
     if replay:
         return replay
 
@@ -613,7 +621,7 @@ async def handle_start_delivery(ctx: Dict, delivery_id: str, req: ActionRequest)
         if not record:
             raise HTTPException(409, detail="VERSION_CONFLICT")
 
-        _record_idempotency(req.idempotency_key)
+        _record_idempotency(req.idempotency_key, ctx["tenant_id"])
         publish_delivery_event(
             EventType.DELIVERY_STARTED,
             delivery_id,
@@ -627,7 +635,7 @@ async def handle_start_delivery(ctx: Dict, delivery_id: str, req: ActionRequest)
 
 
 async def handle_arrive_delivery(ctx: Dict, delivery_id: str, req: ActionRequest) -> Dict:
-    replay = _check_idempotency(req.idempotency_key)
+    replay = _check_idempotency(req.idempotency_key, ctx["tenant_id"])
     if replay:
         return replay
 
@@ -650,7 +658,7 @@ async def handle_arrive_delivery(ctx: Dict, delivery_id: str, req: ActionRequest
         if not record:
             raise HTTPException(409, detail="VERSION_CONFLICT")
 
-        _record_idempotency(req.idempotency_key)
+        _record_idempotency(req.idempotency_key, ctx["tenant_id"])
         publish_delivery_event(
             EventType.DELIVERY_ARRIVED,
             delivery_id,
@@ -664,7 +672,7 @@ async def handle_arrive_delivery(ctx: Dict, delivery_id: str, req: ActionRequest
 
 
 async def handle_complete_delivery(ctx: Dict, delivery_id: str, req: ActionRequest) -> Dict:
-    replay = _check_idempotency(req.idempotency_key)
+    replay = _check_idempotency(req.idempotency_key, ctx["tenant_id"])
     if replay:
         return replay
 
@@ -700,7 +708,7 @@ async def handle_complete_delivery(ctx: Dict, delivery_id: str, req: ActionReque
         if not record:
             raise HTTPException(409, detail="VERSION_CONFLICT")
 
-        _record_idempotency(req.idempotency_key)
+        _record_idempotency(req.idempotency_key, ctx["tenant_id"])
         publish_delivery_event(
             EventType.DELIVERY_COMPLETED,
             delivery_id,
@@ -717,7 +725,7 @@ async def handle_complete_delivery(ctx: Dict, delivery_id: str, req: ActionReque
 
 
 async def handle_fail_delivery(ctx: Dict, delivery_id: str, req: ActionRequest) -> Dict:
-    replay = _check_idempotency(req.idempotency_key)
+    replay = _check_idempotency(req.idempotency_key, ctx["tenant_id"])
     if replay:
         return replay
 
@@ -746,7 +754,7 @@ async def handle_fail_delivery(ctx: Dict, delivery_id: str, req: ActionRequest) 
         if not record:
             raise HTTPException(409, detail="VERSION_CONFLICT")
 
-        _record_idempotency(req.idempotency_key)
+        _record_idempotency(req.idempotency_key, ctx["tenant_id"])
         publish_delivery_event(
             EventType.DELIVERY_FAILED,
             delivery_id,
@@ -973,6 +981,7 @@ def _validar_acao_sync(
     action: Dict,
     delivery_repo,
     idem_repo,
+    tenant_id: str,
     driver_id: str,
     accepted: List,
     rejected: List,
@@ -988,7 +997,9 @@ def _validar_acao_sync(
     idempotency_key = action.get("idempotency_key")
     client_version = action.get("client_version", 0)
 
-    if idempotency_key and idem_repo.exists(idempotency_key):
+    # Chave escopada por tenant (P1 §12): uma chave de outra empresa não pode
+    # fazer esta ação ser descartada como "já processada".
+    if idempotency_key and idem_repo.exists(idempotency_key, tenant_id):
         accepted.append(idempotency_key)
         return None
 
@@ -1047,7 +1058,7 @@ def _aplicar_acao_sync(
 
     if result_record:
         if idempotency_key:
-            idem_repo.record(idempotency_key)
+            idem_repo.record(idempotency_key, tenant_id)
         accepted.append(idempotency_key or action_type)
         _sync_event_map = {
             "start": EventType.DELIVERY_STARTED,
@@ -1087,7 +1098,9 @@ async def handle_sync(ctx: Dict, req: SyncRequest) -> SyncResponse:
         idem_repo = SQLAlchemyIdempotencyRepository(db)
 
         for action in req.actions:
-            record = _validar_acao_sync(action, delivery_repo, idem_repo, driver_id, accepted, rejected, conflicts)
+            record = _validar_acao_sync(
+                action, delivery_repo, idem_repo, tenant_id, driver_id, accepted, rejected, conflicts
+            )
             if record is None:
                 continue
             _aplicar_acao_sync(action, record, delivery_repo, idem_repo, tenant_id, driver_id, accepted, rejected)

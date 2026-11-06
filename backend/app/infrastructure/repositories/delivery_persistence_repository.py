@@ -1035,16 +1035,57 @@ class SQLAlchemyDriverSessionRepository:
 
 
 class SQLAlchemyIdempotencyRepository:
-    """Repository for idempotency keys — replaces in-memory idempotency store."""
+    """Repository for idempotency keys — replaces in-memory idempotency store.
+
+    P1 §12: a chave é escopada por TENANT. Antes era global (`UniqueConstraint`
+    só em `key`, `exists()` sem tenant), o que produzia dois defeitos:
+
+    1. **Interferência entre empresas.** A operação repetida do entregador da
+       empresa B com uma chave que já existisse na empresa A era respondida
+       como replay — a entrega de B nunca acontecia e o app recebia "sucesso".
+    2. **Registro no tenant errado.** `record()` era chamado sem `tenant_id`,
+       então tudo caía em `default`.
+
+    Agora `(tenant_id, key)` é a chave de unicidade, e `result_json` guarda a
+    resposta original para ser devolvida no replay (o contrato exige
+    "devolver o resultado original quando a mesma operação for repetida").
+    """
 
     def __init__(self, db: Session):
         self.db = db
 
-    def exists(self, key: str) -> bool:
-        return self.db.query(IdempotencyKeyRecord).filter(IdempotencyKeyRecord.key == key).first() is not None
+    def exists(self, key: str, tenant_id: str = "default") -> bool:
+        return (
+            self.db.query(IdempotencyKeyRecord.id)
+            .filter(
+                IdempotencyKeyRecord.key == key,
+                IdempotencyKeyRecord.tenant_id == tenant_id,
+            )
+            .first()
+            is not None
+        )
 
-    def record(self, key: str, tenant_id: str = "default", result_json: Optional[Dict] = None):
-        if self.exists(key):
+    def get_result(self, key: str, tenant_id: str = "default") -> Optional[Dict]:
+        """Resultado original da operação já processada, se houver."""
+        record = (
+            self.db.query(IdempotencyKeyRecord)
+            .filter(
+                IdempotencyKeyRecord.key == key,
+                IdempotencyKeyRecord.tenant_id == tenant_id,
+            )
+            .first()
+        )
+        if record is None:
+            return None
+        return record.result_json if isinstance(record.result_json, dict) else None
+
+    def record(
+        self,
+        key: str,
+        tenant_id: str = "default",
+        result_json: Optional[Dict] = None,
+    ):
+        if self.exists(key, tenant_id):
             return
         record = IdempotencyKeyRecord(
             key=key,
