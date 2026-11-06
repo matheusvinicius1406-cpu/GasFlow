@@ -1,0 +1,96 @@
+# ═══════════════════════════════════════════════════════════════
+# GasFlow — TÚNEL de saída (Cloudflare Tunnel) — GATE 2, opcional
+#
+# Quinto arquivo da pilha. Só entra em cena quando o acesso externo for
+# autorizado; NUNCA sobe junto do `up -d` padrão:
+#
+#   docker compose \
+#     -p gasflow-hs-lab \
+#     -f docker-compose.prod.yml \
+#     -f docker-compose.homeserver.yml \
+#     -f docker-compose.homeserver.lab.yml \
+#     -f docker-compose.homeserver.lan.yml \
+#     -f docker-compose.homeserver.tunnel.yml \
+#     --env-file deploy/home-server/.env.lab \
+#     --profile tunnel up -d cloudflared
+#
+# Propriedades de segurança do desenho:
+#   - o cloudflared NÃO publica porta alguma: só faz conexões de SAÍDA
+#     (QUIC/HTTPS) para o Cloudflare. Nada novo escuta no host;
+#   - vive apenas na rede `edge` (interna). Não alcança postgres, redis,
+#     backend ou whatsapp — o único destino possível é `caddy:443`;
+#   - o Caddy reconhece o peer da faixa `edge` e passa a aceitar
+#     CF-Connecting-IP (ver Caddyfile). Header de qualquer outro peer
+#     continua ignorado;
+#   - `--no-autoupdate`: atualização é decisão de deploy, não efeito
+#     colateral de um restart no meio da madrugada.
+#
+# ── TLS de origem (P0 §6.7) ────────────────────────────────────
+#
+# ANTES: a origem era configurada como `https://caddy:443` com
+# "No TLS Verify" LIGADO — ou seja, o trecho cloudflared → Caddy não
+# validava certificado nenhum. Como o Caddy usa CA interna (local_certs),
+# alguém na rede `edge` poderia responder no lugar do Caddy e o túnel
+# entregaria o tráfego a ele sem perceber.
+#
+# AGORA: o cloudflared recebe **apenas o certificado raiz** da CA interna do
+# Caddy (`--origin-ca-pool`) e valida a origem normalmente. Nenhuma chave
+# privada é montada, e não existe mais desativação de verificação.
+#
+# Consequências operacionais:
+#   1. O Caddy precisa ter subido ao menos uma vez (ele gera a CA raiz em
+#      `caddy_data`). Se o arquivo não existir, o cloudflared falha ao subir —
+#      fail-closed, de propósito.
+#   2. No dashboard do Cloudflare, o serviço do hostname deve ser
+#      `https://caddy:443` com **No TLS Verify = OFF**.
+#
+# Ingress no dashboard (Zero Trust → Tunnels):
+#   hostname → service: https://caddy:443   (No TLS Verify = OFF)
+#   Obrigatório antes de expor: Access (login) na frente do hostname.
+#
+# Sem TUNNEL_TOKEN o serviço falha com mensagem clara — fail-closed.
+# ═══════════════════════════════════════════════════════════════
+
+services:
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: gasflow-hs-lab-cloudflared
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    # Token via env (nunca no arquivo versionado). O `:?` aborta o `up`
+    # com mensagem explícita se o operador esquecer de definir.
+    #
+    # `--origin-ca-pool` confia SÓ na CA interna do Caddy: a validação do
+    # certificado de origem é feita normalmente, contra essa raiz.
+    command: >
+      tunnel --no-autoupdate
+      --origin-ca-pool /caddy-data/caddy/pki/authorities/local/root.crt
+      run --token ${TUNNEL_TOKEN:?Defina TUNNEL_TOKEN no --env-file}
+    volumes:
+      # Somente leitura, e somente a árvore de PKI: o cloudflared enxerga o
+      # certificado raiz e nada mais. A chave privada da CA continua no
+      # volume do Caddy.
+      - caddy_data:/caddy-data:ro
+    networks:
+      - edge
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.5"
+
+volumes:
+  # Declarado também aqui para o overlay funcionar mesmo se aplicado
+  # isoladamente; o nome do projeto é o mesmo, então é o MESMO volume do
+  # Caddy (não cria uma CA paralela).
+  caddy_data:
+    driver: local
