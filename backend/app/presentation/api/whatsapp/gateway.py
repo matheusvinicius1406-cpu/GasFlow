@@ -12,7 +12,11 @@ Endpoints for:
 """
 
 from fastapi import APIRouter, HTTPException, Query, Depends
-from app.presentation.dependencies import get_tenant_context, require_whatsapp_service_or_user
+from app.presentation.dependencies import (
+    get_tenant_context,
+    require_whatsapp_service_or_user,
+    validate_account_scope,
+)
 from app.domain.security.models import TenantContext
 from pydantic import BaseModel, Field
 from typing import Optional, List, Dict, Any
@@ -374,6 +378,13 @@ async def process_incoming(
     ctx: TenantContext = Depends(require_whatsapp_service_or_user),
 ):
     """Process incoming WhatsApp message through AI pipeline."""
+
+    # P0 multiempresa: o `account_id` do corpo NUNCA é autorização. Para a
+    # identidade de serviço ele tem de ser a conta que a credencial resolveu;
+    # para um usuário (Bearer), a conta tem de pertencer ao tenant do token.
+    # Sem esta checagem, a mensagem de um número da empresa A podia ser gravada
+    # na conversa de um número da empresa B.
+    validate_account_scope(db, ctx, req.account_id)
 
     conv_repo = SQLAlchemyConversationRepository(db, ctx.tenant_id)
     msg_repo = SQLAlchemyConversationMessageRepository(db)

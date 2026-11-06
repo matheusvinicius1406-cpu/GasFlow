@@ -8,18 +8,20 @@
  *
  * Config (env):
  * - GASFLOW_BACKEND_URL — base do backend (ex.: http://backend:8000). Vazio = bridge desligado.
- * - GASFLOW_SERVICE_KEY  — chave compartilhada enviada como `X-GasFlow-Key`
- *                          (mesmo valor de MARCOS_GAS_API_KEY do backend).
+ * - Credenciais por conta (ver `service-credentials.ts`): a mensagem é encaminhada
+ *   com `X-GasFlow-Account` + `X-GasFlow-Key` da conta que a recebeu. O backend
+ *   resolve o tenant PELA CONTA — é isso que impede a mensagem da empresa A de
+ *   cair no CRM da empresa B.
  *
  * O forwarder é tolerante a falhas: nunca derruba o serviço WhatsApp.
  */
 
 import { normalizePhone } from './normalize.js';
 import { providerManager } from './provider/provider-manager.js';
+import { serviceHeaders } from './service-credentials.js';
 import { logger } from './log.js';
 
 const BACKEND_URL = (process.env.GASFLOW_BACKEND_URL || '').replace(/\/+$/, '');
-const SERVICE_KEY = process.env.GASFLOW_SERVICE_KEY || process.env.MARCOS_GAS_API_KEY || '';
 
 const MAX_FORWARD_ATTEMPTS = 3;
 const FORWARD_BASE_DELAY_MS = 1_000;
@@ -41,7 +43,17 @@ export interface RawIncomingMessage {
 
 export interface IncomingForwardOptions {
   backendUrl: string;
-  serviceKey: string;
+  /**
+   * Resolve os cabeçalhos de autenticação de uma conta.
+   * É o caminho recomendado (`service-credentials.ts` → `serviceHeaders`).
+   */
+  getCredentials?: (accountId: string) => Record<string, string>;
+  /**
+   * Chave única aplicada a **todas** as contas.
+   * @deprecated Use `getCredentials`. Mantida para os testes e para quem injeta
+   * um forwarder com uma conta só.
+   */
+  serviceKey?: string;
   maxAttempts?: number;
   /** Injeta o envio de resposta (default: providerManager.sendMessage). */
   sendReply?: (accountId: string, to: string, text: string) => Promise<unknown>;
@@ -58,6 +70,25 @@ export function createIncomingForwarder(opts: IncomingForwardOptions) {
   });
   const fetchImpl = opts.fetchImpl ?? fetch;
   const url = opts.backendUrl.replace(/\/+$/, '');
+
+  /**
+   * Cabeçalhos de autenticação da conta.
+   *
+   * Precedência: credencial explícita da conta → mapa de contas → chave única
+   * legada. Sem nenhuma delas devolve `{}`, e o backend responde 401 (visível
+   * no log) em vez de gravar no tenant errado.
+   */
+  function authHeaders(accountId: string): Record<string, string> {
+    if (opts.getCredentials) {
+      // Sem credencial para esta conta → `{}` (e o backend recusa 401). Nunca
+      // cai para a chave legada: uma conta nova herdaria a credencial de outra.
+      return opts.getCredentials(accountId) || {};
+    }
+    if (opts.serviceKey) {
+      return { 'X-GasFlow-Key': opts.serviceKey, 'X-GasFlow-Account': accountId };
+    }
+    return {};
+  }
 
   if (!url) {
     logger.warn('incoming.bridge.disabled', { reason: 'GASFLOW_BACKEND_URL não configurado' });
@@ -99,7 +130,7 @@ export function createIncomingForwarder(opts: IncomingForwardOptions) {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            ...(opts.serviceKey ? { 'X-GasFlow-Key': opts.serviceKey } : {}),
+            ...authHeaders(accountId),
           },
           body: JSON.stringify(payload),
         });
@@ -151,8 +182,8 @@ export function createIncomingForwarder(opts: IncomingForwardOptions) {
   };
 }
 
-/** Forwarder padrão (config de ambiente). */
+/** Forwarder padrão (config de ambiente): credencial por conta. */
 export const forwardIncomingMessage = createIncomingForwarder({
   backendUrl: BACKEND_URL,
-  serviceKey: SERVICE_KEY,
+  getCredentials: serviceHeaders,
 });

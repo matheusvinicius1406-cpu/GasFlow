@@ -18,6 +18,39 @@ from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, Uniqu
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.infrastructure.database.base import Base
+from app.domain.whatsapp.account import KEY_PREFIX_LEN
+
+
+class WhatsAppAccountModel(Base):
+    """Associação autoritativa `account_id` → `tenant_id` (P0 multiempresa).
+
+    Por que a tabela existe: o gateway Node conhece sessões por `account_id`,
+    mas não conhece empresas. Antes desta tabela o backend resolvia **toda**
+    chamada de serviço para `tenant_id="default"` — o que gravava contatos de
+    qualquer empresa no CRM do tenant de bootstrap.
+
+    `account_id` é globalmente único: uma sessão do gateway pertence a exatamente
+    um tenant, então a resolução conta → tenant nunca é ambígua. É essa
+    unicidade que permite o backend derivar o tenant da credencial em vez de
+    confiar no corpo da requisição.
+    """
+
+    __tablename__ = "whatsapp_accounts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    tenant_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    account_id: Mapped[str] = mapped_column(String(50), nullable=False, unique=True, index=True)
+    label: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="ACTIVE")
+    phone_number: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    # Somente o SHA-256 da chave de serviço; a chave em claro nunca é guardada.
+    key_hash: Mapped[str] = mapped_column(String(128), nullable=False)
+    key_prefix: Mapped[Optional[str]] = mapped_column(String(KEY_PREFIX_LEN), nullable=True)
+    created_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+    __table_args__ = (Index("ix_wa_account_tenant_status", "tenant_id", "status"),)
 
 
 class WhatsAppConversationModel(Base):

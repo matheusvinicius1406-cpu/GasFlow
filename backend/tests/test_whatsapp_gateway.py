@@ -815,11 +815,21 @@ def incoming_admin_token(incoming_client):
 
 
 class TestIncomingEndpointAuth:
-    """POST /whatsapp/incoming — autenticação do bridge whatsapp → backend."""
+    """POST /whatsapp/incoming — autenticação do bridge whatsapp → backend.
 
-    def _payload(self, phone: str = "5511987654321") -> dict:
+    Contrato P0 multiempresa (substituiu a chave global):
+
+        X-GasFlow-Account: <account_id>   → identifica a conta
+        X-GasFlow-Key:     <segredo>      → prova a identidade da conta
+
+    O par é resolvido em `whatsapp_accounts` e o tenant vem DA CONTA. Estes
+    testes cobrem o novo contrato **e** provam que o caminho antigo (chave
+    global sozinha → `tenant_id="default"`) foi realmente fechado.
+    """
+
+    def _payload(self, phone: str = "5511987654321", account_id: str = "primary") -> dict:
         return {
-            "account_id": "primary",
+            "account_id": account_id,
             "sender_phone": phone,
             "provider_message_id": f"http-test-{int(time.time() * 1000)}",
             "text": "Olá",
@@ -827,38 +837,83 @@ class TestIncomingEndpointAuth:
             "from_me": False,
         }
 
+    @staticmethod
+    def _register(account_id: str, tenant_id: str, key: str) -> str:
+        """Cria/rotaciona a conta no banco isolado. Devolve a chave em claro."""
+        from app.infrastructure.database.connection import SessionLocal
+        from app.infrastructure.repositories.whatsapp_account_repository import (
+            SQLAlchemyWhatsAppAccountRepository,
+        )
+
+        db = SessionLocal()
+        try:
+            repo = SQLAlchemyWhatsAppAccountRepository(db)
+            existing = repo.find_by_account_id(account_id)
+            if existing is None:
+                _, plain = repo.register(account_id=account_id, tenant_id=tenant_id, service_key=key)
+            else:
+                _, plain = repo.rotate_key(account_id, new_key=key)
+            return plain
+        finally:
+            db.close()
+
     def test_no_auth_rejected(self, incoming_client):
         res = incoming_client.post("/whatsapp/incoming", json=self._payload("5511911111111"))
         assert res.status_code == 401
 
-    def test_invalid_service_key_rejected(self, incoming_client, monkeypatch):
-        from app.core.config import settings
-
-        monkeypatch.setattr(settings, "whatsapp_service_key", "test-service-key")
+    def test_invalid_service_key_rejected(self, incoming_client):
+        self._register("primary", "default", "test-service-key")
         res = incoming_client.post(
             "/whatsapp/incoming",
-            headers={"X-GasFlow-Key": "wrong-key"},
+            headers={"X-GasFlow-Account": "primary", "X-GasFlow-Key": "wrong-key"},
             json=self._payload("5511922222222"),
         )
         assert res.status_code == 401
 
-    def test_service_key_accepted(self, incoming_client, monkeypatch):
+    def test_global_key_alone_is_no_longer_enough(self, incoming_client, monkeypatch):
+        """Regressão do P0: a chave global sem `X-GasFlow-Account` cai para 401.
+
+        Era exatamente esta chamada que produzia `tenant_id="default"` para
+        qualquer empresa.
+        """
         from app.core.config import settings
 
         monkeypatch.setattr(settings, "whatsapp_service_key", "test-service-key")
+        self._register("primary", "default", "test-service-key")
         res = incoming_client.post(
             "/whatsapp/incoming",
             headers={"X-GasFlow-Key": "test-service-key"},
             json=self._payload("5511933333333"),
         )
-        assert res.status_code == 200
+        assert res.status_code == 401, "chave global sozinha ainda autentica (regressão do P0)"
+
+    def test_service_credential_accepted(self, incoming_client):
+        key = self._register("primary", "default", "test-service-key")
+        res = incoming_client.post(
+            "/whatsapp/incoming",
+            headers={"X-GasFlow-Account": "primary", "X-GasFlow-Key": key},
+            json=self._payload("5511933333333"),
+        )
+        assert res.status_code == 200, res.text
         assert res.json()["status"] == "processed"
 
-    def test_user_token_accepted(self, incoming_client, incoming_admin_token):
+    def test_user_token_accepted_for_account_of_own_tenant(self, incoming_client, incoming_admin_token):
+        """Usuário só pode injetar em conta que pertence ao tenant do token."""
+        self._register("primary", "default", "test-service-key")
         res = incoming_client.post(
             "/whatsapp/incoming",
             headers={"Authorization": f"Bearer {incoming_admin_token}"},
             json=self._payload("5511944444444"),
         )
-        assert res.status_code == 200
+        assert res.status_code == 200, res.text
         assert res.json()["status"] == "processed"
+
+    def test_user_token_rejected_for_foreign_account(self, incoming_client, incoming_admin_token):
+        """IDOR: conta de outra empresa + Bearer válido → 403 (não grava nada)."""
+        self._register("conta_de_outra_empresa", "tenant_estrangeiro", "outra-chave")
+        res = incoming_client.post(
+            "/whatsapp/incoming",
+            headers={"Authorization": f"Bearer {incoming_admin_token}"},
+            json=self._payload("5511955555555", account_id="conta_de_outra_empresa"),
+        )
+        assert res.status_code == 403, res.text

@@ -8,6 +8,13 @@ import { forwardIncomingMessage, type RawIncomingMessage } from './incoming.js';
 import { logger } from './log.js';
 import { requireAuth } from './auth.js';
 import { registerInfrastructureRoutes } from './infrastructure-routes.js';
+import {
+  installBodyParsers,
+  originGuard,
+  rateLimit,
+  securityHeaders,
+} from './http-security.js';
+import { configuredAccountIds, warnMissingCredentials } from './service-credentials.js';
 
 const PORT = Number(process.env.PORT ?? 3000);
 
@@ -32,10 +39,24 @@ function seedDefaultListsIfEmpty(): void {
 async function main(): Promise<void> {
   const startedAt = Date.now();
   const app = express();
-  // 30mb: a rota de mídia aceita 25MB base64 (+overhead JSON) — o default
-  // de 100KB rejeitava a maioria das mídias com 413 antes de chegar à rota.
-  app.use(express.json({ limit: '30mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '30mb' }));
+
+  // Atrás do Caddy/nginx, `req.ip` é o IP do proxy até isto ser ligado. Sem
+  // TRUST_PROXY o rate limit fica mais grosso (um balde por proxy), nunca
+  // ausente — por isso o default é seguro e o operador liga quando faz sentido.
+  if (process.env.TRUST_PROXY) {
+    const value = Number(process.env.TRUST_PROXY);
+    app.set('trust proxy', Number.isNaN(value) ? process.env.TRUST_PROXY : value);
+  }
+
+  // P0 §4.5: cabeçalhos de segurança e política de origem antes de qualquer
+  // coisa que produza resposta — inclusive antes de health/ready.
+  app.use(securityHeaders);
+  app.use(originGuard);
+  app.use(rateLimit);
+
+  // Limite de corpo POR ROTA: 256 KB por padrão; 30 MB só na rota de mídia
+  // (que legitimamente aceita 25 MB de base64).
+  installBodyParsers(app);
 
   // ── Rotas de infraestrutura (health/ready/connect/metrics) ──
   // SEC-02: extraídas para src/infrastructure-routes.ts (testabilidade e
@@ -67,6 +88,12 @@ async function main(): Promise<void> {
     });
   }
   logger.info('incoming.bridge.wired', { accounts: providerManager.getAccountIds() });
+
+  // P0 multiempresa: sem credencial própria, a conta não consegue falar com o
+  // backend (401 em incoming e crm-sync). Avisa no boot quais contas estão sem
+  // credencial — só os IDs, nunca as chaves.
+  warnMissingCredentials(providerManager.getAccountIds());
+  logger.info('service-credentials.loaded', { accounts: configuredAccountIds() });
 
   seedDefaultListsIfEmpty();
   startWorker();
