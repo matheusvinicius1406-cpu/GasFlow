@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException, Depends, Request
 from pydantic import BaseModel, Field, field_validator
 from typing import Optional
 
+from app.core.client_ip import client_ip
 from app.domain.security.models import TenantContext
 from app.presentation.dependencies import (
     get_auth_service,
@@ -173,11 +174,13 @@ def _bearer_token(request: Request) -> str:
 
 
 def _client_ip(request: Request) -> str:
-    """IP do cliente para a trilha de auditoria (proxy-aware no primeiro hop)."""
-    forwarded = request.headers.get("x-forwarded-for", "")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else ""
+    """IP do cliente para a trilha de auditoria.
+
+    Mesma fonte do rate limit (`app.core.client_ip`): header de IP só vale
+    quando o peer é um proxy autorizado. Antes, qualquer cliente escrevia a
+    própria trilha de auditoria mandando `X-Forwarded-For`.
+    """
+    return client_ip(request)
 
 
 @router.get("/me")

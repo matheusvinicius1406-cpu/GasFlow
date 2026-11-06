@@ -6,6 +6,7 @@ Authority: IDENTITY + POLICY + DOMAIN + DATABASE.
 Never trust: frontend, LLM, Agent, Workflow, WhatsApp.
 """
 
+import hashlib
 import logging
 import uuid
 from typing import Any, Dict, List, Optional
@@ -332,8 +333,14 @@ class AuthService:
         Generic error messages prevent user enumeration."""
         GENERIC_ERROR = "Invalid credentials."
 
-        # Rate limit check
-        if not self._rate_limiter.check(f"login:{username}", 5, 300):
+        # Rate limit check: balde por (conta, origem), nunca por conta sozinha.
+        # Chave com hash — username em texto puro não vai para o Redis — e com
+        # a origem, para que um atacante de um IP não consuma o orçamento da
+        # conta de quem tenta entrar legitimamente de outro lugar (CGNAT,
+        # escritório, celular).
+        account_key = hashlib.sha256((username or "").strip().lower().encode()).hexdigest()[:16]
+        origin_key = hashlib.sha256((ip_address or "unknown").encode()).hexdigest()[:16]
+        if not self._rate_limiter.check(f"login:acct:{account_key}:ip:{origin_key}", 5, 300):
             self._audit(username, "default", AuditAction.AUTH_FAILURE.value, result="RATE_LIMITED", ip=ip_address)
             return {"success": False, "error": "Too many login attempts. Try again later."}
 
@@ -354,7 +361,10 @@ class AuthService:
         if user.status == UserStatus.DISABLED:
             return {"success": False, "error": GENERIC_ERROR}
         if user.is_locked:
-            return {"success": False, "error": "Account is temporarily locked. Try again later."}
+            # Mensagem igual à de senha errada: "conta bloqueada" só aparece
+            # para conta que existe, então era um oráculo de enumeração.
+            self._audit(user.id, "default", AuditAction.AUTH_FAILURE.value, result="LOCKED", ip=ip_address)
+            return {"success": False, "error": GENERIC_ERROR}
 
         # Verify password
         if not verify_password(password, user.password_hash):

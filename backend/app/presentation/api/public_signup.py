@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 from typing import Optional
 
+from app.core.client_ip import client_ip
 from app.core.whatsapp_limits import get_whatsapp_limit_store
 from app.infrastructure.database.dependencies import get_db
 
@@ -73,11 +74,13 @@ class PublicSignupResponse(BaseModel):
 
 
 def _client_ip(request: Request) -> str:
-    """IP real do cliente (behind proxy/túnel: X-Forwarded-For primeiro)."""
-    xff = request.headers.get("x-forwarded-for", "")
-    if xff:
-        return xff.split(",")[0].strip()
-    return request.client.host if request.client else ""
+    """IP real do cliente, aceitando header só de proxy autorizado.
+
+    O limite por IP deste módulo (5/hora) é o que impede varredura de tokens
+    de convite: se o IP viesse de `X-Forwarded-For` cru, o atacante trocaria
+    de bucket a cada requisição e o limite não existiria na prática.
+    """
+    return client_ip(request)
 
 
 @router.get("/invite/{token}", response_model=PublicInvitePeekResponse)

@@ -81,6 +81,25 @@ services:
     stop_grace_period: 30s
     logging: *homeserver-logging
     security_opt: *homeserver-security
+    environment:
+      # ── Segredos de assinatura persistentes (B5) ─────────────────
+      # Sem *_FILE o backend gera o segredo em /tmp a CADA recriação: todos
+      # os tokens (entregador, operador, link público) morrem junto com o
+      # container. O volume sobrevive a restart/rebuild e o arquivo é gerado
+      # uma única vez (ensure_file_secret, 0600).
+      MOBILE_JWT_SECRET_FILE: /var/lib/gasflow-secrets/mobile_jwt.key
+      OPERATOR_JWT_SECRET_FILE: /var/lib/gasflow-secrets/operator_jwt.key
+      PUBLIC_TRACKING_SECRET_FILE: /var/lib/gasflow-secrets/public_tracking.key
+      # ── IP confiável do cliente (B1) ─────────────────────────────
+      # Só um peer nesta faixa pode declarar X-GasFlow-Client-IP. Deve
+      # cobrir a sub-rede Docker do Compose (`docker network inspect`);
+      # 172.16.0.0/12 é o espaço de bridge do Docker, nunca a internet.
+      # Fora da faixa, o backend usa o peer do socket e ignora o header.
+      CLIENT_IP_TRUSTED_PROXIES: ${CLIENT_IP_TRUSTED_PROXIES:-172.16.0.0/12}
+    volumes:
+      # Diretório de segredos: gravável (o arquivo precisa ser GERADO no
+      # primeiro boot) e isolado — nada além destes três arquivos vive aqui.
+      - gasflow_secrets:/var/lib/gasflow-secrets
     deploy:
       resources:
         limits:
@@ -169,3 +188,10 @@ services:
         limits:
           memory: 192M
           cpus: "0.5"
+
+volumes:
+  # Segredos de assinatura (B5). Volume nomeado => sobrevive a `up --build`,
+  # `down` e reboot do host; só se perde com `down -v` explícito. Não é
+  # backup: o conteúdo é regenerável (custo = invalidar tokens emitidos).
+  gasflow_secrets:
+    driver: local

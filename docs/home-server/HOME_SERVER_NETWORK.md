@@ -122,7 +122,30 @@ New-NetFirewallRule -DisplayName "GasFlow Home Server 443 (LAN)" `
 Não crie regra para o perfil Público. Não faça *port forwarding* no roteador:
 o servidor não deve ser alcançável de fora.
 
-## 6. Ferramentas de verificação
+## 6. IP do cliente e túnel
+
+O Caddy é o único que decide qual é o IP do cliente:
+
+* acesso pela LAN → o peer do socket (ninguém consegue forjar);
+* acesso pelo túnel → `CF-Connecting-IP`, **somente** quando o peer é o
+  `cloudflared` na rede `edge` (`172.30.0.0/24`).
+
+O nginx repassa `X-GasFlow-Client-IP` e o backend só confia nele quando o peer
+está em `CLIENT_IP_TRUSTED_PROXIES`. `X-Forwarded-For` não participa da
+cadeia. Regras completas e testes em `SECURITY_HARDENING.md` §1.
+
+### Túnel (Gate 2, desligado por padrão)
+
+```powershell
+docker compose ... --profile tunnel up -d cloudflared
+```
+
+* o `cloudflared` só faz conexão de **saída** e só alcança `caddy:443`;
+* ingress no Cloudflare: `https://caddy:443` com **No TLS Verify** (CA
+  interna), idealmente atrás de Cloudflare Access;
+* sem `TUNNEL_TOKEN` no `--env-file` o `up` aborta com mensagem clara.
+
+## 7. Ferramentas de verificação
 
 - **Use** `python scripts/home-server/verify_lan_https.py` para validar a
   cadeia: ele respeita a CA (`ssl` + `cafile`).

@@ -12,8 +12,13 @@ Evidências brutas em `evidence/`.
 | R-6 | Alta | Itens de pedido gravados no tenant `default` | **Resolvido** |
 | R-7 | Alta | Estoque sem `tenant_id` no insert/débito | **Resolvido** |
 | R-8 | **Crítica** | Bypass de senha quando `password_hash` vazio | **Resolvido** |
+| R-12 | **Alta** | IP do cliente forjável por `X-Forwarded-For` | **Resolvido** |
+| R-13 | **Alta** | Segredos de token efêmeros (`/tmp`) a cada recriação | **Resolvido** |
 | R-3 | Média | `/auth/mobile/login` inutilizável para entregador novo | Aberto (decisão) |
-| R-5 | Média | Políticas de rate limit não casam com `/api/*` | Aberto |
+| R-5 | Média | Políticas de rate limit não casam com `/api/*` | **Resolvido** |
+| R-14 | Média | Token em query string nos logs de Caddy/nginx/backend | **Resolvido** |
+| R-15 | Média | Falha do Redis desprotegia `/auth/login` (fail-open) | **Resolvido** |
+| R-16 | Média | Lockout de operador permite DoS e enumeração de conta | Aberto (P2) |
 | R-4 | Baixa | Três superfícies de entregador + tenant fixo no legado | Aberto |
 | R-9 | Baixa | 500 pontual após restart do Postgres | Aceito |
 | R-10 | Média | Backup sem destino independente (um disco só) | Limitação |
@@ -144,23 +149,105 @@ superfície de ataque.
 
 ---
 
-## R-5 — Políticas de rate limit não casam com `/api/*` · **Aberto**
+## R-5 — Políticas de rate limit não casam com `/api/*` · **Resolvido**
 
-**Sintoma (código):** `_get_policy()` compara prefixos como `/auth/login`,
+**Sintoma (código):** `_get_policy()` comparava prefixos como `/auth/login`,
 `/orders`, `/driver` com o path **completo**. O SPA chama `/api/...`, então
-nenhuma política específica casa e tudo cai em `read` (**120/min**), num
+nenhuma política específica casava e tudo caía em `read` (**120/min**), num
 único bucket `client_id + ":api"`.
 
-**Efeito:** o limite existe (não é bypass), mas `login`, `mutation` e `admin`
-ficam inertes para o SPA, e toda a API compartilha um bucket por IP — o que
-pode gerar `429` em uso intenso legítimo.
+**Efeito:** o limite existia (não era bypass), mas `login`, `mutation` e
+`admin` ficavam inertes para o SPA, e toda a API compartilhava um bucket por
+IP — o que podia gerar `429` em uso intenso legítimo.
 
-**Sugestão:** remover o prefixo `/api` (e `/api/v1`) antes de casar a
-política, e incluir o nome da política na chave do bucket.
+**Correção:** `/api` e `/api/v1` são removidos antes do match; a chave passou
+a ser `gasflow:{env}:{política}:{grupo}:{identidade}`. O grupo é o prefixo
+que casou (`auth/login`, `auth/me` quando cai em `read`, `orders`…), então
+requisições de leitura não consomem a cota de login. Detalhes e números em
+`SECURITY_HARDENING.md` §2.
 
-**Observação prática:** o limite que domina o teste manual é o do serviço de
-auth — `login:{username}` 5/300 s. Reentrar repetidamente com o mesmo
-usuário produz `429` mesmo com o middleware folgado.
+**Verificação:** `backend/tests/test_rate_limit_hardening.py` (novas classes
+`TestPoliticaEGrupo` e `TestChaveDeBucket`).
+
+---
+
+## R-12 — IP do cliente forjável · **Resolvido (alta)**
+
+**Sintoma:** o Caddy gravava `X-Forwarded-For` e o backend tinha um caminho
+(`RATE_LIMIT_TRUST_PROXY=1`) que confiava no header. O nginx ainda somava
+`$proxy_add_x_forwarded_for`. Qualquer cliente escolhia o próprio IP — e,
+portanto, o próprio bucket de rate limit e o IP da trilha de auditoria.
+
+**Correção:** header único (`X-GasFlow-Client-IP`) sobrescrito pelo Caddy;
+`X-Forwarded-For` deixou de existir na cadeia e não é lido por nenhum código.
+O backend só aceita o header quando o peer pertence a
+`CLIENT_IP_TRUSTED_PROXIES`. `X-Forwarded-Proto` passou a usar `map` no nginx
+(antes o TLS chegava ao backend como `http`).
+
+**Verificação:** `backend/tests/test_client_ip_chain.py` (12 cenários,
+incluindo forja de `CF-Connecting-IP` e de `X-Forwarded-For`).
+
+---
+
+## R-13 — Segredos de token efêmeros · **Resolvido (alta)**
+
+**Sintoma:** sem `*_FILE`, `ensure_file_secret` gravava em `/tmp` do
+container. Cada recriação gerava segredo novo: sessões de entregador, console
+e links públicos de rastreamento morriam sem erro aparente.
+
+**Correção:** volume nomeado `gasflow_secrets` + os três `*_FILE`. Arquivo
+gerado uma única vez, escrito de forma atômica e `chmod 600`. Em produção,
+arquivo existente porém inválido **derruba o boot** (`strict_if_invalid`) em
+vez de regenerar em silêncio.
+
+**Verificação:** hash dos três arquivos idêntico antes/depois de
+`--force-recreate backend` (`SECURITY_HARDENING.md` §4).
+
+---
+
+## R-14 — Tokens em log · **Resolvido (média)**
+
+**Sintoma:** `log { format console }` do Caddy e o `log_format combined` do
+nginx registram o URI completo, incluindo `?token=…` (link de rastreamento e
+handshake `/ws`). O backend logava o path cru, que pode conter token.
+
+**Correção:** Caddy apaga a query e os headers `Authorization`/`Cookie`;
+nginx usa `$uri` (sem query); backend sanea o path e aplica
+`RedactingFilter` em todos os loggers (inclui `uvicorn.error`).
+
+**Verificação:** canário em query HTTP, handshake WS e path sensível, seguido
+de `docker logs | Select-String <canário>` nos três containers
+(`SECURITY_HARDENING.md` §3) + `tests/test_log_redaction.py`.
+
+---
+
+## R-15 — Falha do Redis desprotegia o login · **Resolvido (média)**
+
+**Sintoma:** qualquer exceção no limiter era engolida com `allow`, inclusive
+em `/auth/login`. Redis fora do ar = brute force sem limite.
+
+**Correção:** exceção cai para o limiter em memória; se ele também falhar,
+políticas sensíveis respondem **503** (fail-closed). As demais continuam
+fail-open para não transformar indisponibilidade de cache em queda total.
+
+**Verificação:** `TestFalhaDoLimiter` em `tests/test_rate_limit_hardening.py`.
+
+---
+
+## R-16 — Lockout de operador: DoS e enumeração · **Aberto (P2)**
+
+**Sintoma:** 5 falhas travam a conta por 15 min; a resposta
+"Account is temporarily locked" só aparece para usuário existente — confirma
+enumeração. Um terceiro que saiba o username mantém a conta travada.
+
+**Feito agora:** a mensagem passou a ser a mesma de credencial inválida
+(não revela existência) e o balde pré-auth passou a incluir o IP, evitando
+que um atacante consuma a cota global do username.
+
+**Pendente (P2):** o lockout em si continua DoS-ável. Alternativas:
+backoff progressivo (1/5/15 min) por *(usuário, IP)* em vez de lockout de
+conta, ou CAPTCHA após N falhas. Exige decisão de produto; não foi alterado
+para não mudar semântica de autenticação neste ciclo.
 
 ---
 

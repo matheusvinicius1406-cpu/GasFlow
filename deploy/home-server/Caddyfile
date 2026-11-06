@@ -15,6 +15,15 @@
 #
 # `local_certs` obriga a CA interna mesmo para nomes públicos — nenhum
 # certificado sai para a internet e nada depende de ACME.
+#
+# ── IP do cliente (B1) ─────────────────────────────────────────
+# O Caddy SOBRESCREVE X-GasFlow-Client-IP em todo request:
+#   - acesso direto na LAN  → peer do socket ({remote_host});
+#   - acesso via túnel      → CF-Connecting-IP, e só quando o peer é o
+#                             cloudflared (rede `edge`). Header vindo de
+#                             qualquer outro peer é ignorado.
+# X-Forwarded-For é removido para que nada a jusante tente "melhorar" a
+# cadeia com texto controlado pelo cliente.
 # ═══════════════════════════════════════════════════════════════
 
 {
@@ -44,17 +53,56 @@ gasflow.home, {$GASFLOW_LAN_IP} {
 		-Server
 	}
 
-	# O frontend (nginx) é o alvo: fala HTTP só na rede interna do Compose,
-	# nunca exposto no host.
-	reverse_proxy frontend:80 {
-		header_up X-Forwarded-Proto https
-		header_up X-Real-IP {remote_host}
+	# ── Acesso direto (LAN) ────────────────────────────────────
+	# Qualquer peer fora da rede do túnel é tratado como cliente final:
+	# o IP do cliente é o próprio peer TCP, não um header.
+	@direct not remote_ip {$GASFLOW_EDGE_CIDR:172.30.0.0/24}
+	handle @direct {
+		reverse_proxy frontend:80 {
+			header_up X-GasFlow-Client-IP {remote_host}
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto https
+			header_up -X-Forwarded-For
+		}
 	}
 
-	# Log de acesso sem query string (evita token/PII em log de disco).
+	# ── Acesso pelo túnel (cloudflared na rede `edge`) ─────────
+	# Só o peer na sub-rede do túnel pode declarar o IP do cliente, e
+	# apenas via CF-Connecting-IP (gravado pelo Cloudflare). Sem o header,
+	# o backend cai no peer (o cloudflared) — bucket compartilhado, nunca
+	# um IP escolhido pelo cliente.
+	@tunnel remote_ip {$GASFLOW_EDGE_CIDR:172.30.0.0/24}
+	handle @tunnel {
+		reverse_proxy frontend:80 {
+			header_up X-GasFlow-Client-IP {http.request.header.CF-Connecting-IP}
+			header_up X-Real-IP {http.request.header.CF-Connecting-IP}
+			header_up X-Forwarded-Proto https
+			header_up -X-Forwarded-For
+		}
+	}
+
+	# ── Log de acesso ──────────────────────────────────────────
+	# 1) a query string inteira é apagada do URI logado (token de
+	#    rastreamento, /ws?token=... não chegam ao disco);
+	# 2) credenciais em header e cookie são removidas do registro.
 	log {
 		output stdout
-		format console
+		format filter {
+			wrap console
+			fields {
+				# Token no PRÓPRIO path (link público) → <redacted>
+				request>uri regexp "(/public/tracking/|/public/referral/invite/)[^/?#]*" "$1<redacted>"
+				# Query inteira fora (o primeiro filtro roda antes deste)
+				request>uri regexp "\?.*$" ""
+				# Credenciais em header
+				request>headers>Authorization delete
+				request>headers>Cookie delete
+				request>headers>Set-Cookie delete
+				request>headers>Referer delete
+				# Redirect (307) do FastAPI ecoa a query no Location
+				resp_headers>Location delete
+			}
+		}
 		level INFO
 	}
 }

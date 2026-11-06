@@ -62,6 +62,11 @@ services:
     environment:
       # Lido pelo Caddyfile como nome do site (SAN do certificado).
       GASFLOW_LAN_IP: ${GASFLOW_LAN_IP:?Defina GASFLOW_LAN_IP no --env-file}
+      # Sub-rede da rede `edge`: só o cloudflared vive nela. O Caddy aceita
+      # CF-Connecting-IP apenas quando o peer está nesta faixa; todo o resto
+      # é tratado como cliente final (IP = peer do socket). Com o túnel
+      # desligado a faixa simplesmente nunca aparece.
+      GASFLOW_EDGE_CIDR: ${GASFLOW_EDGE_CIDR:-172.30.0.0/24}
     volumes:
       - ./deploy/home-server/Caddyfile:/etc/caddy/Caddyfile:ro
       # A CA interna e o certificado vivem aqui. PERDER ESTE VOLUME =
@@ -93,6 +98,22 @@ services:
           cpus: "0.5"
     networks:
       - internal
+      # `edge` só existe para o cloudflared (overlay de túnel). O Caddy
+      # participa dela para conseguir identificar o peer do túnel; o
+      # frontend/backend continuam sem qualquer rota para ela.
+      - edge
+
+networks:
+  # Rede exclusiva do túnel. Sub-rede fixa DE PROPÓSITO: o Caddy precisa de
+  # um CIDR estável para decidir se aceita CF-Connecting-IP. 172.30.0.0/24
+  # foi verificado livre (em uso: 172.17–172.21). O frontend NÃO entra aqui;
+  # o cloudflared só alcança `caddy:443`.
+  edge:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
 
 volumes:
   caddy_data:

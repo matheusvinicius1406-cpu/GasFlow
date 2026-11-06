@@ -45,6 +45,38 @@ Para fechar essa lacuna (pendência P1):
 - ou habilitar um segundo volume (`docker volume create` em outro disco);
 - e só então rodar o gate com `--confirm-off-host`.
 
+### 1.1 Desligamento limpo (medido em 05/11/2026)
+
+Fechar o Docker Desktop com a pilha rodando deixa o Postgres sem shutdown
+limpo. No boot seguinte o `StartupXLOG` faz `SyncDataDirectory` (fsync do
+diretório inteiro) **antes** de aceitar conexões:
+
+| Cenário | Tempo até `healthy` |
+|---|---|
+| `docker compose stop` antes de fechar o Desktop | segundos |
+| Desktop fechado com containers rodando (HDD 5400 rpm) | **~28 min** |
+
+Durante a recuperação o backend entra em restart loop (não alcança o banco) —
+é esperado e se resolve sozinho. **Não reinicie o container do Postgres** para
+"acelerar": o fsync recomeça do zero.
+
+```powershell
+# sequência correta ao desligar a máquina
+docker compose ... stop
+# (feche o Docker Desktop depois)
+```
+
+### 1.2 Backup dos segredos de assinatura
+
+O `pg_dump` não inclui os segredos de token (não são banco). Sem eles, um
+restore obriga todo mundo a logar de novo — inclusive os links públicos já
+enviados. Copie junto com cada backup:
+
+```powershell
+docker run --rm -v gasflow-hs-lab_gasflow_secrets:/s:ro `
+  -v "E:\backups\gasflow\secrets":/b alpine sh -c "cp /s/*.key /b/"
+```
+
 ## 2. Gate de migração (`pg_deploy_gate.py`)
 
 O gate recusa migrar sem backup verificado e sem confirmação de destino
@@ -136,6 +168,8 @@ de liberar o acesso.
 | Celular sem Wi-Fi | app sem acesso | é esperado: acesso restrito à LAN |
 | IP do servidor muda por DHCP | `https://<ip>` deixa de responder | reservar DHCP ou atualizar `GASFLOW_LAN_IP` + recriar o caddy |
 | Falha de energia durante escrita | risco de corrupção | restaurar do último dump verificado (seção 4) |
+| Docker Desktop fechado com a pilha rodando | Postgres recupera por ~28 min no próximo boot | aguardar; **não** reiniciar o container. Ver §1.1 |
+| Volume `gasflow_secrets` perdido | todos os tokens emitidos deixam de valer | novo login geral; links públicos antigos caem. Recuperar do backup (§1.2) |
 
 ## 6. Rotina sugerida
 
