@@ -37,12 +37,33 @@ class CreateOrderUseCase:
         client_repo: ClientRepository,
         product_repo: ProductRepository,
         inventory_repo: Optional[InventoryRepository] = None,
+        # P1 §9.4 — preço por segmento. Opcional e com interface mínima
+        # (`price_for(produto, segmento) -> float | None`), para que: (a) o
+        # caso de uso continue testável sem banco configurado; (b) chamadores
+        # antigos (importação, ferramentas de IA) não quebrem.
+        pricing_repo=None,
     ):
         self.order_repo = order_repo
         self.order_item_repo = order_item_repo
         self.client_repo = client_repo
         self.product_repo = product_repo
         self.inventory_repo = inventory_repo
+        self.pricing_repo = pricing_repo
+
+    def _unit_price(self, product, segment: Optional[str]) -> float:
+        """Preço unitário do produto para o segmento do cliente.
+
+        Regra: a tabela de preço por segmento guarda **exceções**. Sem linha
+        para o par (produto, segmento) vale o preço padrão do produto — não há
+        herança entre segmentos, então um preço de restaurante jamais se aplica
+        a uma residência. O valor resolvido é congelado em
+        `order_items.unit_price`, logo alterar a tabela depois não mexe em
+        pedido já registrado.
+        """
+        if self.pricing_repo is None or not segment:
+            return product.preco
+        override = self.pricing_repo.price_for(product.codigo, segment)
+        return float(override) if override is not None else product.preco
 
     def _available_stock(self, product) -> float:
         """Estoque disponível: Inventory (FASE 7.1) com fallback a Product.estoque."""
@@ -52,7 +73,7 @@ class CreateOrderUseCase:
         # Backward compatibility: fallback to Product.estoque
         return product.estoque
 
-    def _build_item(self, item_data: dict, codigo: str) -> tuple:
+    def _build_item(self, item_data: dict, codigo: str, segment: Optional[str] = None) -> tuple:
         """Valida e monta um OrderItem com preço congelado (backend é a autoridade)."""
         product = self.product_repo.buscar_por_codigo(item_data["product_codigo"])
         if not product:
@@ -71,7 +92,7 @@ class CreateOrderUseCase:
                 f"Estoque insuficiente para {product.nome}. Disponível: {available}, solicitado: {quantity}"
             )
 
-        unit_price = product.preco
+        unit_price = self._unit_price(product, segment)
         item = OrderItem(
             order_codigo=codigo,
             product_codigo=product.codigo,
@@ -82,12 +103,12 @@ class CreateOrderUseCase:
         )
         return item, item.subtotal
 
-    def _build_items(self, items_data: list, codigo: str) -> tuple:
+    def _build_items(self, items_data: list, codigo: str, segment: Optional[str] = None) -> tuple:
         """Monta todos os itens do pedido e retorna (itens, subtotal)."""
         order_items = []
         subtotal = 0.0
         for item_data in items_data:
-            item, item_subtotal = self._build_item(item_data, codigo)
+            item, item_subtotal = self._build_item(item_data, codigo, segment)
             order_items.append(item)
             subtotal += item_subtotal
         return order_items, subtotal
@@ -138,7 +159,9 @@ class CreateOrderUseCase:
         address = self._build_address_snapshot(client, data)
 
         # 5. Create items with frozen price (validação de estoque + preço congelado)
-        order_items, subtotal = self._build_items(items_data, codigo)
+        #    O segmento vem do cadastro do cliente (`tipo`), nunca do corpo da
+        #    requisição: quem escolhe o preço não pode escolher o segmento.
+        order_items, subtotal = self._build_items(items_data, codigo, getattr(client, "tipo", None))
 
         # 6. Financial calculation
         delivery_fee, discount, total = self._build_totals(data, subtotal)

@@ -17,6 +17,7 @@ from app.infrastructure.repositories.client_repository import SQLAlchemyClientRe
 from app.infrastructure.repositories.product_repository import SQLAlchemyProductRepository
 from app.infrastructure.repositories.delivery_repository import SQLAlchemyDeliveryDriverRepository
 from app.infrastructure.repositories.inventory_repository import SQLAlchemyInventoryRepository
+from app.infrastructure.repositories.crm_extras_repository import SQLAlchemySegmentPriceRepository
 from app.infrastructure.repositories.financial_repositories import (
     SQLAlchemyReceivableRepository,
     SQLAlchemyFinancialLedgerRepository,
@@ -97,6 +98,9 @@ def create_order(
             client_repo=repos["client"],
             product_repo=repos["product"],
             inventory_repo=repos["inventory"],
+            # P1 §9.4: preço por segmento resolvido no backend, a partir do
+            # `tipo` do cliente — o corpo da requisição não escolhe preço.
+            pricing_repo=SQLAlchemySegmentPriceRepository(db=repos["db"], tenant_id=ctx.tenant_id),
         )
         created = use_case.execute(order.model_dump())
         # Notify operators in realtime: new order appears on the dashboard.
