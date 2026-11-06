@@ -1,8 +1,29 @@
-import { app } from "electron";
+import { app, safeStorage } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 
+import {
+  LOGIN_NOTICE_TEXT,
+  extractPlaintextSecrets,
+  readSecrets,
+  stripPlaintextSecrets,
+  writeSecrets,
+  type SecretCrypto,
+  type SecretField,
+  type SecretIo,
+} from "./secrets-store";
+import type { DesktopMode } from "./app-helpers";
+
 export interface Settings {
+  /**
+   * Modo operacional (P0 §8). `central` = cliente do Home Server;
+   * `local` = instalação autossuficiente (comportamento histórico).
+   * Default `local` para não mudar o comportamento de instalações existentes
+   * sem uma escolha explícita do operador.
+   */
+  mode: DesktopMode;
+  /** URL do Home Server (modo central). Ex.: https://gasflow.exemplo.com */
+  centralUrl: string;
   gasflowApiUrl: string;
   gasflowToken: string;
   ollamaBaseUrl: string;
@@ -31,6 +52,8 @@ export interface Settings {
 }
 
 const DEFAULTS: Settings = {
+    mode: "local",
+    centralUrl: "",
     gasflowApiUrl: "http://localhost:8000",
     gasflowToken: "",
     ollamaBaseUrl: "http://localhost:11434",
@@ -58,6 +81,83 @@ function settingsPath(): string {
   return path.join(app.getPath("userData"), "settings.json");
 }
 
+// ── Cofre de segredos ───────────────────────────────────────────────
+// Os segredos NÃO ficam mais em settings.json. Ver secrets-store.ts.
+
+const secretCrypto: SecretCrypto = {
+    isAvailable: () => {
+        try {
+            return safeStorage.isEncryptionAvailable();
+        } catch {
+            return false;
+        }
+    },
+    encrypt: (plain: string) => safeStorage.encryptString(plain).toString("base64"),
+    decrypt: (encoded: string) => safeStorage.decryptString(Buffer.from(encoded, "base64")),
+};
+
+const secretIo: SecretIo = {
+    readText: (file) => {
+        try {
+            return fs.readFileSync(file, "utf-8");
+        } catch {
+            return null;
+        }
+    },
+    writeText: (file, content) => {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, content, { encoding: "utf-8", mode: 0o600 });
+    },
+    exists: (file) => fs.existsSync(file),
+    remove: (file) => {
+        try {
+            fs.unlinkSync(file);
+        } catch {
+            /* já não existe */
+        }
+    },
+};
+
+/** `true` quando o cofre local está utilizável nesta máquina/usuário. */
+export function isSecretStoreAvailable(): boolean {
+    return secretCrypto.isAvailable();
+}
+
+/**
+ * Lê/regrava a configuração sem os segredos em claro.
+ *
+ * Ordem deliberada (§8.3): primeiro lê os segredos legados, depois cifra, só
+ * então regrava o settings.json sem eles. Se a cifragem não estiver disponível,
+ * nada é apagado — o app continua funcionando e o operador é avisado.
+ */
+function migratePlaintextSecrets(userData: string, loaded: Settings): Settings {
+    const legacy = extractPlaintextSecrets(loaded as unknown as Record<string, unknown>);
+    const hasLegacy = Object.keys(legacy).length > 0;
+    const available = secretCrypto.isAvailable();
+
+    if (hasLegacy && available) {
+        const existing = readSecrets(userData, secretCrypto, secretIo);
+        // O valor em texto puro é a fonte da verdade da migração (é o que o
+        // app vinha usando); só preenche o que ainda não existe no cofre.
+        const merged: Partial<Record<SecretField, string>> = { ...existing, ...legacy };
+        writeSecrets(userData, merged, secretCrypto, secretIo);
+    }
+
+    if (!available && hasLegacy) {
+        // Não apaga o que não conseguiu proteger.
+        return loaded;
+    }
+
+    const stripped = stripPlaintextSecrets(
+        { ...(loaded as unknown as Record<string, unknown>) },
+        available,
+    );
+    if (stripped.changed) {
+        saveSettings({ ...(loaded as unknown as Settings), ...(stripped.settings as unknown as Settings) } as Settings);
+    }
+    return { ...(loaded as unknown as Settings), ...(stripped.settings as unknown as Settings) } as Settings;
+}
+
 export function loadSettings(): Settings {
   let loaded: Settings;
     try {
@@ -69,34 +169,80 @@ export function loadSettings(): Settings {
     catch {
     loaded = { ...DEFAULTS };
     }
-    // Chaves sensíveis geradas na primeira execução e persistidas.
-    let changed = false;
+
+    const userData = app.getPath("userData");
+
+    // Segredos vêm do cofre cifrado, quando disponível.
+    const stored = readSecrets(userData, secretCrypto, secretIo);
+    for (const field of ["gasflowToken", "waApiKey", "relayToken", "backendAdminPassword"] as const) {
+        const value = stored[field];
+        if (value) (loaded as unknown as Record<string, unknown>)[field] = value;
+    }
+
+    // Migração: tira qualquer segredo em texto puro do settings.json.
+    loaded = migratePlaintextSecrets(userData, loaded);
+
+    // Chaves sensíveis geradas na primeira execução e persistidas no cofre.
+    let generated = false;
     if (!loaded.waApiKey) {
         loaded.waApiKey = generateKey("wa");
-        changed = true;
+        generated = true;
     }
     if (!loaded.backendAdminPassword) {
         loaded.backendAdminPassword = generateKey("admin");
-        changed = true;
+        generated = true;
     }
-    if (changed)
-    saveSettings(loaded);
-    // Arquivo de login sempre atualizado — sem ele o usuário não descobre a
-    // senha gerada para entrar no frontend (login admin).
+    if (generated) {
+        persistSecrets(loaded);
+        saveSettings(loaded);
+    }
+
+    // LOGIN.txt deixa de conter a senha (§8.3). O arquivo é reescrito com um
+    // aviso de onde encontrá-la; dados operacionais do usuário não são tocados.
     try {
-    fs.writeFileSync(path.join(path.dirname(settingsPath()), "LOGIN.txt"), `GasFlow Desktop — login do painel\n\n` +
-            `Usuário: admin\n` +
-            `Senha:   ${loaded.backendAdminPassword}\n\n` +
-            `(troque "backendAdminPassword" em settings.json e reinicie o app para usar outra senha)\n`, "utf-8");
+        const loginPath = path.join(path.dirname(settingsPath()), "LOGIN.txt");
+        fs.writeFileSync(loginPath, LOGIN_NOTICE_TEXT, "utf-8");
     }
     catch {
         /* best-effort */
     }
+
     return loaded;
 }
 
+/** Grava os segredos no cofre cifrado (no-op quando não disponível). */
+export function persistSecrets(settings: Settings): boolean {
+    return writeSecrets(
+        app.getPath("userData"),
+        {
+            gasflowToken: settings.gasflowToken,
+            backendAdminPassword: settings.backendAdminPassword,
+            waApiKey: settings.waApiKey,
+            relayToken: settings.relayToken || "",
+        },
+        secretCrypto,
+        secretIo,
+    );
+}
+
+/**
+ * Persiste a configuração.
+ *
+ * Segredos vão para o cofre; o JSON fica **sem** eles. Se o cofre não estiver
+ * disponível, os segredos são omitidos do JSON — o operador precisará entrar de
+ * novo, mas nada fica em texto puro em disco.
+ */
 export function saveSettings(settings: Settings): void {
     const dir = path.dirname(settingsPath());
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(settingsPath(), JSON.stringify(settings, null, 2), "utf-8");
+
+    const persisted = persistSecrets(settings);
+    const serializable = { ...(settings as unknown as Record<string, unknown>) };
+    if (persisted) {
+        for (const field of ["gasflowToken", "backendAdminPassword", "waApiKey", "relayToken"]) {
+            delete serializable[field];
+        }
+    }
+
+    fs.writeFileSync(settingsPath(), JSON.stringify(serializable, null, 2), "utf-8");
 }

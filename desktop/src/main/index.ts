@@ -87,11 +87,25 @@ const { printRawBytes } = require("./print-transport");
 let orchestrator = null;
 let printWorker = null;
 // ── Helpers ──────────────────────────────────────────────────────────
+// P0 §8: o Desktop tem dois modos explícitos.
+//   central → cliente do Home Server (HTTPS + PostgreSQL central). NÃO sobe
+//             backend local: um segundo banco (SQLite) na mesma máquina faria
+//             o operador ver dados divergentes do painel web.
+//   local   → comportamento histórico (uvicorn + SQLite no userData).
+// `resolveServer` (app-helpers, testado sem GUI) decide a base URL e se os
+// serviços locais sobem.
+function resolvedServer() {
+    return (0, app_helpers_1.resolveServer)(settings.mode || "local", settings.gasflowApiUrl, settings.centralUrl);
+}
+function runLocalServices() {
+    return resolvedServer().runLocalServices;
+}
 function backendPort() {
     return (0, app_helpers_1.backendPort)(settings.gasflowApiUrl);
 }
 function backendUrl() {
-    return (0, app_helpers_1.backendUrl)(settings.gasflowApiUrl);
+    const resolved = resolvedServer();
+    return resolved.baseUrl || (0, app_helpers_1.backendUrl)(settings.gasflowApiUrl);
 }
 function waBaseUrl() {
     return (0, app_helpers_1.waBaseUrl)(settings.waPort);
@@ -134,6 +148,11 @@ function resolvePython() {
 function ensureBackend() {
     if (backend)
         return backend;
+    // Guarda de modo: em modo central não existe backend local, e subir um por
+    // engano criaria o segundo banco que o modo central existe para evitar.
+    if (!runLocalServices()) {
+        throw new Error("Modo central: o backend local não é iniciado (use o Home Server).");
+    }
     const { command, args, cwd } = resolvePython();
     const userData = electron_1.app.getPath("userData");
     const sqliteUrl = (0, app_helpers_1.sqliteDatabaseUrl)(userData);
@@ -230,21 +249,25 @@ function ensureOrchestrator() {
         }
     };
 
-    // Backend (API central + frontend servido). Health: GET /health.
-    orchestrator.register({
-        name: "backend",
-        start: () => ensureBackend().start(),
-        stop: () => ensureBackend().stop(),
-        isHealthy: async () => {
-            try {
-                const res = await fetch(`${backendUrl()}/health`, { signal: AbortSignal.timeout(2000) });
-                return res.ok;
-            } catch {
-                return false;
-            }
-        },
-        onEvent,
-    });
+    // Backend (API + frontend servido). Só existe em modo local: em modo
+    // central o processo é do Home Server, e "reiniciar" aqui não faria
+    // sentido (o app não é dono do processo).
+    if (runLocalServices()) {
+        orchestrator.register({
+            name: "backend",
+            start: () => ensureBackend().start(),
+            stop: () => ensureBackend().stop(),
+            isHealthy: async () => {
+                try {
+                    const res = await fetch(`${backendUrl()}/health`, { signal: AbortSignal.timeout(2000) });
+                    return res.ok;
+                } catch {
+                    return false;
+                }
+            },
+            onEvent,
+        });
+    }
 
     // Serviço WhatsApp (Baileys). Health: GET /api/health.
     orchestrator.register({
@@ -581,10 +604,45 @@ function createWindow() {
         webPreferences: {
             contextIsolation: true,
             nodeIntegration: false,
+            // §8.3: sandbox explícito. O preload só usa `require("electron")`
+            // (contextBridge/ipcRenderer), que continua disponível sob sandbox —
+            // nenhuma API do Node precisa escapulir para o renderer.
+            sandbox: true,
+            webSecurity: true,
             // Ponte IPC (window.gasflow + window.gasflowUpdater) — dist/preload/index.js.
             preload: path_1.default.join(__dirname, "..", "preload", "index.js"),
         },
     });
+
+    // ── Política de navegação (§8.3) ────────────────────────────────
+    // Antes não havia nenhuma: um link na página (ou conteúdo injetado) podia
+    // navegar a janela principal para qualquer origem e links externos abriam
+    // uma janela Electron nova, sem preload e sem as proteções do app.
+    const isSameOrigin = (target) => {
+        try {
+            return new URL(target).origin === new URL(backendUrl()).origin;
+        }
+        catch {
+            return false;
+        }
+    };
+    // Links externos vão para o navegador do sistema — nunca para uma janela
+    // Electron controlada por conteúdo de terceiros.
+    mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+        if (/^https:\/\//i.test(url))
+            void electron_1.shell.openExternal(url);
+        return { action: "deny" };
+    });
+    // Navegação da janela principal: só a própria origem do backend.
+    mainWindow.webContents.on("will-navigate", (event, url) => {
+        if (!isSameOrigin(url)) {
+            event.preventDefault();
+            logger_1.logger.warn("app", `navegação bloqueada para fora da origem: ${url}`);
+        }
+    });
+    // Permissões de dispositivo: negadas por padrão (o app não usa câmera, mic
+    // nem geolocalização no renderer; o rastreio do entregador é no Mobile).
+    mainWindow.webContents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
     // Logger espelha linhas para o renderer (console de logs da UI).
     logger_1.setRendererSender((channel, payload) => {
         try {
@@ -622,9 +680,22 @@ if (!gotLock) {
 else {
     electron_1.app.on("second-instance", () => mainWindow?.focus());
     electron_1.app.whenReady().then(async () => {
+        const server = resolvedServer();
+        // Modo central mal configurado é fail-closed: sem URL válida não existe
+        // a quem se conectar, e cair para o backend local esconderia o erro
+        // enquanto o operador acharia estar no banco central.
+        if (server.mode === "central" && server.error) {
+            const { dialog } = await Promise.resolve().then(() => __importStar(require("electron")));
+            await dialog.showErrorBox("GasFlow Desktop — modo central", `Configuração inválida do Home Server:\n\n${server.error}\n\n` +
+                "Ajuste `centralUrl` em settings.json (ex.: https://gasflow.exemplo.com) e abra o app novamente.");
+            electron_1.app.quit();
+            return;
+        }
+        logger_1.logger.info("app", `modo ${server.mode} → ${server.baseUrl}`);
         // Plano de serviços decidido uma vez (flags do settings.json) — as
         // decisões puras ficam em app-helpers.planServices (testadas sem GUI).
-        const plan = (0, app_helpers_1.planServices)(settings);
+        // Em modo central, gateway WhatsApp e agente locais não sobem (§8.1).
+        const plan = (0, app_helpers_1.planServicesForMode)(settings, server.runLocalServices);
         // Handlers de settings registrados cedo — o renderer pode chamar a
         // qualquer momento depois do preload.
         registerSettingsIpc();
@@ -640,11 +711,19 @@ else {
             visionModel: settings.ollamaVisionModel,
         });
         try {
-            // F10.3: backend sob orquestração — falha no boot não mata o app;
-            // o health loop continua tentando (a janela mostra o estado).
-            await startOrchestrated("backend");
-            createWindow();
-            logger_1.logger.info("app", `backend pronto em ${backendUrl()} — frontend original servido pelo FastAPI`);
+            if (server.runLocalServices) {
+                // F10.3: backend sob orquestração — falha no boot não mata o app;
+                // o health loop continua tentando (a janela mostra o estado).
+                await startOrchestrated("backend");
+                createWindow();
+                logger_1.logger.info("app", `backend pronto em ${backendUrl()} — frontend original servido pelo FastAPI`);
+            }
+            else {
+                // Modo central: a janela carrega direto o Home Server. Sem
+                // backend local, sem SQLite local, sem watchdog de processo.
+                createWindow();
+                logger_1.logger.info("app", `cliente do Home Server: ${backendUrl()}`);
+            }
         }
         catch (e) {
             logger_1.logger.error("app", `backend não subiu: ${e.message}`);
