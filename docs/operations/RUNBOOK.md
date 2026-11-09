@@ -5,12 +5,25 @@ Complementa `docs/home-server/OPERATIONS.md` (Gate 1) e
 continuidade exigidos na finalização (§14) e registra, sem maquiar, o que não
 pôde ser exercitado nesta execução.
 
-> **Estado da evidência:** o Docker daemon desta máquina está parado. Iniciá-lo
-> reativaria containers de projetos não autorizados (`gasflow`/e2e e `twenty`,
-> ambos com `restart: unless-stopped`), o que a autorização proíbe
-> explicitamente. Portanto **nenhum procedimento de runtime abaixo foi
+> **Estado da evidência (reverificado em 09/11/2026):** o Docker daemon desta
+> máquina está parado (`docker info` → não conecta em
+> `npipe:////./pipe/dockerDesktopLinuxEngine`) e não existe runtime isolado
+> (sem Podman/containerd/colima, o WSL não tem `dockerd`). Iniciar o Docker
+> Desktop reativaria containers de projetos não autorizados (`gasflow`/e2e e
+> `twenty`, ambos com `restart: unless-stopped`/`always`), o que a autorização
+> proíbe explicitamente. Portanto **nenhum procedimento de runtime abaixo foi
 > executado nesta sessão** — estão documentados e validados apenas na parte
-> estática (`docker compose config`).
+> estática, sempre com o project name obrigatório `gasflow-hs-finalization`:
+>
+> | Pilha (`-f prod -f homeserver -f <overlay> --env-file deploy/home-server/.env.lab`) | `config --quiet` |
+> |---|---|
+> | `docker-compose.homeserver.lab.yml` | **exit=0** |
+> | `docker-compose.homeserver.lan.yml` | **exit=0** |
+> | `docker-compose.homeserver.tunnel.yml` | **exit=0** (sem `TUNNEL_TOKEN` a pilha **falha fechada**) |
+>
+> Execução real de stack, healthcheck, backup e restore continua **PENDENTE**.
+> Evidência completa da reauditoria (totais de testes, classificação das 21
+> falhas, migrações, segurança): `docs/release/FINAL_MISSION_100/HOMOLOGATION_2026-11-09.md`.
 
 ---
 
@@ -114,6 +127,21 @@ As três migrações desta finalização são **aditivas**:
 
 Nenhuma remove coluna, tabela ou dado.
 
+**Compatibilidade de dialeto (correção de 06/11/2026):** `c9e1f3b5d7a8`
+usava `server_default=sa.text("0"/"1")` em colunas booleanas, o que compila
+para `BOOLEAN DEFAULT 0/1` e o PostgreSQL recusa
+(`default expression is of type integer`). Agora usa
+`sa.false()`/`sa.true()` (compila para `false`/`true` no PostgreSQL e `0`/`1`
+no SQLite) e o backfill grava `TRUE`. A regressão é coberta por
+`test_boolean_server_defaults_are_dialect_safe`.
+
+**Limite da prova:** a cadeia foi executada de `a4b5c6d7e8f9` até `head`
+apenas em **SQLite isolado** (75 tabelas, backfill conferido). A execução em
+**PostgreSQL não foi feita** nesta máquina: não há servidor, `psql`/`pg_dump`
+nem daemon Docker. O SQL offline para PostgreSQL foi gerado e inspecionado
+(`DEFAULT false/true`, sem `BOOLEAN DEFAULT 0/1`), mas isso é análise estática,
+não execução.
+
 ---
 
 ## 5. Cenários de falha
@@ -163,6 +191,17 @@ SHA-256 do **certificado** antes de entregar o APK ao `PackageInstaller`. Falha
 Se o manifesto publicado ficar inconsistente, o app rejeita e mantém a versão
 instalada: o efeito é "não atualizou", nunca "instalou algo errado".
 
+> **Atenção ao APK universal (06/11/2026):** o `app-release.apk` presente em
+> `mobile/android/app/build/outputs/apk/release/` contém as ABIs
+> `arm64-v8a`, `armeabi-v7a`, `armeabi`, `x86` e `x86_64`, mas
+> `librnscreens.so` existe **somente** em `arm64-v8a`. Como
+> `ScreensModule` chama `System.loadLibrary("rnscreens")`, instalar esse APK
+> em aparelho não-arm64 tende a falhar em runtime. **Não distribuir este
+> artefato universal.** O build de release comprovado é
+> `-PreactNativeArchitectures=arm64-v8a` (ajuste o default do
+> `gradle.properties` ou corrija o build das demais ABIs antes de publicar).
+> Este APK não foi validado em aparelho físico.
+
 ### 5.6 Falha de atualização do Desktop / rollback
 
 `allowDowngrade: false` — não existe rollback automático. Recuperação manual:
@@ -197,9 +236,32 @@ Nenhum serviço escuta em `0.0.0.0`.
 
 | Item | Bloqueio |
 |---|---|
-| Subida do stack e healthchecks reais | Docker daemon parado (ver aviso no topo) |
+| Subida do stack e healthchecks reais | Docker daemon parado e sem runtime isolado; iniciar o Desktop reativaria projetos não autorizados |
 | Backup + restore executados | depende do stack |
+| Migração executada em PostgreSQL | sem servidor/`psql`/`pg_dump`/Docker; só SQLite isolado foi exercitado |
 | Pareamento/envio real do WhatsApp | número de teste dedicado (ação humana) |
-| Túnel com Cloudflare Access | credenciais/domínio + Access configurado |
-| Teste físico do APK 1.2.2 | aparelho Android por USB |
+| Túnel com Cloudflare Access | credenciais/domínio + Access configurado; `TUNNEL_TOKEN` ausente (fail-closed) |
+| Teste físico do APK 1.2.2 | aparelho Android por USB; além disso o APK atual é universal com `librnscreens.so` só em arm64 |
 | Assinatura Authenticode do Desktop | certificado de code signing |
+
+**Evidência desta revisão (06/11/2026):** backend completo, frontend, mobile,
+desktop e WhatsApp têm logs de execução em
+`%TEMP%\opencode\gasflow-gate-20261106-130634`; a cadeia de migrações foi
+repetida em SQLite isolado (`14-migrations-sqlite-lab-rerun.log`). O que não
+tem log de runtime nesta máquina não é apresentado como executado.
+
+**Evidência da reauditoria (09/11/2026)** — logs em
+`%TEMP%\opencode\gasflow-gate-final-20261109\`:
+
+- suíte oficial do backend (`-m "not live and not slow"`): **2645 passed,
+  21 failed, 15 skipped, 17 deselected** em 47m40s; as 21 falhas estão
+  classificadas por bisseção em `HOMOLOGATION_2026-11-09.md` (12 são regressão
+  de contrato de serviço, 1 invariante de roles, 1 teste desatualizado, 1 órfão,
+  1 sobre-ristrito, 5 ambiente/AppLocker, 1 benchmark de tempo);
+- 7 grupos isolados reexecutados com comando explícito: **419 testes, todos
+  `exit=0`** (`10..16-*-rerun.log` + `.cmd.txt`);
+- frontend **90 arquivos / 528 testes, `exit=0`**; WhatsApp 187; Desktop 189;
+  Mobile 166 + `tsc --noEmit` ok; `ruff check` ok;
+- varredura de segredos no diff `a16fa6d..8080ba2` (20.231 linhas): **0
+  casamentos**;
+- Docker continua parado; `.env.lab` confirmado fora do git (`.gitignore:98`).

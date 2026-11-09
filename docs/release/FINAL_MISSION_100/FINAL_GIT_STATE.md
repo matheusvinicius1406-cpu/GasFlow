@@ -1,5 +1,55 @@
 # Final Git State
 
+## Atualização de 09/11/2026 — fechamento da auditoria de evidências
+
+- Branch `integration/gasflow-finalization-2026-11-06` inalterada; HEAD auditado
+  `8080ba2` (8 commits `a16fa6d..8080ba2`), `a16fa6d` confirmado ancestral,
+  stash vazio, 5 worktrees, **nenhum push/PR/merge/tag** e nenhum worktree
+  irmão tocado.
+- Suíte oficial do backend: **2645 passed / 21 failed / 15 skipped / 17
+  deselected** (47m40s, `exit=1`); 7 grupos isolados reexecutados com comando
+  explícito → **419/419 `exit=0`**; frontend **528/528 `exit=0`**; WhatsApp 187;
+  Desktop 189; Mobile 166 + `tsc` ok; `ruff` ok.
+- Inconsistência "235 vs 259" resolvida: ambos são números de **mensagem de
+  commit**, não de execução (259 = soma 44+22+8+137+10+35+3; 235 não
+  corresponde a nenhum subconjunto nem a nenhuma seleção reproduzível). Totais
+  reais e seleções em `HOMOLOGATION_2026-11-09.md`.
+- As 21 falhas foram bissectadas até o commit de origem: 12 regressão de
+  contrato (`084e0e7`, impacta o agente de impressão do Desktop), 1 invariante
+  de roles (`SERVICE` 8 vs 7), 1 teste desatualizado (idempotência por tenant),
+  1 órfão (`mobileUpdate.ts`), 1 sobre-ristrito (volume `gasflow_secrets`),
+  5 AppLocker/`ortools` e 1 benchmark de tempo. **Nenhuma asserção foi
+  enfraquecida e nenhum teste foi alterado para passar.**
+- Migrações `b7d3e1f9a2c4` (A), `c9e1f3b5d7a8` (B) e `e5a7c9d1f3b6` (B):
+  executadas em **SQLite isolado** (`alembic current` = head, `exit=0`);
+  **PostgreSQL não executado** (sem servidor/`psql`/`pg_dump`/daemon).
+- Compose Home Server validado estaticamente nas 3 pilhas com project name
+  `gasflow-hs-finalization` (`config --quiet` → `exit=0`); **nenhum container
+  iniciado** — runtime isolado continua inexistente nesta máquina.
+- Segurança estática: `ruff` limpo e **0 segredos** no diff `a16fa6d..8080ba2`
+  (20.231 linhas). APK 1.2.2/code 5 auditado: **não distribuir** (universal com
+  `librnscreens.so` só em `arm64-v8a`) e **não validado em aparelho**.
+- Relatório completo: `docs/release/FINAL_MISSION_100/HOMOLOGATION_2026-11-09.md`
+  (tabela final de decisão por módulo).
+
+## Atualização de 06/11/2026 — reauditoria de homologação
+
+- Branch: `integration/gasflow-finalization-2026-11-06` · HEAD `8080ba2`
+  (worktree `GasFlow-integration`), remoto `matheusvinicius1406-cpu/GasFlow`.
+- APK presente no disco nesta data **não é** o artefato de 30/10 nem o de
+  31/10: `mobile/android/app/build/outputs/apk/release/app-release.apk`,
+  **52.737.456 bytes**, SHA-256
+  `c1500df3eef4fc0eb3d2fc8c9dc29d0a042d4fca993a39b806102262c71cea3e`,
+  `versionName=1.2.2`, `versionCode=5`, `applicationId=com.gasflowdriver`,
+  assinado com `CN=GasFlow Driver` (APK Signature Scheme v2; sem v3/v4).
+- **Risco novo:** esse APK é **universal** (`arm64-v8a`, `armeabi-v7a`,
+  `armeabi`, `x86`, `x86_64`) e só `arm64-v8a` contém `librnscreens.so`.
+  Instalar em aparelho não-arm64 tende a falhar em runtime. Não distribuir;
+  rebuildar com `-PreactNativeArchitectures=arm64-v8a` ou corrigir as demais
+  ABIs. Registrado no `RUNBOOK.md` §5.5.
+- O SHA-256 `f2c33ba4…557ef` (30/10) e o par `fe21486d…`/`52.695.120`
+  (31/10) continuam apenas como histórico e **não** descrevem o artefato atual.
+
 ## Atualização de 04/11/2026 — entrega do Home Server
 
 - Branch: `release/home-server-candidate` (worktree `GasFlow-integration`).
