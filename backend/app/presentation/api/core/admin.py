@@ -823,3 +823,234 @@ async def list_audit(
         }
     finally:
         db.close()
+
+
+# ── Credenciais de serviço (impressão, relay e dispositivos) ────────────
+#
+# Ciclo de vida administrativo do que o Desktop usa como identidade de
+# máquina. Duas regras que o endpoint garante:
+#
+# 1. a chave em claro aparece UMA vez (criação/rotação) e nunca mais — o
+#    banco guarda só SHA-256, e a listagem devolve apenas prefixo/escopos;
+# 2. administrar credencial é operação de ADMIN do PRÓPRIO tenant: um
+#    administrador de outra empresa recebe 404 (não 403, que confirmaria a
+#    existência do recurso alheio).
+#
+# A recuperação após perda do cofre do Desktop é a ROTAÇÃO: o administrador
+# confere fisicamente o dispositivo, obtém a chave nova aqui e a instala no
+# app. O seed de boot nunca sobrescreve a credencial registrada — aceitar
+# automaticamente qualquer chave nova enviada pelo Desktop seria um bypass
+# de autenticação, não uma recuperação.
+
+
+class CreateDeviceCredentialBody(BaseModel):
+    """Cadastro de um dispositivo no modo central."""
+
+    device_id: str = Field(..., min_length=2, max_length=40, description="Apelido estável (hostname/patrimônio)")
+    scopes: List[str] = Field(
+        default_factory=lambda: ["printer.agent", "driver.relay"],
+        description="Escopos mínimos do dispositivo",
+    )
+
+
+class RotateCredentialBody(BaseModel):
+    """Janela de transição opcional para o componente receber a chave nova."""
+
+    grace_minutes: int = Field(0, ge=0, le=120)
+
+
+def _service_credential_repo():
+    from app.infrastructure.repositories.service_credential_repository import (
+        SQLAlchemyServiceCredentialRepository,
+    )
+
+    return SQLAlchemyServiceCredentialRepository(_session())
+
+
+def _credential_public(credential) -> dict:
+    """Snapshot público: nunca inclui chave, hash ou hash anterior."""
+    from app.domain.security.service_credential import is_device_credential
+
+    return {
+        "name": credential.name,
+        "kind": "device" if is_device_credential(credential.name) else "service",
+        "tenant_id": credential.tenant_id,
+        "scopes": sorted(credential.scopes),
+        "status": credential.status.value,
+        "key_prefix": credential.key_prefix,
+        "created_at": credential.created_at.isoformat() if credential.created_at else None,
+        "updated_at": credential.updated_at.isoformat() if credential.updated_at else None,
+        "revoked_at": credential.revoked_at.isoformat() if credential.revoked_at else None,
+        "previous_key_valid_until": (
+            credential.previous_key_expires_at.isoformat()
+            if credential.previous_key_expires_at
+            else None
+        ),
+    }
+
+
+def _get_tenant_credential(repo, ctx: TenantContext, name: str):
+    """Carrega a credencial do tenant do ator; outro tenant é 404."""
+    credential = repo.find_by_name(name)
+    if credential is None or credential.tenant_id != ctx.tenant_id:
+        raise HTTPException(status_code=404, detail="Service credential not found")
+    return credential
+
+
+def _rotate_and_audit(ctx: TenantContext, name: str, grace_minutes: int) -> dict:
+    """Rotação compartilhada entre o nome do serviço e o id do dispositivo."""
+    repo = _service_credential_repo()
+    db = repo.db
+    try:
+        before = _credential_public(_get_tenant_credential(repo, ctx, name))
+        credential, key = repo.rotate_key(name, grace_minutes=grace_minutes)
+        payload = {**_credential_public(credential), "service_key": key}
+        _audit_mutation(
+            ctx,
+            "SERVICE_CREDENTIAL_ROTATED",
+            "service_credential",
+            credential.name,
+            before,
+            _credential_public(credential),
+        )
+        return payload
+    finally:
+        db.close()
+
+
+@router.get("/service-credentials")
+async def list_service_credentials(
+    ctx: TenantContext = Depends(require_permission("settings.update")),
+):
+    """Credenciais do tenant (inclusive revogadas) — sem material secreto."""
+    repo = _service_credential_repo()
+    try:
+        return {
+            "credentials": [
+                _credential_public(c) for c in repo.list_by_tenant(ctx.tenant_id, include_revoked=True)
+            ]
+        }
+    finally:
+        repo.db.close()
+
+
+@router.post("/service-credentials/devices", status_code=201)
+async def create_device_credential(
+    body: CreateDeviceCredentialBody,
+    ctx: TenantContext = Depends(require_permission("settings.update")),
+):
+    """Registra um dispositivo e devolve a chave UMA vez (instalar no app).
+
+    O `device_id` é único globalmente: o mesmo apelido em outra empresa
+    responde 409 — é o que impede um dispositivo de uma empresa ser adotado
+    por outra. O tenant gravado é o da sessão do administrador; o corpo não
+    escolhe empresa.
+    """
+    from app.domain.security.service_credential import device_credential_name, validate_device_id
+
+    try:
+        device_id = validate_device_id(body.device_id)
+        name = device_credential_name(device_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    repo = _service_credential_repo()
+    db = repo.db
+    try:
+        existing = repo.find_by_name(name)
+        if existing is not None:
+            # Mensagem igual nos dois casos: não confirma se o dispositivo
+            # pertence a outra empresa.
+            raise HTTPException(
+                status_code=409,
+                detail="device_id indisponível; se for este dispositivo, use a rotação",
+            )
+        try:
+            credential, key = repo.register(
+                name=name,
+                tenant_id=ctx.tenant_id,
+                scopes=body.scopes,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        payload = {**_credential_public(credential), "service_key": key}
+        _audit_mutation(
+            ctx,
+            "SERVICE_CREDENTIAL_CREATED",
+            "service_credential",
+            credential.name,
+            None,
+            _credential_public(credential),
+        )
+        return payload
+    finally:
+        db.close()
+
+
+@router.post("/service-credentials/devices/{device_id}/rotate")
+async def rotate_device_credential(
+    device_id: str,
+    body: RotateCredentialBody,
+    ctx: TenantContext = Depends(require_permission("settings.update")),
+):
+    """Rotação/recuperação de um dispositivo (ex.: cofre do Desktop perdido)."""
+    from app.domain.security.service_credential import device_credential_name, validate_device_id
+
+    try:
+        name = device_credential_name(validate_device_id(device_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return _rotate_and_audit(ctx, name, body.grace_minutes)
+
+
+@router.post("/service-credentials/{name}/rotate")
+async def rotate_service_credential(
+    name: str,
+    body: RotateCredentialBody,
+    ctx: TenantContext = Depends(require_permission("settings.update")),
+):
+    """Rotação explícita do serviço semeado (`print`, `relay`)."""
+    return _rotate_and_audit(ctx, name, body.grace_minutes)
+
+
+def _revoke_and_audit(ctx: TenantContext, name: str) -> dict:
+    repo = _service_credential_repo()
+    db = repo.db
+    try:
+        before = _credential_public(_get_tenant_credential(repo, ctx, name))
+        revoked = repo.revoke(name)
+        _audit_mutation(
+            ctx,
+            "SERVICE_CREDENTIAL_REVOKED",
+            "service_credential",
+            revoked.name,
+            before,
+            _credential_public(revoked),
+        )
+        return _credential_public(revoked)
+    finally:
+        db.close()
+
+
+@router.post("/service-credentials/devices/{device_id}/revoke")
+async def revoke_device_credential(
+    device_id: str,
+    ctx: TenantContext = Depends(require_permission("settings.update")),
+):
+    """Revoga a credencial de um dispositivo (efeito imediato)."""
+    from app.domain.security.service_credential import device_credential_name, validate_device_id
+
+    try:
+        name = device_credential_name(validate_device_id(device_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return _revoke_and_audit(ctx, name)
+
+
+@router.post("/service-credentials/{name}/revoke")
+async def revoke_service_credential(
+    name: str,
+    ctx: TenantContext = Depends(require_permission("settings.update")),
+):
+    """Revoga a credencial: chamadas seguintes recebem 401 na hora."""
+    return _revoke_and_audit(ctx, name)

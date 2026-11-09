@@ -30,6 +30,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import re
 import secrets
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -50,6 +51,32 @@ KEY_PREFIX_LEN = 12
 SCOPE_PRINTER_AGENT = "printer.agent"
 SCOPE_DRIVER_RELAY = "driver.relay"
 KNOWN_SCOPES: FrozenSet[str] = frozenset({SCOPE_PRINTER_AGENT, SCOPE_DRIVER_RELAY})
+
+#: Prefixo das credenciais de DISPOSITIVO (modo central). O nome é derivado do
+#: `device_id` informado pelo administrador, então dois tenants não podem
+#: registrar o mesmo dispositivo — `name` é único globalmente.
+DEVICE_NAME_PREFIX = "device:"
+
+#: `device_id` é um apelido estável escolhido pelo administrador (hostname,
+#: patrimônio): sem espaços/`:` para não colidir com o prefixo do nome.
+DEVICE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{1,39}$")
+
+
+def device_credential_name(device_id: str) -> str:
+    """`loja-centro-01` → `device:loja-centro-01`."""
+    return f"{DEVICE_NAME_PREFIX}{device_id}"
+
+
+def is_device_credential(name: str) -> bool:
+    return bool(name) and name.startswith(DEVICE_NAME_PREFIX)
+
+
+def validate_device_id(device_id: str) -> str:
+    """Normaliza e valida o apelido do dispositivo; erro de cadastro é 422."""
+    normalized = (device_id or "").strip().lower()
+    if not DEVICE_ID_PATTERN.match(normalized):
+        raise ValueError("device_id inválido: use 2-40 caracteres [a-z0-9._-]")
+    return normalized
 
 
 def generate_service_key() -> str:
@@ -103,6 +130,8 @@ class ServiceCredential:
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
     revoked_at: Optional[datetime] = None
+    #: Fim da janela em que a chave ANTERIOR (pós-rotação) ainda autentica.
+    previous_key_expires_at: Optional[datetime] = None
 
     @property
     def is_active(self) -> bool:

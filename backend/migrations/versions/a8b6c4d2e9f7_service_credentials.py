@@ -18,8 +18,7 @@ tabela e seus índices; nenhuma coluna, tabela ou dado existente é alterado, e
 
 O seed das credenciais NÃO acontece aqui (por design): o boot registra as
 credenciais a partir de `PRINTER_SERVICE_KEY`/`RELAY_SERVICE_KEY` de forma
-idempotente, então o mesmo caminho serve para Alembic e `create_all`, e uma
-ch ausente simplesmente não cria credencial (fail-closed).
+idempotente, então o mesmo caminho serve para Alembic e `create_all`, e umachave ausente simplesmente não cria credencial (fail-closed).
 
 Revision ID: a8b6c4d2e9f7
 Revises: e5a7c9d1f3b6

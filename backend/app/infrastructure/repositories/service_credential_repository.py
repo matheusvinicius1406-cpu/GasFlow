@@ -12,7 +12,7 @@ administração (boot/teste), nunca expostas ao próprio serviço.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import List, Optional, Sequence, Tuple
 
 from sqlalchemy.orm import Session
@@ -51,6 +51,7 @@ class SQLAlchemyServiceCredentialRepository:
             created_at=model.created_at,
             updated_at=model.updated_at,
             revoked_at=model.revoked_at,
+            previous_key_expires_at=model.previous_key_expires_at,
         )
 
     # ── Leitura ───────────────────────────────────────────
@@ -81,17 +82,36 @@ class SQLAlchemyServiceCredentialRepository:
         """
         if not presented_key:
             return None, "missing_credential"
+        presented_hash = hash_service_key(presented_key)
         model = (
             self.db.query(ServiceCredentialModel)
-            .filter(ServiceCredentialModel.key_hash == hash_service_key(presented_key))
+            .filter(ServiceCredentialModel.key_hash == presented_hash)
             .first()
         )
+        matched_previous = False
         if model is None:
-            # Defesa em profundidade: confirma em tempo constante mesmo que a
-            # consulta por hash tenha achado (evita depender só do índice).
+            # Janela de transição: a chave anterior continua válida somente
+            # até `previous_key_expires_at`. Vencida, o filtro não a encontra
+            # e a recusa é a mesma de uma chave desconhecida.
+            model = (
+                self.db.query(ServiceCredentialModel)
+                .filter(
+                    ServiceCredentialModel.previous_key_hash == presented_hash,
+                    ServiceCredentialModel.previous_key_expires_at.isnot(None),
+                    ServiceCredentialModel.previous_key_expires_at > datetime.utcnow(),
+                )
+                .first()
+            )
+            matched_previous = model is not None
+        if model is None:
             return None, "credential_not_found"
         credential = self._to_entity(model)
-        if not verify_service_key(presented_key, credential.key_hash):
+        # Defesa em profundidade: confirma em tempo constante mesmo que a
+        # consulta por hash tenha achado (evita depender só do índice).
+        expected_hash = (
+            model.previous_key_hash if matched_previous else credential.key_hash
+        )
+        if not verify_service_key(presented_key, expected_hash):
             return None, "invalid_credential"
         if not credential.is_active:
             return None, "credential_revoked"
@@ -131,15 +151,36 @@ class SQLAlchemyServiceCredentialRepository:
         self.db.refresh(model)
         return self._to_entity(model), key
 
-    def rotate_key(self, name: str, new_key: Optional[str] = None) -> Tuple[ServiceCredential, str]:
-        """Troca o segredo. A chave anterior deixa de valer na hora."""
+    def rotate_key(
+        self,
+        name: str,
+        new_key: Optional[str] = None,
+        grace_minutes: int = 0,
+    ) -> Tuple[ServiceCredential, str]:
+        """Troca o segredo. Sem `grace_minutes`, a chave anterior cai na hora.
+
+        Com janela de transição, o hash ANTERIOR fica registrado por tempo
+        limitado (`previous_key_expires_at`) para o componente autorizado
+        receber a chave nova sem 401. Passado o prazo, o hash anterior deixa
+        de autenticar — a credencial não fica com dois segredos ativos
+        indefinidamente.
+        """
         model = self.db.query(ServiceCredentialModel).filter(ServiceCredentialModel.name == name).first()
         if model is None:
             raise ValueError(f"credencial de serviço '{name}' não existe")
+        if grace_minutes < 0:
+            raise ValueError("grace_minutes não pode ser negativo")
         key = new_key or generate_service_key()
+        now = datetime.utcnow()
+        if grace_minutes > 0:
+            model.previous_key_hash = model.key_hash
+            model.previous_key_expires_at = now + timedelta(minutes=grace_minutes)
+        else:
+            model.previous_key_hash = None
+            model.previous_key_expires_at = None
         model.key_hash = hash_service_key(key)
         model.key_prefix = key_prefix(key)
-        model.updated_at = datetime.utcnow()
+        model.updated_at = now
         self.db.commit()
         self.db.refresh(model)
         return self._to_entity(model), key
@@ -149,9 +190,13 @@ class SQLAlchemyServiceCredentialRepository:
         model = self.db.query(ServiceCredentialModel).filter(ServiceCredentialModel.name == name).first()
         if model is None:
             raise ValueError(f"credencial de serviço '{name}' não existe")
+        now = datetime.utcnow()
         model.status = ServiceCredentialStatus.REVOKED.value
-        model.revoked_at = datetime.utcnow()
-        model.updated_at = datetime.utcnow()
+        model.revoked_at = now
+        model.updated_at = now
+        # Revogação encerra a janela de transição: a chave anterior também cai.
+        model.previous_key_hash = None
+        model.previous_key_expires_at = None
         self.db.commit()
         self.db.refresh(model)
         return self._to_entity(model)

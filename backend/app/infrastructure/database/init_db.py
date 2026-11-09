@@ -12,6 +12,7 @@ from app.infrastructure.database.connection import SessionLocal, engine
 from app.infrastructure.repositories.client_model import ClientModel  # noqa: F401
 from app.infrastructure.repositories.order_model import OrderModel  # noqa: F401
 from app.infrastructure.repositories.order_item_model import OrderItemModel  # noqa: F401
+from app.infrastructure.repositories.service_credential_model import ServiceCredentialModel  # noqa: F401
 from app.infrastructure.repositories.product_model import ProductModel  # noqa: F401
 from app.infrastructure.repositories.delivery_model import DeliveryDriverModel  # noqa: F401
 from app.infrastructure.repositories.driver_stock_model import (  # noqa: F401 — F7
@@ -364,8 +365,8 @@ def _seed_service_credentials_if_needed() -> None:
     from app.domain.security.service_credential import (
         SCOPE_DRIVER_RELAY,
         SCOPE_PRINTER_AGENT,
+        verify_service_key,
     )
-    from app.infrastructure.repositories.service_credential_model import ServiceCredentialModel
     from app.infrastructure.repositories.service_credential_repository import (
         SQLAlchemyServiceCredentialRepository,
     )
@@ -385,10 +386,50 @@ def _seed_service_credentials_if_needed() -> None:
 
     try:
         ServiceCredentialModel.__table__.create(bind=engine, checkfirst=True)
+        # Banco SQLite existente (Desktop atualizado): `create_all` não altera
+        # tabela já criada. O seed roda antes da cadeia leve de colunas, e a
+        # janela de rotação precisa existir para o SELECT do repositório não
+        # falhar com "no such column". Em PostgreSQL o Alembic cuida disso.
+        if engine.url.get_backend_name() == "sqlite":
+            from sqlalchemy import text
+
+            with engine.begin() as conn:
+                existing_columns = {
+                    row[1]
+                    for row in conn.execute(text('PRAGMA table_info("service_credentials")')).fetchall()
+                }
+                for column_name in ("previous_key_hash", "previous_key_expires_at"):
+                    if column_name not in existing_columns:
+                        conn.execute(
+                            text(
+                                f'ALTER TABLE "service_credentials" ADD COLUMN "{column_name}" TEXT'
+                            )
+                        )
         repo = SQLAlchemyServiceCredentialRepository(SessionLocal())
         for name, key, scopes in configured:
-            if repo.find_by_name(name) is not None:
-                continue  # já registrada — nunca sobrescreve a chave existente
+            existing = repo.find_by_name(name)
+            if existing is not None:
+                # Nunca sobrescreve: o boot não é canal de rotação. Mas ficar
+                # em silêncio é o que transforma "cofre perdido" em 401
+                # permanente sem diagnóstico — por isso o aviso explícito
+                # (sem chave, sem hash) quando a env não corresponde.
+                if not verify_service_key(key, existing.key_hash):
+                    log.warning(
+                        "service_credentials.seed.key_mismatch name=%s tenant=%s "
+                        "reason=env_key_not_registered (rotacão/recuperação via "
+                        "POST /admin/service-credentials/%s/rotate)",
+                        name,
+                        existing.tenant_id,
+                        name,
+                    )
+                if not existing.is_active:
+                    log.warning(
+                        "service_credentials.seed.revoked name=%s tenant=%s (credencial revogada; "
+                        "o seed NÃO reativa)",
+                        name,
+                        existing.tenant_id,
+                    )
+                continue
             credential, _clear_key = repo.register(name=name, tenant_id=tenant_id, scopes=scopes, service_key=key)
             log.info(
                 "service_credentials.seed.created name=%s tenant=%s scopes=%s prefix=%s",

@@ -33,6 +33,10 @@ class ServiceCredentialModel(Base):
     # Somente o SHA-256; a chave em claro nunca é persistida.
     key_hash: Mapped[str] = mapped_column(String(128), nullable=False, unique=True, index=True)
     key_prefix: Mapped[Optional[str]] = mapped_column(String(KEY_PREFIX_LEN), nullable=True)
+    #: Janela de transição: hash da chave substituída e quando ela deixa de
+    #: valer. Só o hash é persistido; a chave em claro nunca volta ao banco.
+    previous_key_hash: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    previous_key_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
