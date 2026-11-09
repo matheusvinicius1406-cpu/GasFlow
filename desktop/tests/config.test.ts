@@ -101,3 +101,33 @@ test("settings.json corrompido cai nos defaults e regenera chaves", () => {
     assert.equal(s2.waPort, 3101);
   });
 });
+
+test("modo local gera credenciais de serviço com 256 bits base64url", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gf-cfg-test-"));
+  withStubbedElectron(tmp, () => {
+    delete req.cache[req.resolve(cfgPath)];
+    const cfg = req(cfgPath);
+    const s = cfg.loadSettings();
+    assert.equal(s.mode, "local", "default é modo local");
+    for (const field of ["printServiceKey", "relayServiceKey"]) {
+      assert.match(String(s[field]), /^[A-Za-z0-9_-]{43}$/, `${field} deve ser base64url de 32 bytes`);
+      assert.equal(String(s[field]).startsWith("print-"), false, "sem o formato antigo previsível");
+    }
+    assert.notEqual(s.printServiceKey, s.relayServiceKey, "credenciais independentes");
+  });
+});
+
+test("modo central NÃO gera chave local de impressão/relay", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gf-cfg-test-"));
+  withStubbedElectron(tmp, () => {
+    delete req.cache[req.resolve(cfgPath)];
+    fs.writeFileSync(path.join(tmp, "settings.json"), JSON.stringify({ mode: "central" }), "utf-8");
+    const cfg = req(cfgPath);
+    const s = cfg.loadSettings();
+    assert.equal(s.mode, "central");
+    // Uma chave gerada aqui não existe no Home Server: só produziria 401.
+    assert.equal(s.printServiceKey, "", "nenhuma chave local gerada no modo central");
+    assert.equal(s.relayServiceKey, "", "nenhuma chave local gerada no modo central");
+    assert.equal(s.deviceServiceKey, "", "credencial do dispositivo vem do administrador");
+  });
+});

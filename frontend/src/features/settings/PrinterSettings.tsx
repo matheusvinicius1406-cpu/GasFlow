@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   AlertTriangle,
   CheckCircle2,
+  KeyRound,
   Loader2,
   Printer,
   RefreshCw,
@@ -61,7 +62,12 @@ interface PrinterBridge {
   printerSetName?: (name: string) => Promise<{ ok: boolean; printerName: string }>
   printerStatus?: () => Promise<{ ok: boolean; status: LocalPrinterStatus }>
   printerTest?: () => Promise<{ ok: boolean; error?: string; printerName?: string }>
+  /** Credencial de serviço — gravada no cofre do app, nunca no JSON. */
+  serviceKeySet?: (kind: 'device' | 'print' | 'relay', key: string) => Promise<{ ok: boolean; error?: string }>
 }
+
+/** Mesmo formato do backend: 32 bytes em base64url, sem padding. */
+const SERVICE_KEY_PATTERN = /^[A-Za-z0-9_-]{43}$/
 
 interface BackendPrinterStatus {
   status: string
@@ -122,6 +128,9 @@ export function PrinterSettings() {
   const [loading, setLoading] = useState(true)
   const [testing, setTesting] = useState(false)
   const [retrying, setRetrying] = useState<string | null>(null)
+  const [serviceKey, setServiceKey] = useState('')
+  const [serviceKeyKind, setServiceKeyKind] = useState<'device' | 'print' | 'relay'>('device')
+  const [savingKey, setSavingKey] = useState(false)
 
   const refresh = useCallback(async () => {
     // O backend é a fonte da fila; o estado local vem da ponte. Nenhum dos
@@ -193,6 +202,33 @@ export function PrinterSettings() {
     } finally {
       setTesting(false)
       await refresh()
+    }
+  }
+
+  const saveServiceKey = async () => {
+    if (!bridge?.serviceKeySet) return
+    const key = serviceKey.trim()
+    if (!SERVICE_KEY_PATTERN.test(key)) {
+      toast.error('Credencial em formato inválido', 'Cole a chave completa emitida pelo administrador (43 caracteres).')
+      return
+    }
+    setSavingKey(true)
+    try {
+      const res = await bridge.serviceKeySet(serviceKeyKind, key)
+      if (res?.ok) {
+        const label =
+          serviceKeyKind === 'device'
+            ? 'Credencial do dispositivo instalada'
+            : `Credencial de ${serviceKeyKind === 'print' ? 'impressão' : 'relay'} instalada`
+        toast.success(label, 'A nova credencial vale a partir do próximo ciclo.')
+        setServiceKey('')
+      } else {
+        toast.error('Credencial recusada', res?.error || 'Sem detalhes.')
+      }
+    } catch (e) {
+      toast.error('Não foi possível salvar a credencial', e instanceof Error ? e.message : 'Erro inesperado.')
+    } finally {
+      setSavingKey(false)
     }
   }
 
@@ -366,6 +402,49 @@ export function PrinterSettings() {
           )}
         </CardContent>
       </Card>
+
+      {bridge?.serviceKeySet && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <KeyRound className="h-5 w-5" />
+              Credencial deste computador
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <p className="text-sm text-muted-foreground">
+              No <strong>modo central</strong>, impressão e relay usam uma credencial individual emitida
+              pelo administrador do Home Server. No <strong>modo local</strong>, use esta tela apenas
+              para <strong>recuperar</strong> uma credencial rotacionada (cofre do Windows perdido).
+              A chave fica no cofre protegido — nunca em texto puro — e aparece uma única vez na
+              emissão.
+            </p>
+            <div className="grid gap-2 sm:grid-cols-[200px_1fr_auto]">
+              <Select
+                value={serviceKeyKind}
+                onChange={(e) => setServiceKeyKind(e.target.value as 'device' | 'print' | 'relay')}
+              >
+                <option value="device">Dispositivo (central)</option>
+                <option value="print">Impressão (local)</option>
+                <option value="relay">Relay (local)</option>
+              </Select>
+              <input
+                type="password"
+                value={serviceKey}
+                onChange={(e) => setServiceKey(e.target.value)}
+                placeholder="Credencial (base64url, 43 caracteres)"
+                autoComplete="off"
+                spellCheck={false}
+                className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground"
+              />
+              <Button onClick={() => void saveServiceKey()} disabled={savingKey || !serviceKey.trim()}>
+                {savingKey ? <Loader2 className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />}
+                Instalar
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader>

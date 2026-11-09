@@ -12,6 +12,7 @@ import {
   type SecretField,
   type SecretIo,
 } from "./secrets-store";
+import { generateServiceKey } from "./service-key";
 import type { DesktopMode } from "./app-helpers";
 
 export interface Settings {
@@ -46,6 +47,14 @@ export interface Settings {
    * independente de `waApiKey`. Injetada como `RELAY_SERVICE_KEY`.
    */
   relayServiceKey?: string;
+  /**
+   * Credencial de DISPOSITIVO (modo central). É emitida por um administrador
+   * do Home Server (`POST /admin/service-credentials/devices`) e instalada
+   * nesta máquina; o Desktop NUNCA a gera sozinho. Usada no lugar das chaves
+   * locais quando o app é cliente do servidor central, para que uma chave
+   * privilegiada global não seja distribuída a todos os computadores.
+   */
+  deviceServiceKey?: string;
   updateChannel?: string;
   // App do Entregador — relay na nuvem (Fase 1). Vazio = desligado.
   relayEnabled?: boolean;
@@ -82,11 +91,16 @@ const DEFAULTS: Settings = {
     waAutoReply: false,
     printServiceKey: "",
     relayServiceKey: "",
+    deviceServiceKey: "",
     waWebPanel: { enabled: false },
     printerName: "",
     printerEnabled: true,
 };
 
+/**
+ * Chaves legadas (WhatsApp/admin) — formato antigo, mantido por compatibilidade.
+ * Credenciais de SERVIÇO usam `generateServiceKey()` (node:crypto), não isto.
+ */
 function generateKey(prefix: string): string {
     return `${prefix}-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
 }
@@ -188,7 +202,7 @@ export function loadSettings(): Settings {
 
     // Segredos vêm do cofre cifrado, quando disponível.
     const stored = readSecrets(userData, secretCrypto, secretIo);
-    for (const field of ["gasflowToken", "waApiKey", "relayToken", "backendAdminPassword", "printServiceKey", "relayServiceKey"] as const) {
+    for (const field of ["gasflowToken", "waApiKey", "relayToken", "backendAdminPassword", "printServiceKey", "relayServiceKey", "deviceServiceKey"] as const) {
         const value = stored[field];
         if (value) (loaded as unknown as Record<string, unknown>)[field] = value;
     }
@@ -202,15 +216,18 @@ export function loadSettings(): Settings {
         loaded.waApiKey = generateKey("wa");
         generated = true;
     }
-    // Chaves de serviço próprias (print/relay): geradas por instalação e
-    // nunca compartilhadas com o WhatsApp — se uma vazar, a outra (e o
-    // gateway) continuam protegidos.
-    if (!loaded.printServiceKey) {
-        loaded.printServiceKey = generateKey("print");
+    // Chaves de serviço próprias (print/relay) — SOMENTE no modo local, onde
+    // o backend embutido é o dono da credencial. No modo central o dispositivo
+    // recebe uma credencial individual do Home Server (deviceServiceKey);
+    // gerar uma chave local ali só produziria 401 — o servidor central nunca
+    // a registrou — e daria a falsa impressão de um segredo válido.
+    const localMode = loaded.mode !== "central";
+    if (localMode && !loaded.printServiceKey) {
+        loaded.printServiceKey = generateServiceKey();
         generated = true;
     }
-    if (!loaded.relayServiceKey) {
-        loaded.relayServiceKey = generateKey("relay");
+    if (localMode && !loaded.relayServiceKey) {
+        loaded.relayServiceKey = generateServiceKey();
         generated = true;
     }
     if (!loaded.backendAdminPassword) {
@@ -246,6 +263,7 @@ export function persistSecrets(settings: Settings): boolean {
             relayToken: settings.relayToken || "",
             printServiceKey: settings.printServiceKey || "",
             relayServiceKey: settings.relayServiceKey || "",
+            deviceServiceKey: settings.deviceServiceKey || "",
         },
         secretCrypto,
         secretIo,
@@ -266,7 +284,7 @@ export function saveSettings(settings: Settings): void {
     const persisted = persistSecrets(settings);
     const serializable = { ...(settings as unknown as Record<string, unknown>) };
     if (persisted) {
-        for (const field of ["gasflowToken", "backendAdminPassword", "waApiKey", "relayToken", "printServiceKey", "relayServiceKey"]) {
+        for (const field of ["gasflowToken", "backendAdminPassword", "waApiKey", "relayToken", "printServiceKey", "relayServiceKey", "deviceServiceKey"]) {
             delete serializable[field];
         }
     }

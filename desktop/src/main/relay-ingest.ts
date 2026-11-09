@@ -11,9 +11,11 @@
  *
  * O POST direto do app (/api/v1/driver/location) só funciona na LAN.
  * Posições vindas da rua chegam ao desktop pelo relay; aqui elas são
- * ingestadas no backend com auth de máquina (X-GasFlow-Key — a CREDENCIAL
- * PRÓPRIA do relay, settings.relayServiceKey, injetada no backend como
- * RELAY_SERVICE_KEY no boot; independente da chave do WhatsApp).
+ * ingestadas no backend com auth de máquina (X-GasFlow-Key — a credencial
+ * PRÓPRIA do relay: settings.relayServiceKey no modo local, ou a credencial
+ * individual do dispositivo no modo central). O tenant NÃO é enviado por
+ * padrão: quem o deriva da credencial é o servidor. `tenantId` só é enviado
+ * quando configurado, e serve apenas para confirmar o vínculo.
  *
  * Fire-and-forget: o relay-client já tem reconexão/backoff próprios;
  * falha de ingestão é log (warn), nunca derruba o desktop. Sem fila —
@@ -28,7 +30,7 @@ class IngestClient {
         this.deps = deps;
         this.baseUrl = (deps.baseUrl || "").replace(/\/+$/, "");
         this.serviceKey = deps.serviceKey || "";
-        this.tenantId = deps.tenantId || "default";
+        this.tenantId = deps.tenantId || "";
         this.log = deps.log || (() => undefined);
         this.HttpImpl = deps.HttpImpl || node_http_1.http;
     }
@@ -45,7 +47,9 @@ class IngestClient {
             return;
         }
         const body = JSON.stringify({
-            tenant_id: this.tenantId,
+            // Omissão é o caso normal: o servidor resolve o tenant da
+            // credencial. Sem fallback universal para "default".
+            ...(this.tenantId ? { tenant_id: this.tenantId } : {}),
             driver_id: payload.driver_id,
             positions: [payload],
         });

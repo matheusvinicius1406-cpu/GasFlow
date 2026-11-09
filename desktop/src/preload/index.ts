@@ -28,6 +28,9 @@ const api = {
     printerSetName: (name) => electron_1.ipcRenderer.invoke("settings:setPrinterName", name),
     printerStatus: () => electron_1.ipcRenderer.invoke("printer:status"),
     printerTest: () => electron_1.ipcRenderer.invoke("printer:test"),
+    // Credencial de serviço (device/print/relay) — emitida pelo administrador
+    // e gravada no cofre DPAPI do main process.
+    serviceKeySet: (kind, key) => electron_1.ipcRenderer.invoke("settings:setServiceKey", { kind, key }),
     // WhatsApp Web panel (protótipo, flag waWebPanel.enabled)
     waWebStatuses: () => electron_1.ipcRenderer.invoke("wa-web:statuses"),
     waWebShow: (accountId, bounds) => electron_1.ipcRenderer.invoke("wa-web:show", { accountId, bounds }),

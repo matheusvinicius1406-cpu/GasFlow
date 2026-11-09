@@ -32,6 +32,10 @@ export const SECRET_FIELDS = [
   // o agente de impressão e o relay de localização não herdam `waApiKey`.
   "printServiceKey",
   "relayServiceKey",
+  // Credencial de DISPOSITIVO (modo central): emitida pelo administrador do
+  // Home Server, nunca gerada nesta máquina. Substitui as chaves locais
+  // quando o Desktop é cliente do servidor central.
+  "deviceServiceKey",
 ] as const;
 
 export type SecretField = (typeof SECRET_FIELDS)[number];

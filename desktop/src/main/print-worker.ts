@@ -45,7 +45,7 @@ export interface PrintWorkerOptions {
 
 export interface PrintWorkerEvent {
     /** `replayed` = já tinha saído nesta máquina; não foi reimpresso. */
-    type: "printed" | "replayed" | "failed" | "expired" | "idle_error";
+    type: "printed" | "replayed" | "failed" | "expired" | "idle_error" | "unauthorized";
     orderId?: string;
     detail: string;
 }
@@ -66,7 +66,7 @@ export interface PrintWorkerStatus {
 type FetchNextResult =
     | { kind: "job"; job: { id: string; order_id: string }; escpos_base64: string; expiredJobs: number }
     | { kind: "empty"; expiredJobs: number }
-    | { kind: "error"; detail: string };
+    | { kind: "error"; detail: string; unauthorized?: boolean };
 
 const DEFAULT_POLL_MS = 3_000;
 /** Um worker sem tick recente é considerado doente pelo orquestrador. */
@@ -166,9 +166,16 @@ export class PrintWorker {
             if (claimed.kind === "error") {
                 // Erro de rede/back-end/chave: não marca como impressora offline
                 // (o problema pode ser o backend, não a térmica).
+                const changed = this.lastError !== claimed.detail;
                 this.state = "ERROR";
                 this.lastError = claimed.detail;
                 this.lastTickAt = Date.now();
+                // Credencial recusada avisa UMA vez por transição (não a cada
+                // poll de 3s): sem isso o operador só vê "Com erro" e não
+                // descobre que precisa pedir rotação/recuperação ao admin.
+                if (claimed.unauthorized && changed) {
+                    this.emit({ type: "unauthorized", detail: claimed.detail });
+                }
                 return { printed: false };
             }
 
@@ -268,7 +275,11 @@ export class PrintWorker {
             if (res.status === 401 || res.status === 403) {
                 return {
                     kind: "error",
-                    detail: `chave de serviço rejeitada pelo backend (HTTP ${res.status}) — confira a chave configurada no app`,
+                    unauthorized: true,
+                    detail:
+                        `chave de serviço rejeitada pelo backend (HTTP ${res.status}) — ` +
+                        "confira a credencial nas configurações; se o cofre desta máquina foi perdido, " +
+                        "peça ao administrador para rotacionar a credencial do dispositivo",
                 };
             }
             if (!res.ok) {

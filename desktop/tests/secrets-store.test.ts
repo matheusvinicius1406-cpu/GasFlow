@@ -156,6 +156,7 @@ describe("secrets-store — migração do texto puro", () => {
       [...SECRET_FIELDS].sort(),
       [
         "backendAdminPassword",
+        "deviceServiceKey",
         "gasflowToken",
         "printServiceKey",
         "relayServiceKey",

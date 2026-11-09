@@ -110,6 +110,17 @@ function backendUrl() {
 function waBaseUrl() {
     return (0, app_helpers_1.waBaseUrl)(settings.waPort);
 }
+// ── Credenciais de serviço (print/relay) ────────────────────────────
+// Modo local: chave GERADA nesta máquina e registrada pelo backend embutido.
+// Modo central: chave de DISPOSITIVO emitida pelo administrador do Home Server
+// (`deviceServiceKey`) — uma por computador, revogável, com escopo mínimo.
+// NUNCA se envia uma chave global do Home Server para todos os desktops.
+function printCredential() {
+    return runLocalServices() ? (settings.printServiceKey || "") : (settings.deviceServiceKey || "");
+}
+function relayCredential() {
+    return runLocalServices() ? (settings.relayServiceKey || "") : (settings.deviceServiceKey || "");
+}
 function notify(title, body) {
     try {
         if (mainWindow?.isFocused())
@@ -328,9 +339,11 @@ function ensurePrintWorker() {
     if (!printWorker) {
         printWorker = new PrintWorker({
             baseUrl: backendUrl(),
-            // Credencial própria do agente de impressão (escopo printer.agent)
-            // — NÃO é a chave do WhatsApp: impressão não alcança o gateway.
-            serviceKey: settings.printServiceKey || "",
+            // Credencial própria do agente de impressão (escopo printer.agent).
+            // Local = chave da instalação; central = credencial do dispositivo.
+            // Em nenhum dos dois é a chave do WhatsApp: impressão não alcança
+            // o gateway.
+            serviceKey: printCredential(),
             printerName: settings.printerName || "",
             // Anti-duplicata: o backend devolve o job à fila quando o POST do
             // resultado se perde, e o cupom não pode sair duas vezes.
@@ -339,6 +352,11 @@ function ensurePrintWorker() {
                 logger_1.logger.info("print", `${event.type}: ${event.detail}`);
                 if (event.type === "failed") {
                     notify("GasFlow — falha na impressão", event.detail);
+                }
+                else if (event.type === "unauthorized") {
+                    // 401/403 repetido a cada poll não pode virar "sem sinal":
+                    // o operador precisa saber que a credencial foi recusada.
+                    notify("GasFlow — credencial de impressão recusada", event.detail);
                 }
                 else if (event.type === "expired") {
                     // Cupom de dia anterior que não saiu: sem aviso, o pedido fica
@@ -379,6 +397,28 @@ function registerProtectedIpc() {
     electron_1.ipcMain.handle("auth:session-changed", () => {
         // login/logout/change-password: força refetch de permissões.
         ipc_permissions_1.clearPermissionCache();
+        return { ok: true };
+    });
+    // Instalação de credencial de serviço pelo administrador autenticado nesta
+    // janela (rotação/recuperação). A chave vai direto para o cofre DPAPI e
+    // nunca para settings.json/log. O `kind` limita onde ela é gravada:
+    //   device → modo central (impressão + relay deste computador)
+    //   print  → modo local (agente de impressão)
+    //   relay  → modo local (ingestão de localização)
+    (0, ipc_permissions_1.registerProtectedHandler)("settings:setServiceKey", "admin.settings", async (_event, args) => {
+        const { isServiceKey } = require("./service-key");
+        const kind = args?.kind;
+        const key = args?.key;
+        if (!["device", "print", "relay"].includes(kind)) {
+            return { ok: false, error: "tipo de credencial inválido" };
+        }
+        if (!isServiceKey(key)) {
+            return { ok: false, error: "credencial inválida: esperado base64url de 32 bytes" };
+        }
+        const field = kind === "device" ? "deviceServiceKey" : kind === "print" ? "printServiceKey" : "relayServiceKey";
+        settings = { ...settings, [field]: String(key) };
+        (0, config_1.saveSettings)(settings);
+        logger_1.logger.info("settings", `credencial de serviço (${kind}) atualizada (valor não registrado)`);
         return { ok: true };
     });
     // reports:export-pdf (F9) → printToPDF da view atual: os gráficos da
@@ -759,7 +799,16 @@ else {
         // F10.3: agente também sob orquestração (antes só havia retry no boot).
         void startOrchestrated("agent");
         // F10.7: worker de impressão (pula se desligado nas configurações).
-        if (plan.printer) {
+        // Fail-closed: sem credencial não há como autenticar na fila. No modo
+        // central isso é o esperado até o administrador registrar ESTE
+        // dispositivo — subir o worker sem chave só produziria 401 silencioso.
+        if (plan.printer && !printCredential()) {
+            logger_1.logger.warn("print", server.runLocalServices
+                ? "sem credencial de impressão nesta instalação — worker não iniciado"
+                : "modo central: dispositivo sem credencial registrada — peça ao administrador " +
+                    "POST /admin/service-credentials/devices e instale a chave nas configurações");
+        }
+        else if (plan.printer) {
             void startOrchestrated("printer");
         }
         else {
@@ -782,16 +831,22 @@ else {
         // real. Desligado por padrão (relayEnabled=false no settings.json).
         // A decisão (flag E url) vem do plano de serviços, a mesma testada em
         // app-helpers.planServices.
-        if (plan.relay) {
+        if (plan.relay && !relayCredential()) {
+            logger_1.logger.warn("relay", server.runLocalServices
+                ? "sem credencial de relay nesta instalação — ingestão não iniciada"
+                : "modo central: dispositivo sem credencial registrada — ingestão de posições não iniciada");
+        }
+        else if (plan.relay) {
             // Fix do elo morto (rastreador): posição vinda da rua era entregue
             // ao renderer e descartada — o mapa do operador nunca via o
             // entregador fora da WiFi do depósito. Agora o main process ingere
-            // no backend embutido (auth service-to-service via credencial
-            // própria do relay, injetada no backend como RELAY_SERVICE_KEY).
+            // no backend (auth service-to-service via credencial própria do
+            // relay/dispositivo). O tenant NÃO vai no corpo: o servidor o
+            // resolve da credencial.
             const relayIngest = new relay_ingest_1.IngestClient({
                 baseUrl: backendUrl(),
-                serviceKey: settings.relayServiceKey || "",
-                tenantId: settings.relayTenant || "default",
+                serviceKey: relayCredential(),
+                tenantId: settings.relayTenant || "",
                 log: (level, scope, message) => logger_1.logger[level](scope, message),
             });
             relayClient = new relay_client_1.RelayClient({
