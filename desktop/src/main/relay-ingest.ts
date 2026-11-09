@@ -11,9 +11,9 @@
  *
  * O POST direto do app (/api/v1/driver/location) só funciona na LAN.
  * Posições vindas da rua chegam ao desktop pelo relay; aqui elas são
- * ingestadas no backend com auth de máquina (X-GasFlow-Key — a mesma
- * chave injetada no backend no boot, settings.waApiKey), mesmo padrão
- * service-to-service do /whatsapp/incoming.
+ * ingestadas no backend com auth de máquina (X-GasFlow-Key — a CREDENCIAL
+ * PRÓPRIA do relay, settings.relayServiceKey, injetada no backend como
+ * RELAY_SERVICE_KEY no boot; independente da chave do WhatsApp).
  *
  * Fire-and-forget: o relay-client já tem reconexão/backoff próprios;
  * falha de ingestão é log (warn), nunca derruba o desktop. Sem fila —

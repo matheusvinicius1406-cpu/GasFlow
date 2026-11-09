@@ -34,6 +34,18 @@ export interface Settings {
   waPort: number;
   waApiKey: string;
   waAutoReply: boolean;
+  /**
+   * Credencial do agente de impressão (X-GasFlow-Key da rota
+   * `printer.agent`) — INDEPENDENTE de `waApiKey`: o print-worker não herda
+   * a credencial do WhatsApp. Gerada no primeiro boot e injetada no backend
+   * como `PRINTER_SERVICE_KEY`.
+   */
+  printServiceKey?: string;
+  /**
+   * Credencial do relay de localização (escopo `driver.relay`) — também
+   * independente de `waApiKey`. Injetada como `RELAY_SERVICE_KEY`.
+   */
+  relayServiceKey?: string;
   updateChannel?: string;
   // App do Entregador — relay na nuvem (Fase 1). Vazio = desligado.
   relayEnabled?: boolean;
@@ -68,6 +80,8 @@ const DEFAULTS: Settings = {
     waPort: 3101,
     waApiKey: "",
     waAutoReply: false,
+    printServiceKey: "",
+    relayServiceKey: "",
     waWebPanel: { enabled: false },
     printerName: "",
     printerEnabled: true,
@@ -174,7 +188,7 @@ export function loadSettings(): Settings {
 
     // Segredos vêm do cofre cifrado, quando disponível.
     const stored = readSecrets(userData, secretCrypto, secretIo);
-    for (const field of ["gasflowToken", "waApiKey", "relayToken", "backendAdminPassword"] as const) {
+    for (const field of ["gasflowToken", "waApiKey", "relayToken", "backendAdminPassword", "printServiceKey", "relayServiceKey"] as const) {
         const value = stored[field];
         if (value) (loaded as unknown as Record<string, unknown>)[field] = value;
     }
@@ -186,6 +200,17 @@ export function loadSettings(): Settings {
     let generated = false;
     if (!loaded.waApiKey) {
         loaded.waApiKey = generateKey("wa");
+        generated = true;
+    }
+    // Chaves de serviço próprias (print/relay): geradas por instalação e
+    // nunca compartilhadas com o WhatsApp — se uma vazar, a outra (e o
+    // gateway) continuam protegidos.
+    if (!loaded.printServiceKey) {
+        loaded.printServiceKey = generateKey("print");
+        generated = true;
+    }
+    if (!loaded.relayServiceKey) {
+        loaded.relayServiceKey = generateKey("relay");
         generated = true;
     }
     if (!loaded.backendAdminPassword) {
@@ -219,6 +244,8 @@ export function persistSecrets(settings: Settings): boolean {
             backendAdminPassword: settings.backendAdminPassword,
             waApiKey: settings.waApiKey,
             relayToken: settings.relayToken || "",
+            printServiceKey: settings.printServiceKey || "",
+            relayServiceKey: settings.relayServiceKey || "",
         },
         secretCrypto,
         secretIo,
@@ -239,7 +266,7 @@ export function saveSettings(settings: Settings): void {
     const persisted = persistSecrets(settings);
     const serializable = { ...(settings as unknown as Record<string, unknown>) };
     if (persisted) {
-        for (const field of ["gasflowToken", "backendAdminPassword", "waApiKey", "relayToken"]) {
+        for (const field of ["gasflowToken", "backendAdminPassword", "waApiKey", "relayToken", "printServiceKey", "relayServiceKey"]) {
             delete serializable[field];
         }
     }

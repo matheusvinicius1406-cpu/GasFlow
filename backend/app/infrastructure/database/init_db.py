@@ -1,5 +1,5 @@
 from app.infrastructure.database.base import Base  # noqa: F401
-from app.infrastructure.database.connection import engine
+from app.infrastructure.database.connection import SessionLocal, engine
 
 # Importa todos os modelos para criar as tabelas.
 # Os imports abaixo são side-effect: registrar a classe no módulo faz o
@@ -334,6 +334,71 @@ def _seed_rbac_if_needed() -> None:
             "rbac.seed.applied",
             extra={**stats},
         )
+
+
+def _seed_service_credentials_if_needed() -> None:
+    """Registra as credenciais de serviço interno a partir do ambiente (idempotente).
+
+    Identidades independentes do gateway WhatsApp (menor privilégio):
+
+    - `print`  → escopo `printer.agent`  (agente de impressão do Desktop)
+    - `relay`  → escopo `driver.relay`   (relay de localização)
+
+    Contrato fail-closed:
+
+    - sem `PRINTER_SERVICE_KEY`/`RELAY_SERVICE_KEY` no ambiente → NENHUMA
+      credencial é criada (nada de chave default, nada de herdado do
+      WHATSAPP_SERVICE_KEY);
+    - chave já registrada → não regrava (o boot roda a cada início; trocar a
+      chave exige rotação explícita, não restart);
+    - o tenant da credencial vem de `SERVICE_CREDENTIAL_TENANT` (instalação
+      single-tenant do Desktop usa `default`) — é configuração do SERVIDOR,
+      nunca aceita da requisição.
+
+    A tabela é criada se faltar (`checkfirst`): bancos SQLite legados criados
+    por `create_all` antes desta revisão não passam pelo Alembic no boot.
+    """
+    import logging
+    import os
+
+    from app.domain.security.service_credential import (
+        SCOPE_DRIVER_RELAY,
+        SCOPE_PRINTER_AGENT,
+    )
+    from app.infrastructure.repositories.service_credential_model import ServiceCredentialModel
+    from app.infrastructure.repositories.service_credential_repository import (
+        SQLAlchemyServiceCredentialRepository,
+    )
+
+    log = logging.getLogger("gasflow.init_db")
+
+    wanted = (
+        ("print", "PRINTER_SERVICE_KEY", (SCOPE_PRINTER_AGENT,)),
+        ("relay", "RELAY_SERVICE_KEY", (SCOPE_DRIVER_RELAY,)),
+    )
+    configured = [(name, key, scopes) for name, env, scopes in wanted if (key := os.getenv(env, "").strip())]
+    if not configured:
+        log.info("service_credentials.seed.skipped reason=no_service_keys")
+        return
+
+    tenant_id = os.getenv("SERVICE_CREDENTIAL_TENANT", "default").strip() or "default"
+
+    try:
+        ServiceCredentialModel.__table__.create(bind=engine, checkfirst=True)
+        repo = SQLAlchemyServiceCredentialRepository(SessionLocal())
+        for name, key, scopes in configured:
+            if repo.find_by_name(name) is not None:
+                continue  # já registrada — nunca sobrescreve a chave existente
+            credential, _clear_key = repo.register(name=name, tenant_id=tenant_id, scopes=scopes, service_key=key)
+            log.info(
+                "service_credentials.seed.created name=%s tenant=%s scopes=%s prefix=%s",
+                credential.name,
+                credential.tenant_id,
+                ",".join(sorted(credential.scopes)),
+                credential.key_prefix,
+            )
+    except Exception:  # pragma: no cover — seed nunca derruba o boot
+        log.exception("service_credentials.seed.failed")
 
 
 def _revert_premature_stock_debits() -> None:
@@ -748,6 +813,9 @@ def init_db():
     import logging
 
     _bootstrap_schema()
+    # Credenciais de serviço (print/relay): roda em QUALQUER dialeto — é
+    # seed de identidade, não migração de schema.
+    _seed_service_credentials_if_needed()
     backend = engine.url.get_backend_name()
     if backend != "sqlite":
         logging.getLogger("gasflow.init_db").debug("init_db.light_migrations.skipped", extra={"backend": backend})

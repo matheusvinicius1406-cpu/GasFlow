@@ -346,6 +346,88 @@ def require_whatsapp_service(
     return _service_tenant_context(account)
 
 
+# ── Serviços internos que NÃO são o gateway WhatsApp ─────────────
+#
+# Impressão (agente do Desktop) e relay de localização são serviços próprios:
+# não falam WhatsApp, não herdam a credencial do gateway e não podem escolher
+# empresa. Cada um tem uma linha em `service_credentials` com tenant
+# registrado e escopo explícito (`printer.agent`, `driver.relay`).
+#
+# Contrato:
+#   X-GasFlow-Key: <segredo>   → identifica a credencial (256 bits, única)
+#
+# O chamador não declara quem é nem de qual empresa: o servidor resolve a
+# identidade a partir do segredo e deriva tenant + escopo da linha. Sem
+# `X-GasFlow-Account` nesta rota — esse header é exclusivo do contrato do
+# gateway (`require_whatsapp_service`) e é ignorado aqui de propósito.
+
+
+def _service_credential_context(credential) -> TenantContext:
+    """Contexto de uma credencial de serviço já autenticada e com escopo ok.
+
+    `SystemRole.SERVICE` (nunca SYSTEM) e `permissions=set()`: uma credencial
+    de impressão não vira "usuário" nem ganha permissão de rota — ela só
+    alcança os endpoints que exigem o escopo registrado.
+    """
+    return TenantContext(
+        user_id=f"service:{credential.name}",
+        tenant_id=credential.tenant_id,
+        role=SystemRole.SERVICE,
+        permissions=set(),
+        session_id="service",
+        whatsapp_account_id=None,
+        service_name=credential.name,
+        service_scopes=set(credential.scopes),
+    )
+
+
+def require_service(scope: str):
+    """Factory de dependência: exige credencial de serviço COM o `scope` dado.
+
+    Fail-closed nas três recusas: sem chave → 401; chave desconhecida ou
+    revogada → 401; credencial válida mas sem o escopo → 403. O log registra
+    apenas identidade, escopo e motivo — nunca a chave nem o hash.
+    """
+    from app.domain.security.service_credential import KNOWN_SCOPES
+
+    if scope not in KNOWN_SCOPES:
+        raise ValueError(f"escopo de serviço desconhecido: {scope}")
+
+    log = logging.getLogger("gasflow.service.auth")
+
+    def dependency(
+        x_gasflow_key: Optional[str] = Header(None),
+        db: "Session" = Depends(_get_request_db),
+    ) -> TenantContext:
+        from app.infrastructure.repositories.service_credential_repository import (
+            SQLAlchemyServiceCredentialRepository,
+        )
+
+        credential, reason = SQLAlchemyServiceCredentialRepository(db).resolve_credential(x_gasflow_key)
+        if credential is None:
+            log.warning("service.auth.rejected service=<desconhecida> scope=%s reason=%s", scope, reason)
+            raise HTTPException(status_code=401, detail="Service credential required")
+        if not credential.allows(scope):
+            # Identidade válida, escopo insuficiente: 403 (não 401) para
+            # distinguir "credencial errada" de "credencial sem permissão".
+            log.warning(
+                "service.auth.denied service=%s tenant=%s scope=%s reason=insufficient_scope",
+                credential.name,
+                credential.tenant_id,
+                scope,
+            )
+            raise HTTPException(status_code=403, detail="Insufficient service scope")
+        log.info(
+            "service.auth.ok service=%s tenant=%s scope=%s",
+            credential.name,
+            credential.tenant_id,
+            scope,
+        )
+        return _service_credential_context(credential)
+
+    return dependency
+
+
 def validate_account_scope(db: "Session", ctx: TenantContext, account_id: Optional[str]) -> None:
     """Recusa `account_id` de outra empresa (IDOR) para identidades de usuário.
 

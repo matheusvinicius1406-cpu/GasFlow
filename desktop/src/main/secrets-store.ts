@@ -28,6 +28,10 @@ export const SECRET_FIELDS = [
   "backendAdminPassword",
   "waApiKey",
   "relayToken",
+  // Credenciais de serviço INDEPENDENTES da chave WhatsApp (menor privilégio):
+  // o agente de impressão e o relay de localização não herdam `waApiKey`.
+  "printServiceKey",
+  "relayServiceKey",
 ] as const;
 
 export type SecretField = (typeof SECRET_FIELDS)[number];

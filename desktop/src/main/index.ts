@@ -168,6 +168,15 @@ function ensureBackend() {
             WHATSAPP_SERVICE_URL: waBaseUrl(),
             WHATSAPP_SERVICE_KEY: settings.waApiKey,
             MARCOS_GAS_API_KEY: settings.waApiKey,
+            // Credenciais de serviço INDEPENDENTES (§2): o print-worker e o
+            // relay não herdam a chave do WhatsApp. O backend registra as
+            // identidades no boot a partir destas envs (fail-closed: ausente
+            // não cria credencial).
+            PRINTER_SERVICE_KEY: settings.printServiceKey || "",
+            RELAY_SERVICE_KEY: settings.relayServiceKey || "",
+            // Tenant registrado nas credenciais de serviço — configuração do
+            // servidor (coerente com relayTenant do modo local).
+            SERVICE_CREDENTIAL_TENANT: settings.relayTenant || "default",
             AI_PROVIDER: "ollama",
             OLLAMA_BASE_URL: settings.ollamaBaseUrl,
             OLLAMA_MODEL: settings.ollamaTextModel,
@@ -319,8 +328,9 @@ function ensurePrintWorker() {
     if (!printWorker) {
         printWorker = new PrintWorker({
             baseUrl: backendUrl(),
-            // Mesma chave de serviço que o backend recebe no boot (X-GasFlow-Key).
-            serviceKey: settings.waApiKey,
+            // Credencial própria do agente de impressão (escopo printer.agent)
+            // — NÃO é a chave do WhatsApp: impressão não alcança o gateway.
+            serviceKey: settings.printServiceKey || "",
             printerName: settings.printerName || "",
             // Anti-duplicata: o backend devolve o job à fila quando o POST do
             // resultado se perde, e o cupom não pode sair duas vezes.
@@ -776,11 +786,11 @@ else {
             // Fix do elo morto (rastreador): posição vinda da rua era entregue
             // ao renderer e descartada — o mapa do operador nunca via o
             // entregador fora da WiFi do depósito. Agora o main process ingere
-            // no backend embutido (auth service-to-service via X-GasFlow-Key,
-            // a mesma settings.waApiKey injetada no backend no boot).
+            // no backend embutido (auth service-to-service via credencial
+            // própria do relay, injetada no backend como RELAY_SERVICE_KEY).
             const relayIngest = new relay_ingest_1.IngestClient({
                 baseUrl: backendUrl(),
-                serviceKey: settings.waApiKey,
+                serviceKey: settings.relayServiceKey || "",
                 tenantId: settings.relayTenant || "default",
                 log: (level, scope, message) => logger_1.logger[level](scope, message),
             });

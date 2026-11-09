@@ -19,9 +19,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
 from app.infrastructure.database.base import Base
 from app.main import app
+
+from tests.service_credentials_helper import ensure_service_credential
 
 SERVICE_KEY = "print-secret-123"
 
@@ -40,8 +41,11 @@ def admin_token(client):
 
 
 @pytest.fixture(autouse=True)
-def _service_key(monkeypatch):
-    monkeypatch.setattr(settings, "whatsapp_service_key", SERVICE_KEY)
+def _service_key():
+    """Credencial própria do agente de impressão (escopo printer.agent)."""
+    from app.domain.security.service_credential import SCOPE_PRINTER_AGENT
+
+    ensure_service_credential("print", SERVICE_KEY, [SCOPE_PRINTER_AGENT])
 
 
 def _auth(token: str) -> dict:
@@ -169,6 +173,14 @@ class TestAgentAuth:
         """Token de operador roubado não puxa a fila (payload tem dados do cliente)."""
         res = client.get("/printer/agent/next", headers=_auth(admin_token))
         assert res.status_code == 401
+
+    def test_relay_credential_cannot_claim_print_jobs(self, client):
+        """Menor privilégio: credencial do relay (driver.relay) não imprime."""
+        from app.domain.security.service_credential import SCOPE_DRIVER_RELAY
+
+        ensure_service_credential("relay-scope-probe", "relay-probe-key", [SCOPE_DRIVER_RELAY])
+        res = client.get("/printer/agent/next", headers={"X-GasFlow-Key": "relay-probe-key"})
+        assert res.status_code == 403
 
 
 class TestAgentCycle:

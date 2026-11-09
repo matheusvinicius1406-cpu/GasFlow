@@ -37,7 +37,8 @@ from app.application.printing.print_queue import (
 from app.application.printing.receipt_data import OrderNotFoundError
 from app.domain.security.models import TenantContext
 from app.infrastructure.database.dependencies import get_db
-from app.presentation.dependencies import get_tenant_context, require_whatsapp_service
+from app.domain.security.service_credential import SCOPE_PRINTER_AGENT
+from app.presentation.dependencies import get_tenant_context, require_service
 
 logger = logging.getLogger("gasflow.printer")
 
@@ -62,8 +63,15 @@ class AgentStatusReport(BaseModel):
 
 
 def _agent_tenant(ctx: TenantContext) -> str:
-    """Tenant do agente local (app desktop) — single-tenant por instalação."""
-    return ctx.tenant_id or "default"
+    """Tenant do agente local — resolvido da credencial de impressão.
+
+    Fail-closed: uma credencial de serviço SEM tenant registrado não imprime.
+    Antes desta separação o agente recebia `tenant_id="default"` universal
+    quando a identidade não resolvia — exatamente o fallback que o gate proíbe.
+    """
+    if not ctx.tenant_id:
+        raise HTTPException(status_code=401, detail="Service credential without tenant")
+    return ctx.tenant_id
 
 
 # ── Operador ───────────────────────────────────────────────────
@@ -183,7 +191,7 @@ def get_order_print_jobs(
 @router.get("/agent/next")
 def agent_claim_next(
     db: DBSession = Depends(get_db),
-    ctx: TenantContext = Depends(require_whatsapp_service),
+    ctx: TenantContext = Depends(require_service(SCOPE_PRINTER_AGENT)),
 ):
     """Reivindica o próximo job e devolve os bytes ESC/POS (base64).
 
@@ -214,7 +222,7 @@ def agent_report_result(
     job_id: str,
     body: AgentJobResult,
     db: DBSession = Depends(get_db),
-    ctx: TenantContext = Depends(require_whatsapp_service),
+    ctx: TenantContext = Depends(require_service(SCOPE_PRINTER_AGENT)),
 ):
     """Resultado da impressão (COMPLETED/FAILED + motivo)."""
     job = PrintQueueService(db, _agent_tenant(ctx)).complete(
@@ -231,7 +239,7 @@ def agent_report_result(
 @router.post("/agent/status")
 def agent_report_status(
     body: AgentStatusReport,
-    _ctx: TenantContext = Depends(require_whatsapp_service),
+    _ctx: TenantContext = Depends(require_service(SCOPE_PRINTER_AGENT)),
 ):
     """Estado atual da impressora na máquina do operador."""
     return {"success": True, "status": report_agent_status(body.status, body.printer_name, body.detail)}

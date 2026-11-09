@@ -26,7 +26,7 @@ export type PrinterState = "ONLINE" | "OFFLINE" | "ERROR" | "NOT_CONFIGURED";
 export interface PrintWorkerOptions {
     /** Ex.: http://127.0.0.1:8000 */
     baseUrl: string;
-    /** Chave de serviço do backend (X-GasFlow-Key). */
+    /** Credencial do agente de impressão (X-GasFlow-Key, escopo printer.agent) — própria, não é a chave do WhatsApp. */
     serviceKey: string;
     /** Nome da impressora no Windows (vazio = não configurada). */
     printerName: string;

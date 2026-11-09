@@ -222,6 +222,11 @@ class TenantContext:
     # exatamente este — é o que impede usar a credencial da conta A para
     # escrever na conversa da conta B.
     whatsapp_account_id: Optional[str] = None
+    # Serviços internos que não são o gateway (impressão, relay): identidade
+    # registrada em `service_credentials` e os escopos que ela alcança. Só é
+    # preenchido por `require_service(scope)`, que já validou o escopo.
+    service_name: Optional[str] = None
+    service_scopes: Set[str] = field(default_factory=set)
 
     @property
     def is_authenticated(self) -> bool:

@@ -154,7 +154,14 @@ describe("secrets-store — migração do texto puro", () => {
   it("todos os campos sensíveis são tratados", () => {
     assert.deepEqual(
       [...SECRET_FIELDS].sort(),
-      ["backendAdminPassword", "gasflowToken", "relayToken", "waApiKey"],
+      [
+        "backendAdminPassword",
+        "gasflowToken",
+        "printServiceKey",
+        "relayServiceKey",
+        "relayToken",
+        "waApiKey",
+      ],
     );
   });
 });
