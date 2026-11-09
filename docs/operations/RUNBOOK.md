@@ -265,3 +265,68 @@ tem log de runtime nesta máquina não é apresentado como executado.
 - varredura de segredos no diff `a16fa6d..8080ba2` (20.231 linhas): **0
   casamentos**;
 - Docker continua parado; `.env.lab` confirmado fora do git (`.gitignore:98`).
+
+---
+
+## Credenciais de serviço (impressão e relay)
+
+Referência completa: `docs/security/SERVICE_CREDENTIALS.md`. Nenhum comando
+abaixo imprime segredo no terminal além da resposta única da criação/rotação —
+redirecione a saída com cuidado e não a cole em log/issue.
+
+### Composição (Home Server)
+
+`PRINTER_SERVICE_KEY`, `RELAY_SERVICE_KEY` e `SERVICE_CREDENTIAL_TENANT`
+**não** fazem parte dos arquivos Compose. Impressão e relay ficam no Desktop;
+no Home Server cada computador recebe uma credencial individual. Sem essas
+envs o seed não cria credencial alguma (fail-closed), e nenhum fallback para
+`default` é aplicado a dispositivo.
+
+### Registrar um computador (modo central)
+
+```bash
+curl -fsS -X POST "$CENTRAL_URL/admin/service-credentials/devices" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"device_id":"loja-centro-01","scopes":["printer.agent","driver.relay"]}'
+```
+
+Instale a chave retornada em Configurações → Impressora → Credencial deste
+computador (tipo “Dispositivo (central)”). Valide com um cupom de teste e com
+uma posição do App do Entregador.
+
+### Rotacionar (suspeita de vazamento ou troca de operador)
+
+```bash
+curl -fsS -X POST "$CENTRAL_URL/admin/service-credentials/devices/loja-centro-01/rotate" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"grace_minutes":10}'
+```
+
+Janela de 0–120 min; `0` invalida a chave anterior na hora. Instale a chave
+nova no app antes do fim da janela. Para os serviços semeados localmente:
+`.../admin/service-credentials/print/rotate` e `.../relay/rotate`, instalando
+cada chave na tela (tipo “Impressão (local)” / “Relay (local)”).
+
+### Revogar (computador desativado)
+
+```bash
+curl -fsS -X POST "$CENTRAL_URL/admin/service-credentials/devices/loja-centro-01/revoke" \
+  -H "Authorization: Bearer $ADMIN_TOKEN"
+```
+
+Efeito imediato (401), inclusive para uma chave ainda em janela de transição.
+O seed de boot não reativa credencial revogada.
+
+### Perda do `secrets.bin` (401 persistente)
+
+1. Confirme fisicamente que a máquina é o dispositivo esperado.
+2. `GET /admin/service-credentials` para localizar o `name`/prefixo (a chave
+   nunca é devolvida).
+3. Rotacione (acima) e instale a chave nova no app.
+4. Valide impressão/relay. Não apague linhas de `service_credentials` e não
+   relaxe autenticação para “restaurar o funcionamento”.
+
+Diagnóstico: no modo local o backend registra
+`service_credentials.seed.key_mismatch` quando a env não corresponde ao hash
+registrado; no Desktop o worker/relay reporta “credencial de impressão
+recusada” no estado local e na notificação.

@@ -183,3 +183,25 @@ só então `--execute` com backup em destino independente.
 
 **Mensal:** `docker system df`; conferir espaço e logs (`max-size` já limita
 cada serviço).
+
+---
+
+## Credenciais de impressão e relay no Home Server
+
+O Home Server **não** recebe `PRINTER_SERVICE_KEY`/`RELAY_SERVICE_KEY`: a
+impressora USB e a escuta do relay pertencem ao computador do operador. Uma
+chave global no Compose autenticaria qualquer Desktop em qualquer tenant e não
+seria revogável por máquina.
+
+No modo central, cada computador é registrado pelo administrador do tenant:
+
+```bash
+curl -fsS -X POST "$CENTRAL_URL/admin/service-credentials/devices" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"device_id":"hostname-ou-patrimonio","scopes":["printer.agent","driver.relay"]}'
+```
+
+A chave é devolvida uma única vez, instalada no cofre DPAPI do Desktop, e pode
+ser rotacionada/revogada individualmente. Sem credencial registrada o Desktop
+não inicia impressão/relay (fail-closed). Procedimentos completos:
+`docs/security/SERVICE_CREDENTIALS.md` e `docs/operations/RUNBOOK.md`.

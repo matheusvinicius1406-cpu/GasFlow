@@ -103,3 +103,24 @@ assinado (Authenticode). `electron-builder.yml` declara a ausência de
 certificado e o SmartScreen mostra aviso. Sem certificado de code signing não
 existe como provar a origem do binário; a documentação do pipeline está
 preparada para recebê-lo.
+
+## 8. Credenciais de impressão e relay no modo central
+
+Impressão e relay continuam sendo executados **nesta máquina** (a térmica USB
+e a escuta do App do Entregador estão nela), mas a autenticação contra o Home
+Server mudou:
+
+- o Desktop **não gera** chave local de serviço quando `mode: "central"`;
+- o administrador registra o computador
+  (`POST /admin/service-credentials/devices`) e instala a chave devolvida em
+  **Configurações → Impressora → Credencial deste computador**
+  (tipo “Dispositivo (central)”);
+- a chave fica no cofre DPAPI (`deviceServiceKey`), nunca no `settings.json`;
+- sem credencial, os dois serviços não iniciam (fail-closed) e o log/notificação
+  explicam o que falta;
+- uma chave global (`PRINTER_SERVICE_KEY`/`RELAY_SERVICE_KEY`) **não** é
+  distribuída aos desktops: ela daria a qualquer máquina acesso de todos os
+  tenants e não seria revogável por dispositivo.
+
+Rotação, revogação e recuperação (cofre perdido) estão em
+`docs/security/SERVICE_CREDENTIALS.md`.
