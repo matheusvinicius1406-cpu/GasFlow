@@ -41,7 +41,10 @@ depends_on = None
 def upgrade() -> None:
     # ── 1. VIP em `clients` (aditivo, idempotente via batch nos dois dialetos) ──
     with op.batch_alter_table("clients", schema=None) as batch:
-        batch.add_column(sa.Column("is_vip", sa.Boolean(), nullable=False, server_default=sa.text("0")))
+        # `sa.false()`/`sa.true()` compilam para `false`/`true` no PostgreSQL e
+        # `0`/`1` no SQLite. `sa.text("0")` gera `BOOLEAN DEFAULT 0`, que o
+        # PostgreSQL recusa ("default expression is of type integer").
+        batch.add_column(sa.Column("is_vip", sa.Boolean(), nullable=False, server_default=sa.false()))
         batch.add_column(sa.Column("vip_since", sa.DateTime(), nullable=True))
         batch.add_column(sa.Column("vip_note", sa.String(length=500), nullable=True))
     op.create_index("ix_clients_is_vip", "clients", ["is_vip"], if_not_exists=True)
@@ -63,8 +66,8 @@ def upgrade() -> None:
         sa.Column("cep", sa.String(length=9), nullable=True),
         sa.Column("lat", sa.Float(), nullable=True),
         sa.Column("lng", sa.Float(), nullable=True),
-        sa.Column("is_primary", sa.Boolean(), nullable=False, server_default=sa.text("0")),
-        sa.Column("ativo", sa.Boolean(), nullable=False, server_default=sa.text("1")),
+        sa.Column("is_primary", sa.Boolean(), nullable=False, server_default=sa.false()),
+        sa.Column("ativo", sa.Boolean(), nullable=False, server_default=sa.true()),
         sa.Column("created_at", sa.DateTime(), nullable=True),
         sa.Column("updated_at", sa.DateTime(), nullable=True),
         sa.PrimaryKeyConstraint("id"),
@@ -81,7 +84,7 @@ def upgrade() -> None:
         sa.Column("nome", sa.String(length=60), nullable=False),
         sa.Column("nome_normalizado", sa.String(length=60), nullable=False),
         sa.Column("cor", sa.String(length=9), nullable=True),
-        sa.Column("arquivada", sa.Boolean(), nullable=False, server_default=sa.text("0")),
+        sa.Column("arquivada", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("created_at", sa.DateTime(), nullable=True),
         sa.Column("updated_at", sa.DateTime(), nullable=True),
         sa.PrimaryKeyConstraint("id"),
@@ -163,8 +166,8 @@ def upgrade() -> None:
                 c.cep,
                 c.lat,
                 c.lng,
-                1,
-                1,
+                TRUE,
+                TRUE,
                 CURRENT_TIMESTAMP,
                 CURRENT_TIMESTAMP
             FROM clients c
