@@ -3,12 +3,14 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.generateKey = generateKey;
 exports.isSecretStoreAvailable = isSecretStoreAvailable;
 exports.loadSettings = loadSettings;
 exports.persistSecrets = persistSecrets;
 exports.saveSettings = saveSettings;
 const electron_1 = require("electron");
 const node_fs_1 = __importDefault(require("node:fs"));
+const node_crypto_1 = require("node:crypto");
 const node_path_1 = __importDefault(require("node:path"));
 const secrets_store_1 = require("./secrets-store");
 const service_key_1 = require("./service-key");
@@ -37,11 +39,26 @@ const DEFAULTS = {
     printerEnabled: true,
 };
 /**
- * Chaves legadas (WhatsApp/admin) — formato antigo, mantido por compatibilidade.
- * Credenciais de SERVIÇO usam `generateServiceKey()` (node:crypto), não isto.
+ * Chaves legadas (WhatsApp/admin) — formato `prefix-` + sufixo, mantido por
+ * compatibilidade com instalações existentes.
+ *
+ * Estes campos SÃO segredos de autenticação: `waApiKey` vira
+ * `WHATSAPP_SERVICE_KEY`/`MARCOS_GAS_API_KEY` (Bearer do gateway) e
+ * `backendAdminPassword` vira `ADMIN_PASSWORD` (login admin). A geração
+ * anterior usava `Math.random()` + `Date.now()` — PRNG não criptográfico de
+ * ~52 bits com sufixo previsível. Agora é o CSPRNG do SO
+ * (`node:crypto.randomBytes(32)` = 256 bits), mesmo padrão de `service-key.ts`.
+ *
+ * Hex (e não base64url) mantém o sufixo em `[0-9a-z]` — o contrato legado
+ * `prefix-<base36>` — e evita `-`/`_` que confundiriam qualquer split por
+ * prefixo. Chaves já persistidas NÃO são regeradas (`loadSettings` só gera
+ * quando o campo está vazio): nada é rotacionado implicitamente.
+ *
+ * Credenciais de SERVIÇO novas usam `generateServiceKey()` (node:crypto), não
+ * isto.
  */
 function generateKey(prefix) {
-    return `${prefix}-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+    return `${prefix}-${(0, node_crypto_1.randomBytes)(32).toString("hex")}`;
 }
 function settingsPath() {
     return node_path_1.default.join(electron_1.app.getPath("userData"), "settings.json");

@@ -1,5 +1,6 @@
 import { app, safeStorage } from "electron";
 import fs from "node:fs";
+import { randomBytes } from "node:crypto";
 import path from "node:path";
 
 import {
@@ -98,11 +99,26 @@ const DEFAULTS: Settings = {
 };
 
 /**
- * Chaves legadas (WhatsApp/admin) — formato antigo, mantido por compatibilidade.
- * Credenciais de SERVIÇO usam `generateServiceKey()` (node:crypto), não isto.
+ * Chaves legadas (WhatsApp/admin) — formato `prefix-` + sufixo, mantido por
+ * compatibilidade com instalações existentes.
+ *
+ * Estes campos SÃO segredos de autenticação: `waApiKey` vira
+ * `WHATSAPP_SERVICE_KEY`/`MARCOS_GAS_API_KEY` (Bearer do gateway) e
+ * `backendAdminPassword` vira `ADMIN_PASSWORD` (login admin). A geração
+ * anterior usava `Math.random()` + `Date.now()` — PRNG não criptográfico de
+ * ~52 bits com sufixo previsível. Agora é o CSPRNG do SO
+ * (`node:crypto.randomBytes(32)` = 256 bits), mesmo padrão de `service-key.ts`.
+ *
+ * Hex (e não base64url) mantém o sufixo em `[0-9a-z]` — o contrato legado
+ * `prefix-<base36>` — e evita `-`/`_` que confundiriam qualquer split por
+ * prefixo. Chaves já persistidas NÃO são regeradas (`loadSettings` só gera
+ * quando o campo está vazio): nada é rotacionado implicitamente.
+ *
+ * Credenciais de SERVIÇO novas usam `generateServiceKey()` (node:crypto), não
+ * isto.
  */
-function generateKey(prefix: string): string {
-    return `${prefix}-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+export function generateKey(prefix: string): string {
+    return `${prefix}-${randomBytes(32).toString("hex")}`;
 }
 
 function settingsPath(): string {
