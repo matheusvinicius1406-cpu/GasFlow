@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { apiClient } from '@/lib/api/client'
+import { api, apiClient } from '@/lib/api/client'
 import { useToast } from '@/components/ui/Toast'
 import type { CashMovement, FinanceExpense, FinancePayment, Receivable } from '@/types'
 import { downloadPeriodCsv, toCsvDate } from './exportPeriodCsv'
@@ -421,6 +421,27 @@ export function useVisaoGeralData(days: number) {
     }
   }, [period, success, toastError])
 
+  const exportXlsx = useCallback(async () => {
+    if (!period) return
+    try {
+      const res = await api.finance.periodXlsx({ from: period.from, to: period.to })
+      const url = URL.createObjectURL(res.data as Blob)
+      try {
+        const link = document.createElement('a')
+        link.href = url
+        link.download = `relatorio_${period.from}_a_${period.to}.xlsx`
+        document.body.appendChild(link)
+        link.click()
+        link.remove()
+      } finally {
+        URL.revokeObjectURL(url)
+      }
+      success('XLSX gerado', `Período de ${toCsvDate(period.from)} a ${toCsvDate(period.to)}`)
+    } catch {
+      toastError('Não foi possível gerar o XLSX', 'Tente novamente.')
+    }
+  }, [period, success, toastError])
+
   const empty =
     period !== null &&
     period.daily.every((d) => money(d.receipts) === 0 && money(d.expenses) === 0) &&
@@ -464,6 +485,7 @@ export function useVisaoGeralData(days: number) {
       cancelPayment,
       registerReceive,
       exportCsv,
+      exportXlsx,
     },
   }
 }

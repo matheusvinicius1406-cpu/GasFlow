@@ -16,6 +16,7 @@ import {
   Zap,
   MapPin,
   Timer,
+  Droplets,
 } from 'lucide-react'
 import { useAuth } from '@/features/auth'
 import { useDashboard } from '@/lib/api/hooks'
@@ -377,6 +378,8 @@ export function DashboardPage() {
   const f = dashboard?.financial
   const inv = dashboard?.inventory
   const trends = dashboard?.trends
+  const vendas = dashboard?.sales_today
+  const operacao = dashboard?.operations
   const alerts = dashboard?.alerts ?? []
   const recentOrders = dashboard?.recent_orders ?? []
   const hourlyData = dashboard?.hourly_orders ?? []
@@ -438,6 +441,42 @@ export function DashboardPage() {
           icon={BarChart3}
           subtitle={`${s?.total_orders ?? 0} pedidos`}
           color="text-secondary-foreground"
+        />
+      </div>
+
+      {/* KPI Row — Vendas e operação */}
+      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+        <KpiCard
+          title="Botijões Hoje"
+          value={vendas?.botijoes_sold_today ?? 0}
+          icon={Package}
+          subtitle="Unidades vendidas"
+          color="text-primary"
+        />
+        <KpiCard
+          title="Águas Hoje"
+          value={vendas?.water_sold_today ?? 0}
+          icon={Droplets}
+          subtitle="Galões de 20L"
+          color="text-info"
+        />
+        <KpiCard
+          title="Entregadores"
+          value={`${operacao?.drivers_available ?? 0} disp. / ${operacao?.drivers_on_route ?? 0} rota`}
+          icon={Truck}
+          subtitle={
+            operacao?.avg_delivery_minutes != null
+              ? `Tempo médio: ${operacao.avg_delivery_minutes} min`
+              : 'Sem entregas concluídas em 30 dias'
+          }
+          color="text-secondary-foreground"
+        />
+        <KpiCard
+          title="Entregas Atrasadas"
+          value={operacao?.deliveries_late ?? 0}
+          icon={AlertTriangle}
+          subtitle={`${operacao?.deliveries_in_progress ?? 0} em andamento`}
+          color={(operacao?.deliveries_late ?? 0) > 0 ? 'text-destructive' : 'text-muted-foreground'}
         />
       </div>
 

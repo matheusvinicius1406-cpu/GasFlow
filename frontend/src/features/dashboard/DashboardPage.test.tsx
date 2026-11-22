@@ -47,6 +47,20 @@ vi.mock('@/lib/api/hooks', () => ({
         out_of_stock_count: 0,
         low_stock_products: [{ product_codigo: 'P13', quantity: 5, minimum: 10 }],
       },
+      sales_today: {
+        botijoes_sold_today: 7,
+        water_sold_today: 3,
+        products_today: [],
+      },
+      operations: {
+        drivers_available: 2,
+        drivers_on_route: 1,
+        deliveries_pending: 1,
+        deliveries_in_progress: 2,
+        deliveries_late: 1,
+        avg_delivery_minutes: 42.5,
+        deliveries_completed_30d: 12,
+      },
       trends: {
         today_orders: { value: 50, positive: true },
         today_revenue: { value: 25.5, positive: true },
@@ -118,6 +132,19 @@ describe('DashboardPage', () => {
       expect(screen.getByText('Faturamento Hoje')).toBeInTheDocument()
       expect(screen.getByText('Em Rota')).toBeInTheDocument()
       expect(screen.getByText('Ticket Médio')).toBeInTheDocument()
+    })
+  })
+
+  it('renders sales and operations indicators', async () => {
+    renderWithProviders(<DashboardPage />)
+    await waitFor(() => {
+      expect(screen.getByText('Botijões Hoje')).toBeInTheDocument()
+      expect(screen.getAllByText('7').length).toBeGreaterThan(0)
+      expect(screen.getByText('Águas Hoje')).toBeInTheDocument()
+      expect(screen.getAllByText('3').length).toBeGreaterThan(0)
+      expect(screen.getByText('2 disp. / 1 rota')).toBeInTheDocument()
+      expect(screen.getByText('Tempo médio: 42.5 min')).toBeInTheDocument()
+      expect(screen.getByText('Entregas Atrasadas')).toBeInTheDocument()
     })
   })
 

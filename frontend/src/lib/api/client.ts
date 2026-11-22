@@ -301,6 +301,8 @@ export const api = {
     // F10.8: período (totais + série diária + comparação com o anterior)
     periodReport: (params: { days?: number; from?: string; to?: string }) =>
       apiClient.get('/finance/reports/period', { params }),
+    periodXlsx: (params: { from: string; to: string }) =>
+      apiClient.get('/finance/reports/period.xlsx', { params, responseType: 'blob' }),
   },
 
   // Finance Reports (backward compat)
