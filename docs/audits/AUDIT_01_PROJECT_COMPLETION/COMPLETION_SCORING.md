@@ -16,9 +16,9 @@ Fórmula por dimensão e escopo: `100 × Σ(peso × nota) / Σ(peso)`. Cada esco
 | Escopo | Implementação | Validação técnica | Validação operacional | Prontidão para produção |
 | --- | ---: | ---: | ---: | ---: |
 | MVP Marcos Gás | 55,00% | 56,75% | 24,25% | 15,00% |
-| Home Server | 66,75% | 77,50% | 64,00% | 21,50% |
+| Home Server | 71,75% | 82,50% | 71,50% | 24,00% |
 | SaaS | 42,50% | 46,00% | 0,00% | 0,00% |
-| Global (MVP 55%, Home Server 30%, SaaS 15%) | 56,65% | 61,36% | 32,54% | 14,70% |
+| Global (MVP 55%, Home Server 30%, SaaS 15%) | 58,15% | 62,86% | 34,79% | 15,45% |
 
 Os valores foram calculados diretamente dos 34 requisitos do CSV corrigido. O Home Server tem evidência operacional real de laboratório; isso não significa operação contínua ou produção. SaaS não tem evidência operacional multitenant. Bloqueadores P0 são gates absolutos, não compensáveis por média.
 
@@ -30,6 +30,10 @@ Os valores foram calculados diretamente dos 34 requisitos do CSV corrigido. O Ho
 - LAB-05 validou dump/restore de banco fictício local; não validou backup da Marcos Gás, off-host, retenção, agendamento, RPO/RTO ou migração.
 - R-1 foi testado contra PostgreSQL descartável, mas a imagem do lab era pré-correção. O digest da imagem não foi registrado.
 - A pontuação é conservadora onde existe risco ou evidência ausente; nenhuma nota foi aumentada para elevar o percentual.
+- **Atualização 17/11/2026 (M2.31):** apenas o requisito HS-08 mudou de nota, de 0,25/0,25/0,00/0,00 para
+  0,75/0,75/0,75/0,25, após bundle off-host com `MANIFEST.sha256` verificado, `gasflow-lab-backup.timer`
+  habilitado e restore isolado aprovado (77 tabelas, 602 constraints, `d2_002`). Cifra, retenção e RPO/RTO
+  continuam sem comprovação, por isso nenhuma dimensão foi a 1,00. Os demais 33 requisitos não foram tocados.
 
 ## Evidências
 

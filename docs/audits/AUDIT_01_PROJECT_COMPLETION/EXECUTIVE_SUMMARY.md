@@ -13,11 +13,11 @@ Calculados diretamente dos 34 requisitos de `COMPLETION_MATRIX.csv`, com escala 
 | Escopo | Implementação | Validação técnica | Validação operacional | Prontidão para produção |
 | --- | ---: | ---: | ---: | ---: |
 | MVP Marcos Gás | 55,00% | 56,75% | 24,25% | 15,00% |
-| Home Server | 66,75% | 77,50% | 64,00% | 21,50% |
+| Home Server | 71,75% | 82,50% | 71,50% | 24,00% |
 | SaaS | 42,50% | 46,00% | 0,00% | 0,00% |
-| Global (55/30/15) | 56,65% | 61,36% | 32,54% | 14,70% |
+| Global (55/30/15) | 58,15% | 62,86% | 34,79% | 15,45% |
 
-Em relação à AUDIT-01, implementação cai de 67,5% para 55,0% no MVP (-12,50 pp), de 82,5% para 66,75% no Home Server (-15,75 pp) e de 67,6% para 56,65% global (-10,93 pp), por inclusão de requisitos omitidos e correção da prontidão atribuída. SaaS sobe de 38,0% para 42,5% (+4,50 pp) por nova ponderação/cobertura, sem evidência operacional nova. A antiga “validação” não é comparável: misturava testes e operação.
+Em relação à AUDIT-01, implementação cai de 67,5% para 55,0% no MVP (-12,50 pp), de 82,5% para 71,75% no Home Server (-10,75 pp) e de 67,6% para 58,15% global (-9,45 pp), por inclusão de requisitos omitidos e correção da prontidão atribuída. SaaS sobe de 38,0% para 42,5% (+4,50 pp) por nova ponderação/cobertura, sem evidência operacional nova. A antiga “validação” não é comparável: misturava testes e operação.
 
 ## Evidência e estado atual
 
