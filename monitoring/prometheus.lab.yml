@@ -1,0 +1,40 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/rules.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  # Backend e WhatsApp exigem a key em /metrics (fail-closed).
+  - job_name: gasflow-backend
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /run/secrets/metrics_key
+    static_configs:
+      - targets: ["backend:8000"]
+
+  - job_name: gasflow-whatsapp
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /run/secrets/metrics_key
+    static_configs:
+      - targets: ["whatsapp:3000"]
+
+  # ── Somente LAB (este arquivo não é usado em produção) ──
+  # Estado do PostgreSQL: conexões, transações, locks, tamanho de banco.
+  - job_name: postgres
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+
+  # Host do LAB (CPU, memória, disco, load) via node_exporter.
+  - job_name: node
+    static_configs:
+      - targets: ["node-exporter:9100"]

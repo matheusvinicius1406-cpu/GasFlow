@@ -48,10 +48,38 @@ services:
     restart: unless-stopped
 
   # ── Borda TLS da LAN ────────────────────────────────────────────
+  # Mesmo esquema do overlay de laboratório: volumes preparados por um
+  # init root e o Caddy rodando como 1000:1000, sem capabilities.
+  caddy-init:
+    image: caddy:2-alpine
+    container_name: gasflow-hs-lab-caddy-init
+    restart: "no"
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-c", "chown -R 1000:1000 /data /config && echo caddy-init=ok"]
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "1"
+    networks:
+      - internal
+
   caddy:
     image: caddy:2-alpine
     container_name: gasflow-hs-lab-caddy
     restart: unless-stopped
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    sysctls:
+      # Permite o bind da 443 (dentro do netns do container) por usuário
+      # não-root. File capabilities não servem aqui: o NNP as anula.
+      - net.ipv4.ip_unprivileged_port_start=0
     ports:
       # $GASFLOW_LAN_IP é o IPv4 privado do servidor (ex.: 192.168.0.211).
       # Bind explícito: nada escuta em 0.0.0.0 e a regra de firewall
@@ -74,6 +102,8 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
+      caddy-init:
+        condition: service_completed_successfully
       frontend:
         condition: service_healthy
     healthcheck:

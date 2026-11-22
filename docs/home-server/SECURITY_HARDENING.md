@@ -225,6 +225,25 @@ docker run --rm --network gasflow-hs-lab_internal `
   gasflow-hs-lab-frontend nginx -t
 ```
 
+### 5.1 Caddy sem privilégio (M2.17)
+
+O Caddy deixou de rodar como root. Nos overlays `.lab.tls.yml` e `.lan.yml`:
+
+* `user: "1000:1000"` e `cap_drop: [ALL]`;
+* `sysctls: [net.ipv4.ip_unprivileged_port_start=0]` — permite o bind da 443
+  dentro do network namespace do container. **File capability não serve**: o
+  `no-new-privileges` a anula;
+* serviço `caddy-init` (root, efêmero) faz `chown -R 1000:1000 /data /config`
+  e encerra; o Caddy só inicia depois dele (`service_completed_successfully`).
+
+Atenção ao schema: no Docker Compose v5.7.1 a chave é **`sysctls`**; `sysctl`
+é rejeitado no `config -q`.
+
+Prova executada (container real, não só o probe): `uid=1000`, HTTPS `200`,
+WebSocket `101` com token e `403` sem token. O aviso
+`failed to install root certificate` no log é esperado — a CA é instalada
+**nos clientes**, não dentro do container.
+
 ---
 
 ## 6. Riscos residuais (aceitos e documentados)
@@ -237,3 +256,5 @@ docker run --rm --network gasflow-hs-lab_internal `
 | Um worker | contadores em memória não são compartilhados | Redis é o backend padrão; fallback é por worker |
 | Bloqueio de conta de operador (5 falhas) | terceiro pode travar uma conta conhecida por 15 min | risco pré-existente, registrado como P2; a mensagem de resposta deixou de revelar existência da conta |
 | Segredos sem backup | restore exige novo login geral | rotina de cópia descrita acima |
+| nginx master roda como root (imagem oficial) | compromisso do master daria root **no container**, que só escuta a rede interna atrás do Caddy | sem porta publicada, `no-new-privileges`, workers `nginx`; trocar o master exigiria imagem própria |
+| SSD `D:` com mal contato físico | backup off-host pode falhar no meio | scripts falham fechado com hash/manifesto; nunca "consertam" a unidade sozinhos |

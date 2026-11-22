@@ -76,6 +76,33 @@ services:
   prometheus:
     container_name: gasflow-hs-lab-prometheus
     restart: "no"
+    # Config própria do LAB: além dos jobs de produção, coleta PostgreSQL e
+    # métricas do host. O prometheus.yml de produção permanece intocado.
+    volumes: !override
+      - ./monitoring/prometheus.lab.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/rules.yml:/etc/prometheus/rules.yml:ro
+      - prometheus_data:/prometheus
+
+  # Exporters exclusivos do laboratório (não existem em produção).
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.16.0
+    container_name: gasflow-hs-lab-postgres-exporter
+    environment:
+      DATA_SOURCE_URI: postgres:5432/gasflow_lab?sslmode=disable
+      DATA_SOURCE_USER: gasflow_lab
+      DATA_SOURCE_PASS: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    restart: "no"
+    networks:
+      - internal
+
+  # WSL não permite bind do rootfs com propagação rslave; o exporter lê
+  # /proc do próprio namespace (CPU/memória/load são do host do WSL).
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    container_name: gasflow-hs-lab-node-exporter
+    restart: "no"
+    networks:
+      - internal
 
   alertmanager:
     container_name: gasflow-hs-lab-alertmanager

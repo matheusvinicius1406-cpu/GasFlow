@@ -1,0 +1,129 @@
+# ═══════════════════════════════════════════════════════════════
+# GasFlow — HTTPS de LABORATÓRIO (Caddy em loopback, sem LAN)
+#
+# Quinto arquivo opcional da pilha:
+#   docker compose \
+#     -p gasflow-m2-lab \
+#     -f docker-compose.prod.yml \
+#     -f docker-compose.homeserver.yml \
+#     -f docker-compose.homeserver.lab.yml \
+#     -f docker-compose.homeserver.lab.tls.yml \
+#     --env-file deploy/home-server/.env.lab up -d
+#
+# Por que este overlay existe (e não o `.lan.yml`):
+#   - o overlay `.lan.yml` publica `${GASFLOW_LAN_IP}:443` **e**
+#     `127.0.0.1:443`. Com `GASFLOW_LAN_IP=127.0.0.1` (o único IP
+#     estável durante a campanha, já que o DHCP da LAN oscila entre
+#     .152/.156) os dois binds colidiriam na mesma porta;
+#   - aqui o Caddy publica **somente** `127.0.0.1:8443`, então a
+#     validação de TLS/HTTPS roda sem reservar a 443 do host e sem
+#     depender da reserva DHCP do roteador;
+#   - `GASFLOW_LAN_IP=127.0.0.1` é usado apenas como SAN do certificado
+#     emitido pela CA interna do Caddy (`tls internal`, custo zero).
+#
+# O que NÃO muda em relação ao laboratório:
+#   - projeto `gasflow-m2-lab`, rede `gasflow-m2-lab_internal`, volumes
+#     `gasflow-m2-lab_*`;
+#   - frontend/backend/postgres/redis/whatsapp continuam sem porta
+#     publicada para a LAN (só o Caddy fala com `frontend:80`);
+#   - nenhum certificado comercial, nenhum DNS externo, nenhum túnel.
+# ═══════════════════════════════════════════════════════════════
+
+name: gasflow-m2-lab
+
+services:
+
+  # Prepara os volumes do Caddy para uso sem root. Roda como root UMA vez,
+  # por causa do `chown`, e depois sai. Sem ele o Caddy não consegue gravar a
+  # CA interna em /data quando deixa de ser root.
+  caddy-init:
+    image: caddy:2-alpine
+    container_name: gasflow-hs-lab-caddy-init
+    restart: "no"
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-c", "chown -R 1000:1000 /data /config && echo caddy-init=ok"]
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "1"
+    networks:
+      - internal
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: gasflow-hs-lab-caddy
+    restart: "no"
+    # M2.17-C: borda sem privilégio. O probe (mesmo Caddyfile, mesmas flags)
+    # respondeu 200 em 127.0.0.1:9443 com uid=1000, cap-drop ALL e NNP.
+    # A porta 443 deixa de ser privilegiada apenas dentro do netns deste
+    # container (sysctl de namespace; file capability seria anulada pelo NNP).
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    sysctls:
+      - net.ipv4.ip_unprivileged_port_start=0
+    ports:
+      # Loopback only: a porta 443 do host não é disputada e a LAN não vê
+      # esta borda. 8443 foi escolhida por estar livre no host.
+      - "127.0.0.1:8443:443"
+    environment:
+      # SAN do certificado da CA interna. Não é um endereço de LAN: é o
+      # host de validação usado por este laboratório.
+      GASFLOW_LAN_IP: ${GASFLOW_LAN_IP:-127.0.0.1}
+      # Só o cloudflared (rede `edge`, ausente aqui) pode injetar
+      # CF-Connecting-IP. Sem o perfil `tunnel` a faixa nunca aparece.
+      GASFLOW_EDGE_CIDR: ${GASFLOW_EDGE_CIDR:-172.30.0.0/24}
+    volumes:
+      - ./deploy/home-server/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      caddy-init:
+        condition: service_completed_successfully
+      frontend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:2019/config/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 96M
+          cpus: "0.5"
+    networks:
+      - internal
+      # O Caddyfile referencia `{$GASFLOW_EDGE_CIDR}`; sem o perfil
+      # `tunnel` a rede não precisa existir, mas mantê-la criada deixa o
+      # mesmo arquivo de configuração válido para os dois cenários.
+      - edge
+
+networks:
+  edge:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+volumes:
+  caddy_data:
+    driver: local
+  caddy_config:
+    driver: local

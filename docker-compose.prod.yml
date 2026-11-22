@@ -266,6 +266,12 @@ services:
       # observability. Nunca cair em default vazio: o Grafana usaria admin/admin.
       - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD (exigido mesmo sem --profile observability)}
       - GF_USERS_ALLOW_SIGN_UP=false
+      # Sem internet no home server o update check trava o boot por ~54 s
+      # (context deadline exceeded) antes de liberar o HTTP server.
+      - GF_ANALYTICS_CHECK_FOR_UPDATES=false
+      - GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES=false
+      # SQLite em WAL reduz "database is locked" no boot lento do HDD.
+      - GF_DATABASE_WAL=true
     volumes:
       - grafana_data:/var/lib/grafana
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro

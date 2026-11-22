@@ -1,22 +1,78 @@
 # Acesso à LAN, nome local e certificado
 
+> **Nota M2.17 (12/11/2026):** os exemplos abaixo usam `192.168.0.211` como
+> IP *pretendido* para a reserva DHCP. O IP **medido** hoje é
+> `192.168.0.156` e o Caddy do LAB publica somente em `127.0.0.1:8443`
+> (ver §1). Enquanto a reserva não for feita, troque `.211` pelo IP real em
+> cada comando e mantenha `GASFLOW_LAN_IP` igual ao IP real.
+
 Objetivo: abrir `https://192.168.0.211` (ou `https://gasflow.home`) no celular
 e no PC da casa **sem aviso de certificado** e **sem expor nada na internet**.
 
 ## 1. IP do servidor
 
-O Caddy publica apenas no IPv4 privado definido em `GASFLOW_LAN_IP`
-(`deploy/home-server/.env.lab`). Hoje: **192.168.0.211**.
+### 1.1 Estado real medido (M2.17, 12/11/2026)
+
+| Item | Valor |
+|---|---|
+| Interface em uso | **Wi-Fi** — Intel(R) Wireless-AC 9462 |
+| MAC da Wi-Fi | `B0-7D-64-51-49-9C` |
+| IPv4 atual | `192.168.0.156/24` |
+| Gateway (roteador) | `192.168.0.1` (MAC `E8-D2-FF-A4-FF-B6`) |
+| DHCP | **habilitado** na interface |
+| DNS | `181.213.132.4` / `181.213.132.5` (IPv4) |
+| Interface cabeada | `Ethernet` (Realtek PCIe GbE) **desconectada**, MAC `8C-B0-E9-2A-5A-E0` |
+
+O IP já mudou de `.152` para `.156` sem intervenção — é o sintoma do DHCP
+sem reserva. **Não** foi configurado IP estático, não foi criada regra de
+firewall e o roteador não foi acessado nesta missão.
+
+### 1.2 Overlays de publicação (o que está no ar hoje)
+
+- `docker-compose.homeserver.lab.tls.yml` → Caddy publica **somente**
+  `127.0.0.1:8443`: HTTPS validável em loopback, **sem** acesso pela LAN.
+- `docker-compose.homeserver.lan.yml` → Caddy publica
+  `${GASFLOW_LAN_IP}:443`; exige `GASFLOW_LAN_IP` definido e estável no
+  `--env-file`. Publicar na LAN é **mudança de exposição de porta** e exige
+  autorização explícita do responsável (não executada aqui).
 
 ```powershell
 # confirmar o bind (não deve existir 0.0.0.0:443)
 docker port gasflow-hs-lab-caddy
 ```
 
-Se o roteador trocar o IP do servidor por DHCP, o certificado e o bind
-continuam válidos para o IP **antigo** até você atualizar `GASFLOW_LAN_IP` e
-recriar o container do Caddy. Prefira **reserva de DHCP** (ou IP fixo) para
-`192.168.0.211`.
+### 1.3 Procedimento de reserva DHCP (executar no roteador, pelo usuário)
+
+O roteador não é acessado pela automação. O procedimento abaixo é para o
+usuário executar no painel `http://192.168.0.1`:
+
+1. Localizar a tabela **DHCP / Clientes / Reservas** e o cliente com MAC
+   `B0-7D-64-51-49-9C` (Wi-Fi) — ou `8C-B0-E9-2A-5A-E0` se o servidor passar
+   a usar cabo, que é o recomendado para um servidor fixo.
+2. Reservar o IP atual **`192.168.0.156`** (ou `.211`, se estiver fora do
+   pool dinâmico e livre) para esse MAC.
+3. Antes de salvar, confirmar que o IP escolhido não responde:
+   ```powershell
+   Test-NetConnection 192.168.0.211 -InformationLevel Quiet   # deve ser False
+   arp -a | Select-String "192.168.0.211"                      # não deve aparecer
+   ```
+4. Salvar a reserva e renovar o lease no servidor:
+   ```powershell
+   ipconfig /release "Wi-Fi"; ipconfig /renew "Wi-Fi"
+   Get-NetIPAddress -InterfaceAlias "Wi-Fi" -AddressFamily IPv4 |
+     Select-Object IPAddress,PrefixLength
+   ```
+5. Confirmar que o IP é o reservado e repetir após um reinício planejado.
+6. Só então definir `GASFLOW_LAN_IP` no arquivo de ambiente e subir o overlay
+   `.lan.yml` (com autorização), recriando **apenas** o Caddy:
+   ```powershell
+   docker compose -p gasflow-m2-lab ... up -d --no-deps caddy
+   curl.exe -k -o NUL -w "%{http_code}`n" https://192.168.0.156/
+   ```
+
+**Critério de conclusão:** IP estável após renovação e reinício, sem
+conflito, com `GASFLOW_LAN_IP` igual ao IP real. Enquanto a reserva não for
+feita, o marco continua **PARCIAL**.
 
 ## 2. Nome `gasflow.home`
 

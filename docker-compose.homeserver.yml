@@ -48,6 +48,12 @@ services:
     # /dev/shm default (64 MB) força sort/hash join a usar disco; 128 MB
     # custa pouco dentro do limite de 640 MB e evita I/O extra no HDD.
     shm_size: "128mb"
+    # HDD 5400 rpm (MQ04ABF100): depois de desligamento sujo o Postgres 16
+    # sincroniza o data dir inteiro antes do crash recovery. No modo default
+    # (`fsync`) ele abre arquivo por arquivo — medido em ~330 kB/s neste disco,
+    # 25+ min para 93 MB. `syncfs` faz uma única chamada e mantém a mesma
+    # garantia de durabilidade (recurso do PG16; kernel Linux >= 5.8).
+    command: ["postgres", "-c", "recovery_init_sync_method=syncfs"]
     # Checkpoint de shutdown no HDD 5400 rpm é lento — sem isso o SIGKILL
     # chega no meio do flush.
     stop_grace_period: 60s
@@ -178,11 +184,14 @@ services:
     logging: *homeserver-logging
     security_opt: *homeserver-security
     healthcheck:
+      # O Grafana no HDD do home server leva minutos para abrir o SQLite
+      # ("database is locked" durante as migrations) antes de escutar em :3000.
+      # start_period curto marcava o container como unhealthy sem necessidade.
       test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3000/api/health || exit 1"]
       interval: 30s
-      timeout: 5s
+      timeout: 10s
       retries: 5
-      start_period: 30s
+      start_period: 300s
     deploy:
       resources:
         limits:

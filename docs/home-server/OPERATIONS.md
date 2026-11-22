@@ -45,6 +45,67 @@ Para fechar essa lacuna (pendência P1):
 - ou habilitar um segundo volume (`docker volume create` em outro disco);
 - e só então rodar o gate com `--confirm-off-host`.
 
+### 1.0 Backup externo no SSD D: (verificado em 13/11/2026)
+
+O limite de "um disco só" foi superado com um SSD externo (`D:`, NTFS). O
+procedimento abaixo foi **executado e comprovado**, não é teórico:
+
+```bash
+# dentro da distro WSL2 GasFlow-HS (root); o script ancora sozinho na raiz do repo
+DEST_ROOT=/mnt/d/GasFlow-Backups KEEP=0 bash deploy/home-server/backup-external-d.sh
+```
+
+O script:
+
+1. aborta se `/mnt/d` não estiver montado (SSD desconectado), se o container
+   não for do LAB ou se o PostgreSQL não estiver `healthy`;
+2. exige `MIN_FREE_MB` livre em `D:` antes de escrever;
+3. roda `backup-lab.sh` (dump `-Fc` dentro do container, `pg_restore -l` com
+   pelo menos 1 `TABLE DATA`, SHA-256 ao lado do dump);
+4. copia dump + Compose + Caddyfile + monitoramento + scripts + docs para
+   `/mnt/d/GasFlow-Backups/<timestamp>/`;
+5. grava `MANIFEST.sha256`, revalida com `sha256sum -c` e **só então** cria o
+   marcador `OK`.
+
+`KEEP=0` desliga a retenção: **nenhum bundle antigo é apagado**. Para conferir
+sem gravar, use `--dry-run`.
+
+**Conferir um bundle (do Windows):**
+
+```bash
+cd /d/GasFlow-Backups/<timestamp> && sha256sum -c MANIFEST.sha256
+```
+
+Todos os itens precisam sair `OK`, e o arquivo `OK` deve existir — marcador
+sozinho não é prova (um bundle vazio também pode ter marcador).
+
+**Restaurar em ambiente descartável (nunca sobre produção):** criar um banco
+exclusivo (`createdb a3_restore_<ts>`), restaurar com
+`pg_restore --no-owner --no-privileges`, conferir `tables`, `constraints`,
+`indexes`, `sequences` e `alembic_version`, comparar com a origem e só então
+`dropdb`. Execução de 13/11: **77 tabelas, 602 constraints, 339 índices, 51
+sequences, `d2_002`** — inventário idêntico ao banco de origem.
+
+**Segredos:** o bundle inclui `config/env.lab`. `chmod 600` **não** vale em
+`/mnt/d` (drvfs ignora modo POSIX), então aplique ACL NTFS na pasta nova:
+
+```powershell
+icacls "D:\GasFlow-Backups\<ts>" /inheritance:r `
+  /grant:r "<usuario>:(OI)(CI)F" `
+  /grant:r "*S-1-5-18:(OI)(CI)F" `
+  /grant:r "*S-1-5-32-544:(OI)(CI)F"
+```
+
+ACL restringe a leitura por outros usuários do Windows, mas **não substitui
+criptografia** contra roubo físico do SSD: sem BitLocker os arquivos seguem
+legíveis fora deste computador. O BitLocker não é ativado automaticamente
+(exige guardar a chave de recuperação).
+
+**Docker do laboratório:** o daemon fica na distro WSL2 `GasFlow-HS`. Ela
+precisa continuar rodando enquanto os containers estiverem de pé: ao encerrar
+com o PostgreSQL em execução, o próximo boot faz recuperação de crash (fsync)
+e pode levar minutos antes do `healthy`.
+
 ### 1.1 Desligamento limpo (medido em 05/11/2026)
 
 Fechar o Docker Desktop com a pilha rodando deixa o Postgres sem shutdown
@@ -168,8 +229,21 @@ de liberar o acesso.
 | Celular sem Wi-Fi | app sem acesso | é esperado: acesso restrito à LAN |
 | IP do servidor muda por DHCP | `https://<ip>` deixa de responder | reservar DHCP ou atualizar `GASFLOW_LAN_IP` + recriar o caddy |
 | Falha de energia durante escrita | risco de corrupção | restaurar do último dump verificado (seção 4) |
-| Docker Desktop fechado com a pilha rodando | Postgres recupera por ~28 min no próximo boot | aguardar; **não** reiniciar o container. Ver §1.1 |
+| Docker Desktop fechado com a pilha rodando | Postgres recupera no próximo boot | aguardar; **não** reiniciar o container. Com `recovery_init_sync_method=syncfs` (M2.19) o mesmo cenário caiu de ~25 min para segundos. Ver §1.1 e `AUTOSTART.md` |
 | Volume `gasflow_secrets` perdido | todos os tokens emitidos deixam de valer | novo login geral; links públicos antigos caem. Recuperar do backup (§1.2) |
+
+## 5.1 Auto-start após o boot (M2.19)
+
+Ver `docs/home-server/AUTOSTART.md`: tarefa agendada no logon + keep-alive do
+WSL2, ordem de boot, timeouts (`TimeoutStartSec=3600`, `TimeoutStopSec=300`) e
+recuperação do store de redes do Docker.
+
+Parada manual (preserva volumes e dá checkpoint limpo ao Postgres):
+
+```bash
+systemctl stop gasflow-lab-stack   # ExecStop -> docker compose stop -t 120
+systemctl start gasflow-lab-stack
+```
 
 ## 6. Rotina sugerida
 

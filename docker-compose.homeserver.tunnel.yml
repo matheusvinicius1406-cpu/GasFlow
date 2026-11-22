@@ -48,13 +48,22 @@
 #   hostname → service: https://caddy:443   (No TLS Verify = OFF)
 #   Obrigatório antes de expor: Access (login) na frente do hostname.
 #
-# Sem TUNNEL_TOKEN o serviço falha com mensagem clara — fail-closed.
+# Credencial (M2.22): o token NÃO entra por variável de ambiente nem por
+# argumento. Ele é lido de um arquivo montado somente-leitura em
+# `/run/secrets/cloudflared-token` via `--token-file`, então `docker inspect`
+# mostra apenas o caminho. O arquivo vive em `/etc/gasflow/tunnel-token`
+# (root:65532, 0640 — GID do usuário do cloudflared), fora do repositório e
+# criado por `deploy/home-server/set-tunnel-token.sh` com entrada oculta.
+#
+# Sem o arquivo o container falha ao subir — fail-closed.
 # ═══════════════════════════════════════════════════════════════
 
 services:
 
   cloudflared:
-    image: cloudflare/cloudflared:latest
+    # Versão fixada: `--token-file` exige >= 2025.4.0. Fixar também evita que
+    # um `pull` silencioso troque o binário no meio de uma madrugada.
+    image: cloudflare/cloudflared:2026.11.0
     container_name: gasflow-hs-lab-cloudflared
     profiles: ["tunnel"]
     restart: unless-stopped
@@ -66,14 +75,31 @@ services:
     command: >
       tunnel --no-autoupdate
       --origin-ca-pool /caddy-data/caddy/pki/authorities/local/root.crt
-      run --token ${TUNNEL_TOKEN:?Defina TUNNEL_TOKEN no --env-file}
+      run --token-file /run/secrets/cloudflared-token
     volumes:
       # Somente leitura, e somente a árvore de PKI: o cloudflared enxerga o
       # certificado raiz e nada mais. A chave privada da CA continua no
       # volume do Caddy.
       - caddy_data:/caddy-data:ro
+      # Segredo: bind mount somente-leitura. O arquivo do host é 0640
+      # root:65532, então só o UID do cloudflared (65532) consegue ler.
+      - /etc/gasflow/tunnel-token:/run/secrets/cloudflared-token:ro
+    # O resolver embutido do Docker (127.0.0.11) encaminha para o stub do
+    # WSL2 (10.255.255.254), que não devolve registros SRV de
+    # `_v2-origintunneld._tcp.argotunnel.com` — o túnel então falha no edge
+    # discovery com "DNS query failed / server misbehaving". Fixar um
+    # resolver público elimina a dependência do stub do WSL.
+    dns:
+      - 1.1.1.1
+      - 1.0.0.1
     networks:
+      # `edge` (interna) é o único caminho até o Caddy.
       - edge
+      # `tunnel_egress` existe porque `edge` é `internal: true`: sem uma rede
+      # com rota padrão o cloudflared não alcança os edges da Cloudflare.
+      # Só o cloudflared entra aqui — nenhum outro serviço, nenhum proxy,
+      # nenhuma porta publicada no host.
+      - tunnel_egress
     logging:
       driver: json-file
       options:
@@ -94,3 +120,12 @@ volumes:
   # Caddy (não cria uma CA paralela).
   caddy_data:
     driver: local
+
+networks:
+  # Rede de saída exclusiva do túnel. Sub-rede fixa em faixa livre
+  # (em uso: 172.17, 172.18, 172.19.160/20 do WSL, 172.30 do `edge`).
+  tunnel_egress:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.31.0.0/24

@@ -289,9 +289,15 @@ def test_volume_names_are_unchanged_from_production() -> None:
     """Renomear volume = perder dados; o perfil precisa manter os nomes."""
     prod_volumes = _prod().get("volumes") or {}
     homeserver_volumes = _homeserver().get("volumes") or {}
-    assert set(homeserver_volumes) == set(prod_volumes)
-    for name, config in homeserver_volumes.items():
-        assert config.get("name") == prod_volumes[name].get("name"), f"volume {name} renomeado"
+    # Nenhum volume do prod pode ser removido ou renomeado no homeserver.
+    # Volumes adicionados pelo overlay (ex.: gasflow_secrets dos segredos JWT)
+    # são novos, não renomeados, e não quebram o invariante de persistência.
+    assert set(prod_volumes) <= set(homeserver_volumes), (
+        f"volumes do prod ausentes no homeserver: {sorted(set(prod_volumes) - set(homeserver_volumes))}"
+    )
+    shared = set(prod_volumes) & set(homeserver_volumes)
+    for name in shared:
+        assert homeserver_volumes[name].get("name") == prod_volumes[name].get("name"), f"volume {name} renomeado"
 
 
 def test_persistent_mounts_are_preserved() -> None:

@@ -1,0 +1,36 @@
+﻿[Unit]
+Description=GasFlow Home Server - sobe a stack compose do LAB no boot
+Documentation=file:///opt/gasflow/docker-compose.homeserver.lan.yml
+After=network-online.target docker.service
+Requires=docker.service
+Wants=network-online.target
+# Se a convergência estourar (disco muito lento), tenta de novo sozinha.
+StartLimitIntervalSec=3600
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+# Caminho ASCII na distro: symlink /opt/gasflow -> repositorio montado em /mnt/c.
+# Criado por deploy/home-server/install-lab-stack-unit.sh. Evita mojibake quando
+# a unit e editada no Windows (OneDrive + acentos).
+Environment="GASFLOW_REPO_ROOT=/opt/gasflow"
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/gasflow-start-lab-stack.sh
+# Shutdown ordeiro: dá ao PostgreSQL o SIGTERM para checkpoint limpo. Sem isso
+# o boot seguinte cai em crash recovery (caro no HDD de 5400 rpm).
+ExecStop=/usr/local/sbin/gasflow-stop-lab-stack.sh
+# 60 min: cobre crash recovery do PostgreSQL (fsync do data dir) em disco lento
+# mesmo no pior caso. Com `recovery_init_sync_method=syncfs` o caso normal é
+# segundos; o limite existe para não falhar por timeout em disco degradado.
+TimeoutStartSec=3600
+# Shutdown: `compose stop -t 120` para o backend antes do Postgres; o default de
+# 90 s do systemd matava o ExecStop no meio e deixava containers rodando.
+TimeoutStopSec=300
+# Se estourar (disco muito lento), tenta de novo sozinho — sem intervenção.
+Restart=on-failure
+RestartSec=120
+# `up -d` apenas: nunca `down`, nunca `-v` - volumes e dados ficam intactos.
+Nice=5
+
+[Install]
+WantedBy=multi-user.target
