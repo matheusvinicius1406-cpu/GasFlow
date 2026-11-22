@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import {
   connectionLabel,
   hasLoginErrors,
+  serverHostname,
   validateLoginForm,
 } from "../src/logic/loginValidation.ts";
 
@@ -30,6 +31,27 @@ test("HTTPS também é aceito", () => {
     password: "segredo",
   });
   assert.deepEqual(errors, {});
+});
+
+// Regressão do bug visto no Galaxy S10: no RN 0.76 `new URL()` lança em
+// `.protocol`/`.hostname`/`.host`, então o formulário recusava até um endereço
+// válido. A validação agora é só regex, sem depender do runtime.
+test("endereço loopback com porta é aceito (caso do adb reverse)", () => {
+  const errors = validateLoginForm({
+    server: "http://127.0.0.1:8000",
+    username: "homolog_m221",
+    password: "segredo",
+  });
+  assert.deepEqual(errors, {});
+});
+
+test("serverHostname extrai o host sem depender de URL global", () => {
+  assert.equal(serverHostname("http://127.0.0.1:8000"), "127.0.0.1:8000");
+  assert.equal(serverHostname("  https://painel.gasflow.example.com  "), "painel.gasflow.example.com");
+  assert.equal(serverHostname("http://192.168.0.211/api/v1"), "192.168.0.211");
+  assert.equal(serverHostname("127.0.0.1:8000"), null);
+  assert.equal(serverHostname("ftp://host"), null);
+  assert.equal(serverHostname(""), null);
 });
 
 test("usuário e senha obrigatórios", () => {

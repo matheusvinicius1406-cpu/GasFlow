@@ -11,10 +11,12 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import type { RootStackParamList } from "../navigation/RootNavigator";
 import LoginScreen from "../screens/LoginScreen";
+import { consumeQrChallenge } from "../logic/qrPairing";
+import { getInstallationId } from "../logic/installationId";
 import ChangePasswordScreen from "../screens/ChangePasswordScreen";
 import RouteTodayScreen, { type RouteDelivery } from "../screens/RouteTodayScreen";
 import DeliveryDetailScreen, {
@@ -28,6 +30,7 @@ import {
   changePassword,
   fetchMyDeliveries,
   fetchDriverMe,
+  setDriverAvailability,
   driverWsUrl,
   postDeliveryAction,
   postDriverLocation,
@@ -48,6 +51,11 @@ import { resolveConnection, type ResolvedConnection } from "../logic/connection"
 import { getConnectionTargets, setConnectionConfig } from "../logic/config";
 import { getServerUrlStorage, normalizeServerUrl } from "../logic/serverConfig";
 import { nextStatusAfter, type DeliveryFlowAction } from "../logic/deliveryFlow";
+import {
+  type DriverAvailability,
+  nextAvailability,
+  normalizeAvailability,
+} from "../logic/availability";
 import { TrackingController, type TrackingDeps, type GpsPosition } from "../logic/tracking";
 import { createBackgroundTracking } from "../logic/backgroundTracking";
 
@@ -462,12 +470,54 @@ export function LoginScreenWired() {
     [setSession]
   );
 
+  /**
+   * Vinculação por QR Code (D2). O payload já chega validado pelo
+   * `PairingScreen`; aqui só resolvemos o servidor, trocamos o QR pela sessão
+   * DRIVER e publicamos no store — o mesmo caminho do login, sem senha.
+   */
+  const doPairQr = useCallback(
+    async (payload: string, serverUrl: string) => {
+      const url = normalizeServerUrl(serverUrl);
+      if (!url) {
+        throw new Error("Informe o servidor antes de vincular o aparelho.");
+      }
+      setConnectionConfig({ lanBaseUrl: url });
+      await getServerUrlStorage().set(url);
+      const targets = getConnectionTargets();
+      const resolved = await resolveConnection(targets, fetch);
+      useConnectionStore.getState().setConnection(resolved, targets.cloud?.relayToken ?? "");
+
+      const { connection } = useConnectionStore.getState();
+      if (!connection.baseUrl) throw new Error("Servidor inacessível — confira o endereço e a rede.");
+
+      const installationId = await getInstallationId();
+      const deviceName = Platform.OS === "android" ? "Android" : Platform.OS === "ios" ? "iOS" : "Device";
+      const session = await consumeQrChallenge(
+        fetch,
+        connection.baseUrl,
+        payload,
+        deviceName,
+        installationId,
+      );
+
+      const access = session.access_token || session.token || "";
+      const driverId = session.user?.driver_id ?? "";
+      setSession({ access_token: access, refresh_token: session.refresh_token, driver_id: driverId });
+      useSessionStore.setState({
+        username: session.user?.username ?? null,
+        mustChangePassword: Boolean(session.user?.must_change_password),
+      });
+    },
+    [setSession]
+  );
+
   // A navegação reage ao store (accessToken); o onLogin é redundante aqui.
   if (initialServerUrl === null) return null;
   return (
     <LoginScreen
       onLogin={() => undefined}
       doLogin={doLogin}
+      doPairQr={doPairQr}
       initialServerUrl={initialServerUrl}
       connectionMode={connectionMode}
     />
@@ -571,6 +621,9 @@ export function RouteTodayScreenWired({ navigation }: NativeStackScreenProps<Roo
   const [error, setError] = useState<string | null>(null);
   // Fase 7.5: km do dia (calculado do histórico no backend).
   const [todayDistanceKm, setTodayDistanceKm] = useState<number | null>(null);
+  // Estado confirmado pelo servidor — não é inferido da conexão.
+  const [availability, setAvailability] = useState<DriverAvailability>("AVAILABLE");
+  const [availabilityBusy, setAvailabilityBusy] = useState(false);
 
   const reload = useCallback(async () => {
     if (!token || !connection.baseUrl) {
@@ -591,6 +644,7 @@ export function RouteTodayScreenWired({ navigation }: NativeStackScreenProps<Roo
     try {
       const me = await fetchDriverMe(fetch, connection.baseUrl, token);
       setTodayDistanceKm(me.today_distance_km ?? 0);
+      setAvailability(normalizeAvailability(me.status));
       // Motorista resolvido: identidade da fila + adoção de itens órfãos.
       syncQueueSessionOwner();
       const owner = currentQueueOwner();
@@ -599,6 +653,24 @@ export function RouteTodayScreenWired({ navigation }: NativeStackScreenProps<Roo
       // offline: mantém o último valor conhecido na tela
     }
   }, [token, connection.baseUrl]);
+
+  const toggleAvailability = useCallback(async () => {
+    if (!token || !connection.baseUrl) {
+      setError("Sem conexão — não foi possível alterar sua disponibilidade.");
+      return;
+    }
+    const next = nextAvailability(availability);
+    setAvailabilityBusy(true);
+    try {
+      const res = await setDriverAvailability(fetch, connection.baseUrl, token, next);
+      setAvailability(normalizeAvailability(res.status));
+      setError(null);
+    } catch {
+      setError("Não foi possível atualizar sua disponibilidade — confira a conexão.");
+    } finally {
+      setAvailabilityBusy(false);
+    }
+  }, [token, connection.baseUrl, availability]);
 
   useEffect(() => {
     void reload();
@@ -667,6 +739,9 @@ export function RouteTodayScreenWired({ navigation }: NativeStackScreenProps<Roo
       <RouteTodayScreen
         deliveries={deliveries}
         todayDistanceKm={todayDistanceKm ?? undefined}
+        availability={availability}
+        availabilityBusy={availabilityBusy}
+        onToggleAvailability={() => void toggleAvailability()}
         onStartRoute={() => {
           // F2.5: rastreio já liga sozinho com entrega atribuída (gate B2);
           // o botão antecipa/força a vontade do entregador.
@@ -765,7 +840,7 @@ export function DeliveryDetailScreenWired({ route }: NativeStackScreenProps<Root
       onStart={() => enqueueAction("start")}
       onArrive={() => enqueueAction("arrive")}
       onComplete={() => enqueueAction("complete", { proof_type: "MANUAL_CONFIRMATION" })}
-      onFail={(reason) => enqueueAction("fail", { reason })}
+      onFail={(reason) => enqueueAction("fail", { failure_reason: reason })}
     />
   );
 }

@@ -26,10 +26,12 @@ import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import Input from "../components/ui/Input";
 import Logo from "../components/ui/Logo";
+import PairingScreen from "./PairingScreen";
 import { APP_VERSION } from "../generated/version.ts";
 import {
   connectionLabel,
   hasLoginErrors,
+  serverHostname,
   validateLoginForm,
   type LoginFormErrors,
 } from "../logic/loginValidation.ts";
@@ -45,6 +47,11 @@ interface Props {
   initialServerUrl?: string;
   /** Estado real da conexão (LAN/nuvem/offline), vindo do store. */
   connectionMode?: "lan" | "cloud" | "offline" | "checking";
+  /**
+   * Vinculação por QR Code (D2). Sem este callback a tela não oferece o atalho —
+   * mantém a tela de login utilizável em ambientes sem backend de desafios.
+   */
+  doPairQr?: (payload: string, serverUrl: string) => Promise<void>;
 }
 
 const CONNECTION_TONE: Record<string, { fg: string; bg: string }> = {
@@ -59,6 +66,7 @@ export default function LoginScreen({
   doLogin,
   initialServerUrl,
   connectionMode = "checking",
+  doPairQr,
 }: Props) {
   const insets = useSafeAreaInsets();
   const [server, setServer] = useState(initialServerUrl ?? "");
@@ -69,6 +77,7 @@ export default function LoginScreen({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [attempted, setAttempted] = useState(false);
+  const [pairingOpen, setPairingOpen] = useState(false);
 
   const mode = connectionMode in CONNECTION_TONE ? connectionMode : "checking";
   const tone = CONNECTION_TONE[mode];
@@ -77,11 +86,8 @@ export default function LoginScreen({
   const serverSummary = useMemo(() => {
     const value = server.trim();
     if (!value) return "Não configurado";
-    try {
-      return new URL(value).host;
-    } catch {
-      return value;
-    }
+    // Sem `new URL`: no React Native `URL.host` não existe (lança).
+    return serverHostname(value) ?? value;
   }, [server]);
 
   const submit = async () => {
@@ -148,6 +154,15 @@ export default function LoginScreen({
 
         <Text style={styles.welcome}>Bem-vindo de volta. Entre para ver sua rota do dia.</Text>
 
+        {pairingOpen && doPairQr ? (
+          <PairingScreen
+            onSubmit={(payload) => {
+              if (!doPairQr) return Promise.resolve();
+              return doPairQr(payload, server.trim());
+            }}
+            onCancel={() => setPairingOpen(false)}
+          />
+        ) : (
         <Card style={styles.card}>
           <Input
             label="Usuário"
@@ -205,6 +220,16 @@ export default function LoginScreen({
             accessibilityLabel="Entrar na Área do Entregador"
           />
 
+          {doPairQr ? (
+            <Button
+              title="Vincular este aparelho com QR Code"
+              variant="ghost"
+              onPress={() => setPairingOpen(true)}
+              disabled={loading}
+              accessibilityLabel="Vincular este aparelho com QR Code"
+            />
+          ) : null}
+
           {/* Servidor: configurável, mas fora do caminho principal. */}
           <Pressable
             onPress={() => setServerOpen((open) => !open)}
@@ -243,6 +268,7 @@ export default function LoginScreen({
             </View>
           ) : null}
         </Card>
+        )}
 
         {loading ? (
           <View style={styles.loadingRow}>

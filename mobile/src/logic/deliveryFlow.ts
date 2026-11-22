@@ -49,3 +49,29 @@ export function nextStatusAfter(status: string, action: DeliveryFlowAction): str
 export function enabledActions(status: string): DeliveryFlowAction[] {
   return (Object.keys(ENABLED_FROM) as DeliveryFlowAction[]).filter((action) => isActionEnabled(status, action));
 }
+
+/**
+ * Motivos de falha aceitos pelo backend — espelho exato de
+ * `DeliveryFailureReason` (backend/app/domain/delivery/delivery.py).
+ *
+ * O contrato HTTP espera o campo `failure_reason` com um destes valores. Enviar
+ * um valor fora da lista faz o backend cair em `OTHER` silenciosamente, então a
+ * UI só oferece opções válidas e o teste garante a paridade com o enum.
+ */
+export const FAILURE_REASONS = [
+  { value: "CUSTOMER_ABSENT", label: "Cliente ausente" },
+  { value: "ADDRESS_INVALID", label: "Endereço incorreto" },
+  { value: "REFUSED", label: "Cliente recusou" },
+  { value: "DAMAGED", label: "Produto avariado" },
+  { value: "VEHICLE_FAILURE", label: "Problema no veículo" },
+  { value: "WEATHER", label: "Clima impediu" },
+  { value: "OTHER", label: "Outro motivo" },
+] as const;
+
+export type FailureReason = (typeof FAILURE_REASONS)[number]["value"];
+
+/** Normaliza um motivo vindo da UI; qualquer coisa desconhecida vira `OTHER`. */
+export function normalizeFailureReason(value: unknown): FailureReason {
+  const found = FAILURE_REASONS.find((r) => r.value === value);
+  return found ? found.value : "OTHER";
+}

@@ -8,14 +8,19 @@
  * rodapé explica que sem sinal a ação é salva e sincroniza sozinha.
  */
 
-import React from "react";
+import React, { useState } from "react";
 import { Linking, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import EmptyState from "../components/ui/EmptyState";
 import StatusChip from "../components/ui/StatusChip";
-import { isActionEnabled, type DeliveryFlowAction } from "../logic/deliveryFlow";
+import {
+  FAILURE_REASONS,
+  isActionEnabled,
+  type FailureReason,
+  type DeliveryFlowAction,
+} from "../logic/deliveryFlow";
 import { colors, radius, spacing, typography } from "../theme";
 
 export interface DeliveryDetail {
@@ -31,7 +36,7 @@ interface Props {
   onStart: () => void;
   onArrive: () => void;
   onComplete: () => void;
-  onFail: (reason: string) => void;
+  onFail: (reason: FailureReason) => void;
   /** Ação em voo (fila/flush) — desabilita os botões para não duplicar toque. */
   pendingAction?: DeliveryFlowAction | null;
   /**
@@ -50,6 +55,8 @@ export default function DeliveryDetailScreen({
   pendingAction = null,
   notice = null,
 }: Props) {
+  const [pickingReason, setPickingReason] = useState(false);
+  const canFail = isActionEnabled(delivery.status, "fail") && pendingAction === null;
   const mapsUrl = `https://waze.com/ul?q=${encodeURIComponent(delivery.address)}`;
   const callUrl = `tel:${delivery.phone.replace(/[^\d+]/g, "")}`;
 
@@ -134,10 +141,28 @@ export default function DeliveryDetailScreen({
         <Button
           title="Reportar problema"
           variant="danger"
-          onPress={() => onFail("OTHER")}
-          disabled={!isActionEnabled(delivery.status, "fail") || pendingAction !== null}
+          onPress={() => setPickingReason((open) => !open)}
+          disabled={!canFail}
           testID="delivery-fail"
         />
+        {pickingReason && canFail ? (
+          <View style={styles.reasonBox} testID="delivery-fail-reasons">
+            <Text style={styles.reasonTitle}>Qual foi o impedimento?</Text>
+            {FAILURE_REASONS.map((reason) => (
+              <View key={reason.value} style={styles.gap}>
+                <Button
+                  title={reason.label}
+                  variant="secondary"
+                  onPress={() => {
+                    setPickingReason(false);
+                    onFail(reason.value);
+                  }}
+                  testID={`delivery-fail-${reason.value}`}
+                />
+              </View>
+            ))}
+          </View>
+        ) : null}
       </Card>
 
       <Text style={styles.footnote}>
@@ -200,6 +225,19 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     marginTop: spacing.xl,
     marginBottom: spacing.md,
+  },
+  /** Lista de motivos de falha: só aparece depois de "Reportar problema". */
+  reasonBox: {
+    marginTop: spacing.md,
+    paddingTop: spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: colors.surfaceMuted,
+  },
+  reasonTitle: {
+    color: colors.foreground,
+    fontSize: typography.body,
+    fontWeight: "700",
+    marginBottom: spacing.sm,
   },
   gap: { height: spacing.sm },
   footnote: {

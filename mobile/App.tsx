@@ -28,6 +28,11 @@ import {
   type AsyncStorageLike,
 } from "./src/logic/session";
 import { setTokenStorage, createKeychainTokenStorage, type KeychainLike } from "./src/logic/tokenStorage";
+import {
+  createAsyncStorageInstallationStorage,
+  createMemoryInstallationStorage,
+  setInstallationStorage,
+} from "./src/logic/installationId";
 import { setServerUrlStorage, createKeychainServerUrlStorage, getServerUrlStorage, normalizeServerUrl } from "./src/logic/serverConfig";
 import { resolveConnection } from "./src/logic/connection";
 import { getConnectionTargets, setConnectionConfig } from "./src/logic/config";
@@ -46,6 +51,18 @@ try {
   );
 } catch {
   setConsentStorage(createMemoryConsentStorage());
+}
+
+/**
+ * Identidade da instalacao (app_installation_id) usada na vinculacao por QR.
+ * Nao e segredo: serve para o backend distinguir reinstalacoes do aparelho.
+ */
+try {
+  setInstallationStorage(
+    createAsyncStorageInstallationStorage(AsyncStorage as unknown as AsyncStorageLike),
+  );
+} catch {
+  setInstallationStorage(createMemoryInstallationStorage());
 }
 
 /**
