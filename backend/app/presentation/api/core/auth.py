@@ -1,5 +1,5 @@
 """
-Auth API — FASE 13
+Auth API — FASE 13 + D2.4 QR Challenge
 
 POST /auth/login — Authenticate (emite access JWT + refresh)
 POST /auth/refresh — Rotaciona access+refresh (B5)
@@ -9,8 +9,13 @@ GET /auth/users — List users (admin)
 POST /auth/users — Create user (admin)
 GET /auth/roles — List roles
 GET /auth/audit — Audit log (admin)
+POST /auth/challenge/generate — QR Challenge generate (admin)
+GET /auth/challenge/{id}/status — QR Challenge status (admin)
+POST /auth/challenge/consume — QR Challenge consume (public, rate-limited)
+POST /auth/challenge/{id}/revoke — QR Challenge revoke (admin)
 """
 
+import logging
 from fastapi import APIRouter, HTTPException, Depends, Request
 from pydantic import BaseModel, Field, field_validator
 from typing import Optional
@@ -24,7 +29,47 @@ from app.presentation.dependencies import (
     require_admin,
 )
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+# ── QR Challenge Schemas ─────────────────────────────────
+
+
+class GenerateChallengeRequest(BaseModel):
+    driver_id: str = Field(..., min_length=1, max_length=100)
+
+
+class GenerateChallengeResponse(BaseModel):
+    ok: bool
+    challenge_id: Optional[str] = None
+    qr_payload: Optional[str] = None
+    expires_at: Optional[str] = None
+    expires_in_seconds: Optional[int] = None
+    error: Optional[str] = None
+
+
+class ChallengeStatusResponse(BaseModel):
+    ok: bool
+    challenge_id: Optional[str] = None
+    status: Optional[str] = None
+    expires_at: Optional[str] = None
+    device_linked: Optional[bool] = None
+    linked_at: Optional[str] = None
+    error: Optional[str] = None
+
+
+class ConsumeChallengeRequest(BaseModel):
+    qr_payload: str = Field(..., min_length=1, max_length=200)
+    device_name: str = Field(..., min_length=1, max_length=200)
+    app_installation_id: str = Field(..., min_length=1, max_length=100)
+
+
+class RevokeChallengeResponse(BaseModel):
+    ok: bool
+    message: Optional[str] = None
+    error: Optional[str] = None
 
 
 # ── Schemas ─────────────────────────────────────────────
@@ -329,3 +374,128 @@ async def create_tenant(req: CreateTenantRequest, ctx: TenantContext = Depends(r
     if not result["success"]:
         raise HTTPException(status_code=400, detail=result["error"])
     return {"success": True, "tenant_id": result["tenant_id"]}
+
+
+# ── QR Challenge Endpoints (D2.4) ──────────────────────────
+
+
+def _get_qr_service():
+    """Obtém o QrChallengeService com a sessão DB atual."""
+    from app.application.qr.challenge_service import QrChallengeService
+    from app.infrastructure.database.dependencies import get_db
+
+    db = next(get_db())
+    return QrChallengeService(db)
+
+
+@router.post("/challenge/generate", response_model=GenerateChallengeResponse)
+async def generate_challenge(
+    req: GenerateChallengeRequest,
+    ctx: TenantContext = Depends(require_admin),
+):
+    """Gera um desafio QR Code para vinculação de dispositivo.
+
+    Requer autenticação administrativa. O tenant é determinado pelo contexto
+    autenticado (não confiável do cliente). O segredo é retornado apenas uma vez.
+    """
+    try:
+        service = _get_qr_service()
+        code_original, challenge = service.generate_challenge(
+            admin_user_id=ctx.user_id,
+            tenant_id=ctx.tenant_id,
+            driver_id=req.driver_id,
+        )
+        # Monta o payload do QR Code
+        qr_payload = f"GASFLOW_DRIVER_PAIR_V1:{challenge.challenge_id}:{code_original}"
+        return GenerateChallengeResponse(
+            ok=True,
+            challenge_id=challenge.challenge_id,
+            qr_payload=qr_payload,
+            expires_at=challenge.expires_at.isoformat() if challenge.expires_at else None,
+            expires_in_seconds=120,
+        )
+    except ValueError as e:
+        return GenerateChallengeResponse(ok=False, error=str(e))
+    except Exception as e:
+        logger.exception("qr.challenge.generate.error")
+        return GenerateChallengeResponse(ok=False, error="Internal error")
+
+
+@router.get("/challenge/{challenge_id}/status", response_model=ChallengeStatusResponse)
+async def get_challenge_status(
+    challenge_id: str,
+    ctx: TenantContext = Depends(require_admin),
+):
+    """Consulta o status de um desafio QR (somente administrador)."""
+    try:
+        service = _get_qr_service()
+        challenge = service.get_challenge_by_id(challenge_id)
+        if not challenge:
+            return ChallengeStatusResponse(ok=False, error="Challenge not found")
+        if challenge.tenant_id != ctx.tenant_id:
+            return ChallengeStatusResponse(ok=False, error="Access denied")
+        return ChallengeStatusResponse(
+            ok=True,
+            challenge_id=challenge.challenge_id,
+            status=challenge.status,
+            expires_at=challenge.expires_at.isoformat() if challenge.expires_at else None,
+            device_linked=challenge.status == "CONSUMED",
+            linked_at=challenge.consumed_at.isoformat() if challenge.consumed_at else None,
+        )
+    except Exception as e:
+        logger.exception("qr.challenge.status.error")
+        return ChallengeStatusResponse(ok=False, error="Internal error")
+
+
+@router.post("/challenge/consume")
+async def consume_challenge(req: ConsumeChallengeRequest, request: Request):
+    """Consome um desafio QR Code e autentica o entregador.
+
+    Este endpoint é público (não requer autenticação prévia) mas opera sob
+    rate limiting e validação criptográfica. O tenant, driver e sessão são
+    determinados pelo backend com base no desafio — nunca confiados pelo cliente.
+    """
+    try:
+        service = _get_qr_service()
+        result = service.consume_challenge(
+            qr_payload=req.qr_payload,
+            device_name=req.device_name,
+            app_installation_id=req.app_installation_id,
+            ip_address=_client_ip(request),
+            user_agent=request.headers.get("user-agent", ""),
+        )
+        if not result["success"]:
+            return {"ok": False, "error": result.get("error", "Consumption failed")}
+
+        # A sessão já foi criada pelo consume_challenge via AuthService.login
+        return {
+            "ok": True,
+            "access_token": result["access_token"],
+            "refresh_token": result["refresh_token"],
+            "token_type": "Bearer",
+            "expires_in": result["expires_in"],
+            "user": result["user"],
+            "tenant_id": result["tenant_id"],
+            "role": result["role"],
+            "expires_at": result["expires_at"],
+        }
+    except Exception as e:
+        logger.exception("qr.challenge.consume.error")
+        return {"ok": False, error: "Internal error"}
+
+
+@router.post("/challenge/{challenge_id}/revoke", response_model=RevokeChallengeResponse)
+async def revoke_challenge(
+    challenge_id: str,
+    ctx: TenantContext = Depends(require_admin),
+):
+    """Revoga (cancela) um desafio QR ainda não consumido."""
+    try:
+        service = _get_qr_service()
+        revoked = service.revoke_challenge(challenge_id, ctx.tenant_id)
+        if not revoked:
+            return RevokeChallengeResponse(ok=False, error="Challenge not found or already consumed")
+        return RevokeChallengeResponse(ok=True, message="Challenge revoked")
+    except Exception as e:
+        logger.exception("qr.challenge.revoke.error")
+        return RevokeChallengeResponse(ok=False, error="Internal error")
