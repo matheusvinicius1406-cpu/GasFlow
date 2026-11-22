@@ -46,8 +46,15 @@ def log_finance_audit(
     before: Optional[dict[str, Any]] = None,
     after: Optional[dict[str, Any]] = None,
     details: Optional[dict[str, Any]] = None,
+    commit: bool = True,
 ) -> None:
-    """Grava a mutação financeira em auth_audit_log (best-effort)."""
+    """Grava a mutação financeira em auth_audit_log.
+
+    Com `commit=True` (default) mantém o contrato histórico best-effort: falha
+    de auditoria não derruba o negócio. Com `commit=False` a linha entra na
+    transação aberta pelo endpoint e qualquer erro é propagado — o chamador faz
+    rollback, garantindo que negócio e auditoria sejam confirmados juntos.
+    """
     try:
         from app.infrastructure.repositories.auth_model import AuthAuditModel
 
@@ -70,7 +77,11 @@ def log_finance_audit(
                 details=snapshot_value(details) if details is not None else None,
             )
         )
-        db.commit()
-    except Exception:  # pragma: no cover — audit nunca derruba o negócio
-        db.rollback()
-        logger.warning("finance.audit_failed", extra={"resource_id": resource_id, "action": action})
+        if commit:
+            db.commit()
+    except Exception:
+        if commit:  # pragma: no cover — audit nunca derruba o negócio
+            db.rollback()
+            logger.warning("finance.audit_failed", extra={"resource_id": resource_id, "action": action})
+            return
+        raise

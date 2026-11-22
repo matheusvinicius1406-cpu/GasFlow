@@ -162,3 +162,33 @@ class FinanceSavedReportModel(Base):
         UniqueConstraint("tenant_id", "name", name="uq_finance_saved_reports_name"),
         Index("ix_finance_saved_reports_created", "created_at"),
     )
+
+
+class CashSessionModel(Base):
+    """Sessão de caixa — abertura, conferência cega e fechamento.
+
+    `difference` é sempre `counted_balance - expected_balance`. Só uma sessão
+    fica OPEN por tenant (garantido pela regra de aplicação e pelo índice
+    `ix_cash_sessions_tenant_status`).
+    """
+
+    __tablename__ = "cash_sessions"
+
+    tenant_id: Mapped[Optional[str]] = mapped_column(String, default="default", index=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    status: Mapped[str] = mapped_column(String, nullable=False, default="OPEN")
+    opening_balance: Mapped[Any] = mapped_column(Numeric(10, 2), nullable=False)
+    expected_balance: Mapped[Optional[Any]] = mapped_column(Numeric(10, 2), nullable=True)
+    counted_balance: Mapped[Optional[Any]] = mapped_column(Numeric(10, 2), nullable=True)
+    difference: Mapped[Optional[Any]] = mapped_column(Numeric(10, 2), nullable=True)
+    opened_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    closed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    opened_by: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    closed_by: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    opening_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    closing_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        Index("ix_cash_sessions_tenant_status", "tenant_id", "status"),
+        Index("ix_cash_sessions_opened", "opened_at"),
+    )

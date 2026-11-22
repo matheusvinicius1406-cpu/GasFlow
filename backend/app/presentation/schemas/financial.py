@@ -71,8 +71,6 @@ class ExpenseCreate(BaseModel):
     date: Optional[datetime] = None
     payment_method: Optional[str] = None
     notes: Optional[str] = None
-
-
 class ExpenseResponse(BaseModel):
     id: int
     description: str
@@ -87,7 +85,20 @@ class ExpenseResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class ExpenseEdit(BaseModel):
+    """Schema for editing an existing expense.
+
+    Only fields provided are updated; others remain unchanged.
+    """
+    description: Optional[str] = None
+    amount: Optional[Decimal] = Field(None, gt=0, description="Expense amount must be > 0")
+    category: Optional[str] = Field(None, description="ExpenseCategory value (e.g. FUEL, MAINTENANCE, SUPPLIES, UTILITIES, SALARY, TAX, OTHER)")
+    notes: Optional[str] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
 # ── Cash Movement ────────────────────────────────────
+
 
 
 class CashMovementResponse(BaseModel):
@@ -101,6 +112,59 @@ class CashMovementResponse(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+# ── Cash Session (gaveta) — FASE 9 ───────────────────
+
+
+class CashSessionResponse(BaseModel):
+    id: int
+    status: str
+    opening_balance: Decimal
+    expected_balance: Optional[Decimal] = None
+    counted_balance: Optional[Decimal] = None
+    difference: Optional[Decimal] = None
+    opened_at: datetime
+    closed_at: Optional[datetime] = None
+    opened_by: Optional[str] = None
+    closed_by: Optional[str] = None
+    opening_notes: Optional[str] = None
+    closing_notes: Optional[str] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CashSessionOpenRequest(BaseModel):
+    opening_balance: Decimal = Field(..., ge=0, description="Fundo de abertura (>= 0)")
+    opening_notes: Optional[str] = None
+
+
+class CashSessionCloseRequest(BaseModel):
+    counted_balance: Decimal = Field(..., ge=0, description="Valor contado na gaveta (conferência cega, >= 0)")
+    notes: Optional[str] = None
+
+
+class CashSessionOpenResponse(BaseModel):
+    status: str
+    session: CashSessionResponse
+    opening_balance: Decimal
+
+
+class CashSessionCloseResponse(BaseModel):
+    status: str
+    session: CashSessionResponse
+    expected_balance: Decimal = Field(description="Saldo esperado pelo livro caixa no fechamento")
+    counted_balance: Decimal = Field(description="Valor contado pelo operador")
+    difference: Decimal = Field(description="counted_balance - expected_balance")
+    book_balance: Decimal = Field(description="Saldo bruto do livro caixa antes da conferência")
+
+
+class CashSessionListResponse(BaseModel):
+    items: List[CashSessionResponse]
+    total: int
+    page: int
+    page_size: int
+    total_pages: int
 
 
 # ── Financial Reports ────────────────────────────────

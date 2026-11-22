@@ -16,12 +16,14 @@ from app.domain.financial.payment import Payment, PaymentStatus, PaymentMethod
 from app.domain.financial.receivable import Receivable, ReceivableStatus
 from app.domain.financial.expense import Expense, ExpenseStatus, ExpenseCategory
 from app.domain.financial.cash_movement import CashMovement, CashMovementType
+from app.domain.financial.cash_session import CashSession, CashSessionStatus
 from app.domain.financial.ledger import FinancialLedgerEntry, LedgerEventType
 from app.domain.financial.repository import (
     PaymentRepository,
     ReceivableRepository,
     ExpenseRepository,
     CashMovementRepository,
+    CashSessionRepository,
     FinancialLedgerRepository,
 )
 from app.infrastructure.repositories.financial_models import (
@@ -29,6 +31,7 @@ from app.infrastructure.repositories.financial_models import (
     ReceivableModel,
     ExpenseModel,
     CashMovementModel,
+    CashSessionModel,
     FinancialLedgerModel,
     FinanceBudgetModel,
     FinanceSavedReportModel,
@@ -124,7 +127,7 @@ class SQLAlchemyPaymentRepository(TenantMixin, PaymentRepository):
             created_at=m.created_at,
         )
 
-    def create(self, payment: Payment) -> Payment:
+    def create(self, payment: Payment, commit: bool = True) -> Payment:
         model = PaymentModel(
             tenant_id=self.tenant_id,
             order_codigo=payment.order_codigo,
@@ -138,18 +141,24 @@ class SQLAlchemyPaymentRepository(TenantMixin, PaymentRepository):
             created_at=payment.created_at,
         )
         self.db.add(model)
-        self.db.commit()
+        if commit:
+            self.db.commit()
+        else:
+            self.db.flush()
         self.db.refresh(model)
         return self._to_entity(model)
 
-    def update_status(self, payment_id: int, status, notes: Optional[str] = None) -> Payment:
+    def update_status(self, payment_id: int, status, notes: Optional[str] = None, commit: bool = True) -> Payment:
         model = self._filter_by_tenant(PaymentModel).filter(PaymentModel.id == payment_id).first()
         if not model:
             raise ValueError(f"Payment {payment_id} not found")
         model.status = status.value if hasattr(status, "value") else status
         if notes is not None:
             model.notes = notes
-        self.db.commit()
+        if commit:
+            self.db.commit()
+        else:
+            self.db.flush()
         self.db.refresh(model)
         return self._to_entity(model)
 
@@ -281,21 +290,27 @@ class SQLAlchemyReceivableRepository(TenantMixin, ReceivableRepository):
             settled_at=r.settled_at,
         )
 
-    def create(self, receivable: Receivable) -> Receivable:
+    def create(self, receivable: Receivable, commit: bool = True) -> Receivable:
         model = self._from_entity(receivable)
         self.db.add(model)
-        self.db.commit()
+        if commit:
+            self.db.commit()
+        else:
+            self.db.flush()
         self.db.refresh(model)
         return self._to_entity(model)
 
-    def update(self, receivable: Receivable) -> Receivable:
+    def update(self, receivable: Receivable, commit: bool = True) -> Receivable:
         model = self._filter_by_tenant(ReceivableModel).filter(ReceivableModel.id == receivable.id).first()
         if not model:
             raise ValueError(f"Receivable {receivable.id} not found")
         model.paid_amount = receivable.paid_amount
         model.status = receivable.status.value
         model.settled_at = receivable.settled_at
-        self.db.commit()
+        if commit:
+            self.db.commit()
+        else:
+            self.db.flush()
         self.db.refresh(model)
         return self._to_entity(model)
 
@@ -446,7 +461,7 @@ class SQLAlchemyExpenseRepository(TenantMixin, ExpenseRepository):
             created_at=m.created_at,
         )
 
-    def create(self, expense: Expense) -> Expense:
+    def create(self, expense: Expense, commit: bool = True) -> Expense:
         model = ExpenseModel(
             tenant_id=self.tenant_id,
             description=expense.description,
@@ -459,7 +474,10 @@ class SQLAlchemyExpenseRepository(TenantMixin, ExpenseRepository):
             created_at=expense.created_at,
         )
         self.db.add(model)
-        self.db.commit()
+        if commit:
+            self.db.commit()
+        else:
+            self.db.flush()
         self.db.refresh(model)
         return self._to_entity(model)
 
@@ -511,26 +529,89 @@ class SQLAlchemyExpenseRepository(TenantMixin, ExpenseRepository):
         models = query.offset(offset).limit(page_size).all()
         return [self._to_entity(m) for m in models], total
 
-    def cancel(self, expense_id: int) -> Optional[Expense]:
-        model = self._filter_by_tenant(ExpenseModel).filter(ExpenseModel.id == expense_id).first()
-        if not model:
+    def cancel(self, expense_id: int, commit: bool = True) -> Optional[Expense]:
+        """Cancela somente se ainda estiver ativa.
+
+        O UPDATE condicional é a barreira de concorrência: dois cancelamentos
+        simultâneos não podem ambos ver ACTIVE e estornar duas vezes — apenas um
+        UPDATE afeta a linha. Devolve None quando a linha não existe ou já está
+        cancelada; o caso de uso re-lê para distinguir os dois casos.
+        """
+        updated = (
+            self._filter_by_tenant(ExpenseModel)
+            .filter(ExpenseModel.id == expense_id, ExpenseModel.status != ExpenseStatus.CANCELLED.value)
+            .update({ExpenseModel.status: ExpenseStatus.CANCELLED.value}, synchronize_session=False)
+        )
+        if not updated:
             return None
-        model.status = "CANCELLED"
-        self.db.commit()
-        self.db.refresh(model)
-        return self._to_entity(model)
+        if commit:
+            self.db.commit()
+        else:
+            self.db.flush()
+        self.db.expire_all()
+        model = self._filter_by_tenant(ExpenseModel).filter(ExpenseModel.id == expense_id).first()
+        return self._to_entity(model) if model else None
+
+    def edit(self, expense_id: int, description: Optional[str] = None,
+             amount: Optional[Decimal] = None,
+             category: Optional[ExpenseCategory] = None,
+             notes: Optional[str] = None,
+             expected_amount: Optional[Decimal] = None,
+             commit: bool = True) -> Optional[Expense]:
+        """Editar despesa preservando histórico (não cancela, gera ajuste).
+
+        Regra: despesa é imutável após criação. Alterações de campo geram um
+        registro de ajuste (CashMovementType.ADJUSTMENT) no ledger, preservando
+        o rastro original. O método só altera o objeto em memória; o caller use case
+        é responsável por criar o ledger ADJUSTMENT correspondente.
+
+        `expected_amount` implementa concorrência otimista: o UPDATE só vence se
+        o valor ainda for o que o caso de uso leu. Sem isso, duas edições
+        simultâneas calculariam o ajuste a partir do mesmo valor antigo e uma
+        sobrescreveria a outra com um estorno errado.
+        """
+        values: dict = {}
+        if description is not None:
+            values[ExpenseModel.description] = description
+        if amount is not None:
+            if amount <= 0:
+                raise ValueError("Expense amount must be > 0")
+            values[ExpenseModel.amount] = amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if category is not None:
+            values[ExpenseModel.category] = category.value if hasattr(category, "value") else str(category)
+        if notes is not None:
+            values[ExpenseModel.notes] = notes
+        if not values:
+            return None
+
+        query = self._filter_by_tenant(ExpenseModel).filter(
+            ExpenseModel.id == expense_id,
+            ExpenseModel.status != ExpenseStatus.CANCELLED.value,
+        )
+        if expected_amount is not None:
+            query = query.filter(ExpenseModel.amount == expected_amount)
+        updated = query.update(values, synchronize_session=False)
+        if not updated:
+            return None
+        if commit:
+            self.db.commit()
+        else:
+            self.db.flush()
+        self.db.expire_all()
+        model = self._filter_by_tenant(ExpenseModel).filter(ExpenseModel.id == expense_id).first()
+        return self._to_entity(model) if model else None
 
     def total_by_period(self, start: datetime, end: datetime) -> Decimal:
         result = (
             self.db.query(func.coalesce(func.sum(ExpenseModel.amount), 0))
-            .filter(
-                ExpenseModel.tenant_id == self.tenant_id,
-                ExpenseModel.date >= start,
-                ExpenseModel.date < end,
-                ExpenseModel.status == "ACTIVE",
+                .filter(
+                    ExpenseModel.tenant_id == self.tenant_id,
+                    ExpenseModel.date >= start,
+                    ExpenseModel.date < end,
+                    ExpenseModel.status == "ACTIVE",
+                )
+                .scalar()
             )
-            .scalar()
-        )
         return _to_decimal(result)
 
     def totals_by_day(self, start: datetime, end: datetime) -> Dict[date, Decimal]:
@@ -581,7 +662,7 @@ class SQLAlchemyCashMovementRepository(TenantMixin, CashMovementRepository):
             created_at=m.created_at,
         )
 
-    def create(self, movement: CashMovement) -> CashMovement:
+    def create(self, movement: CashMovement, commit: bool = True) -> CashMovement:
         model = CashMovementModel(
             tenant_id=self.tenant_id,
             type=movement.type.value,
@@ -593,7 +674,10 @@ class SQLAlchemyCashMovementRepository(TenantMixin, CashMovementRepository):
             created_at=movement.created_at,
         )
         self.db.add(model)
-        self.db.commit()
+        if commit:
+            self.db.commit()
+        else:
+            self.db.flush()
         self.db.refresh(model)
         return self._to_entity(model)
 
@@ -680,6 +764,108 @@ class SQLAlchemyCashMovementRepository(TenantMixin, CashMovementRepository):
         return {_parse_day(d): _to_decimal(total) for d, total in rows}
 
 
+class SQLAlchemyCashSessionRepository(TenantMixin, CashSessionRepository):
+    """Sessões de caixa (gaveta) — FASE 9.
+
+    Só existe uma sessão OPEN por tenant por vez. A regra é garantida na
+    aplicação (`OpenCashSessionUseCase` recusa abrir uma segunda) e reforçada
+    pelo índice `ix_cash_sessions_tenant_status`, que o banco usa para
+    acelerar a busca da sessão aberta. A unicidade forte (unique parcial) fica
+    a cargo da regra de aplicação porque o SQLite não suporta índice parcial
+    na mesma sintaxe do PostgreSQL; o caso de corrida é coberto pelo fluxo de
+    abertura transacional.
+    """
+
+    def __init__(self, db: Session, tenant_id: str = "default"):
+        super().__init__(db, tenant_id)
+
+    def _to_entity(self, m: CashSessionModel) -> CashSession:
+        return CashSession(
+            id=m.id,
+            opening_balance=_to_decimal(m.opening_balance),
+            counted_balance=_to_decimal(m.counted_balance) if m.counted_balance is not None else None,
+            expected_balance=_to_decimal(m.expected_balance) if m.expected_balance is not None else None,
+            difference=_to_decimal(m.difference) if m.difference is not None else None,
+            status=CashSessionStatus(m.status),
+            opened_at=m.opened_at,
+            closed_at=m.closed_at,
+            opened_by=m.opened_by,
+            closed_by=m.closed_by,
+            opening_notes=m.opening_notes,
+            closing_notes=m.closing_notes,
+        )
+
+    def _to_model(self, session: CashSession) -> CashSessionModel:
+        return CashSessionModel(
+            tenant_id=self.tenant_id,
+            id=session.id,
+            status=session.status.value,
+            opening_balance=session.opening_balance,
+            expected_balance=session.expected_balance,
+            counted_balance=session.counted_balance,
+            difference=session.difference,
+            opened_at=session.opened_at,
+            closed_at=session.closed_at,
+            opened_by=session.opened_by,
+            closed_by=session.closed_by,
+            opening_notes=session.opening_notes,
+            closing_notes=session.closing_notes,
+        )
+
+    def create(self, session: CashSession, commit: bool = True) -> CashSession:
+        model = self._to_model(session)
+        self.db.add(model)
+        if commit:
+            self.db.commit()
+        else:
+            self.db.flush()
+        self.db.refresh(model)
+        return self._to_entity(model)
+
+    def update(self, session: CashSession, commit: bool = True) -> CashSession:
+        model = self._filter_by_tenant(CashSessionModel).filter(CashSessionModel.id == session.id).first()
+        if not model:
+            raise ValueError(f"Cash session {session.id} not found")
+        model.status = session.status.value
+        model.expected_balance = session.expected_balance
+        model.counted_balance = session.counted_balance
+        model.difference = session.difference
+        model.closed_at = session.closed_at
+        model.closed_by = session.closed_by
+        model.closing_notes = session.closing_notes
+        if commit:
+            self.db.commit()
+        else:
+            self.db.flush()
+        self.db.refresh(model)
+        return self._to_entity(model)
+
+    def get_by_id(self, session_id: int) -> Optional[CashSession]:
+        model = self._filter_by_tenant(CashSessionModel).filter(CashSessionModel.id == session_id).first()
+        return self._to_entity(model) if model else None
+
+    def get_open(self) -> Optional[CashSession]:
+        model = (
+            self._filter_by_tenant(CashSessionModel)
+            .filter(CashSessionModel.status == CashSessionStatus.OPEN.value)
+            .order_by(CashSessionModel.id.desc())
+            .first()
+        )
+        return self._to_entity(model) if model else None
+
+    def list_all(self, page: int = 1, page_size: int = 50) -> Tuple[List[CashSession], int]:
+        query = self._filter_by_tenant(CashSessionModel)
+        total = query.count()
+        offset = (page - 1) * page_size
+        models = (
+            query.order_by(CashSessionModel.opened_at.desc(), CashSessionModel.id.desc())
+            .offset(offset)
+            .limit(page_size)
+            .all()
+        )
+        return [self._to_entity(m) for m in models], total
+
+
 class SQLAlchemyFinancialLedgerRepository(TenantMixin, FinancialLedgerRepository):
     def __init__(self, db: Session, tenant_id: str = "default"):
         super().__init__(db, tenant_id)
@@ -695,7 +881,7 @@ class SQLAlchemyFinancialLedgerRepository(TenantMixin, FinancialLedgerRepository
             created_at=m.created_at,
         )
 
-    def create(self, entry: FinancialLedgerEntry) -> FinancialLedgerEntry:
+    def create(self, entry: FinancialLedgerEntry, commit: bool = True) -> FinancialLedgerEntry:
         model = FinancialLedgerModel(
             tenant_id=self.tenant_id,
             event_type=entry.event_type.value,
@@ -706,7 +892,10 @@ class SQLAlchemyFinancialLedgerRepository(TenantMixin, FinancialLedgerRepository
             created_at=entry.created_at,
         )
         self.db.add(model)
-        self.db.commit()
+        if commit:
+            self.db.commit()
+        else:
+            self.db.flush()
         self.db.refresh(model)
         return self._to_entity(model)
 

@@ -99,6 +99,9 @@ def _sold_items_in_period(
         )
         .filter(
             OrderItemModel.tenant_id == tenant_id,
+            # Pedido cancelado não é venda: incluir inflava DRE, margem por
+            # produto e os KPIs do painel.
+            OrderModel.status != "CANCELLED",
             OrderModel.created_at >= start,  # type: ignore[arg-type]
             OrderModel.created_at < end,  # type: ignore[arg-type]
         )
