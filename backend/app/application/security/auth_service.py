@@ -111,6 +111,14 @@ class AuthService:
 
         # Default roles
         for sys_role in SystemRole:
+            if sys_role is SystemRole.SERVICE:
+                # `SERVICE` NÃO é role de usuário: é identidade interna de
+                # máquina-para-máquina, criada por request em
+                # `TenantContext(role=SERVICE, permissions=set())`.
+                # Persisti-la viola a invariante do enum ("não é persistida
+                # em `auth_roles`") e diverge do catálogo `ROLE_MATRIX`, que é
+                # a fonte da verdade do seed. Ver `rbac_seed.ROLE_MATRIX`.
+                continue
             role = Role(
                 name=sys_role.value,
                 system_role=sys_role,
@@ -164,6 +172,8 @@ class AuthService:
 
         # Persist default roles
         for sys_role in SystemRole:
+            if sys_role is SystemRole.SERVICE:
+                continue  # identidade de request, nunca em `auth_roles`
             if not role_repo.get_by_name(sys_role.value):
                 role_repo.create(
                     role_id=str(uuid.uuid4()),
@@ -500,6 +510,94 @@ class AuthService:
                 self._sessions[session.id] = session
                 self._sessions_by_token[token] = session.id
 
+    @_db_synchronized
+    def issue_session_for_driver(
+        self,
+        user_id: str,
+        tenant_id: str,
+        *,
+        ip_address: str = "",
+        user_agent: str = "",
+        platform: str = operator_token.PLATFORM_MOBILE,
+    ) -> Optional[Dict[str, Any]]:
+        """Emite sessão para um entregador já provado por outro fator.
+
+        Usado pelo fluxo de vinculação QR (D2): o desafio assinado **é** a
+        prova de posse, portanto não há senha a verificar. Todas as demais
+        invariantes do login continuam valendo e são revalidadas aqui, porque
+        o desafio pode ter sido criado antes de o usuário ser desativado:
+
+        * usuário existe, está ACTIVE e não está bloqueado;
+        * ``auth_users.driver_id`` preenchido (vínculo com o entregador);
+        * membership no **tenant exato** do desafio;
+        * role persistida é ``DRIVER``.
+
+        Qualquer falha devolve ``None`` — sem oráculo que distinga o motivo.
+        """
+        if not self._use_db:
+            return None
+
+        user_model = self._get_user_repo().get_by_id(user_id)
+        if not user_model:
+            return None
+        user = self._db_user_to_domain(user_model)
+        if not user.is_active or not user.driver_id:
+            return None
+
+        membership = self._get_membership(user.id, tenant_id)
+        if not membership:
+            return None
+        role = self._get_role(membership.role_id)
+        if not role or role.system_role != SystemRole.DRIVER:
+            return None
+
+        token = generate_token(user.id, tenant_id)
+        session = Session(
+            user_id=user.id,
+            tenant_id=tenant_id,
+            token=token,
+            expires_at=datetime.utcnow() + timedelta(minutes=self.SESSION_TTL_MINUTES),
+            ip_address=ip_address,
+            user_agent=user_agent,
+        )
+        self._persist_session(user, session, tenant_id, token, ip_address, user_agent)
+        refresh_token = self._issue_refresh_token(session)
+        access_token = operator_token.issue_access_token(
+            user_id=user.id,
+            tenant_id=tenant_id,
+            session_id=session.id,
+            role=role.system_role.value,
+            platform=platform if platform in operator_token.VALID_PLATFORMS else operator_token.PLATFORM_MOBILE,
+        )
+        self._audit(
+            user.id,
+            tenant_id,
+            AuditAction.AUTH_SUCCESS.value,
+            result="QR_BINDING",
+            ip=ip_address,
+        )
+
+        return {
+            "success": True,
+            "token": token,
+            "access_token": access_token,
+            "refresh_token": refresh_token,
+            "token_type": "Bearer",
+            "expires_in": operator_token.ACCESS_TTL_MINUTES * 60,
+            "user": {
+                "id": user.id,
+                "username": user.username,
+                "email": user.email,
+                "display_name": user.display_name,
+                "must_change_password": bool(user.must_change_password),
+                "driver_id": user.driver_id,
+            },
+            "tenant_id": tenant_id,
+            "role": role.system_role.value,
+            "session_id": session.id,
+            "expires_at": session.expires_at.isoformat() if session.expires_at else None,
+        }
+
     def _issue_refresh_token(self, session: Session) -> str:
         """Gera o refresh rotativo e (em DB) grava o hash na sessão."""
         refresh_token = operator_token.generate_refresh_token()
@@ -751,6 +849,14 @@ class AuthService:
             role = role_repo.get_by_name(role_name)
             if not role:
                 return {"success": False, "error": f"Role '{role_name}' not found"}
+            if role.system_role == SystemRole.SERVICE.value:
+                # `SERVICE` é identidade interna de máquina-para-máquina, não
+                # papel de usuário (invariante do enum). Uma linha legada em
+                # `auth_roles` não pode virar atribuição por `/auth/users`.
+                return {
+                    "success": False,
+                    "error": "SERVICE is an internal identity and cannot be assigned to users",
+                }
             import uuid
 
             from sqlalchemy.exc import IntegrityError
@@ -779,6 +885,13 @@ class AuthService:
             role = next((r for r in self._roles.values() if r.name == role_name), None)
             if not role:
                 return {"success": False, "error": f"Role '{role_name}' not found"}
+            if role.system_role is SystemRole.SERVICE:
+                # Mesma invariante do caminho de banco: SERVICE nunca é papel
+                # de usuário — só existe no `TenantContext` de request.
+                return {
+                    "success": False,
+                    "error": "SERVICE is an internal identity and cannot be assigned to users",
+                }
             user = User(
                 username=username,
                 email=email,

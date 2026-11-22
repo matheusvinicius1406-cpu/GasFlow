@@ -44,6 +44,30 @@ def db_url(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     return url
 
 
+def test_migrations_do_not_disable_app_loggers(db_url: str, caplog: pytest.LogCaptureFixture) -> None:
+    """Migração roda no processo do Desktop: não pode desligar o log do app.
+
+    `migrations/env.py` chamava `fileConfig(...)` com o default
+    `disable_existing_loggers=True`. Como o exe aplica as migrações em processo
+    (`desktop_entry.run_migrations`), o app subia com `gasflow`, `gasflow.init_db`
+    e `uvicorn` desativados — sem nenhum aviso operacional (inclusive o
+    `seed.key_mismatch`). O vazamento ainda contaminava os testes seguintes e
+    quebrava a captura de `caplog` em `test_service_credentials`.
+    """
+    import logging
+
+    run_migrations()
+
+    assert logging.getLogger("gasflow").disabled is False
+    assert logging.getLogger("gasflow.init_db").disabled is False
+    assert logging.getLogger("uvicorn.access").disabled is False
+
+    # O aviso precisa chegar a um capturador depois da migração.
+    with caplog.at_level(logging.WARNING, logger="gasflow.init_db"):
+        logging.getLogger("gasflow.init_db").warning("migracao.log_ainda_ativo")
+    assert any("migracao.log_ainda_ativo" in record.getMessage() for record in caplog.records)
+
+
 def test_fresh_db_full_chain(db_url: str) -> None:
     """DB novo: upgrade head cria todas as tabelas + alembic_version."""
     run_migrations()

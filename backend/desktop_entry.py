@@ -72,6 +72,10 @@ def run_migrations() -> None:
     cfg = Config(os.path.join(bundle, "alembic.ini"))
     cfg.set_main_option("script_location", os.path.join(bundle, "migrations"))
     cfg.set_main_option("sqlalchemy.url", url)
+    # A migração roda no processo do exe: o logging é do app (main.py), não do
+    # `fileConfig` do alembic.ini. Sem isto o boot desativava os loggers
+    # `gasflow*`/`uvicorn*` e engolia os avisos operacionais do seed.
+    cfg.attributes["configure_logger"] = False
 
     tables = _table_names(url)
     if "alembic_version" not in tables and tables:

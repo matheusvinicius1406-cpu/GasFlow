@@ -325,8 +325,24 @@ class TestRBAC:
         assert not ctx.has_permission("admin.*")
 
     def test_roles_list(self, auth_service):
+        """Lista as roles ATRIBUÍVEIS — `SERVICE` não é role de usuário.
+
+        Invariante (enum `SystemRole.SERVICE`): identidade de request, sem
+        linha em `auth_roles`. O catálogo `ROLE_MATRIX` é a fonte da verdade;
+        este teste impede que a persistência padrão volte a divergir dele.
+        """
+        from app.infrastructure.database.rbac_seed import ROLE_MATRIX
+
         roles = auth_service.get_roles()
-        assert len(roles) == len(SystemRole)
+        names = {r.name for r in roles}
+        assignable = {sr.value for sr in SystemRole if sr is not SystemRole.SERVICE}
+
+        assert names == assignable, (
+            f"roles persistidas divergem do enum atribuível: "
+            f"faltam={assignable - names} sobram={names - assignable}"
+        )
+        assert "SERVICE" not in names, "SERVICE foi persistida como role de usuário"
+        assert names == set(ROLE_MATRIX), "enum atribuível diverge do catálogo ROLE_MATRIX"
 
     def test_has_any_permission(self, auth_service):
         ctx = auth_service.get_user_context("admin-001")
