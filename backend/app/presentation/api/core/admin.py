@@ -120,9 +120,19 @@ def _reject_global_role(role) -> None:
     `SYSTEM` concede admin.* e ainda o cartão de administrador global de
     `_is_global_admin` — atribuído aqui, um admin de empresa nomearia um
     administrador de todas as empresas.
+
+    `SERVICE` (P0 multiempresa) também é recusado aqui: é identidade interna de
+    máquina-para-máquina, sem linha em `auth_roles` (invariante do enum
+    `SystemRole.SERVICE`). A guarda vale mesmo se uma instalação legada tiver a
+    linha — criada pelo loop de defaults anterior a esta correção — para que
+    ninguém consiga associar um usuário a uma identidade de serviço.
     """
-    if role is not None and role.system_role == SystemRole.SYSTEM.value:
+    if role is None:
+        return
+    if role.system_role == SystemRole.SYSTEM.value:
         raise HTTPException(status_code=400, detail="SYSTEM role cannot be assigned from tenant admin")
+    if role.system_role == SystemRole.SERVICE.value:
+        raise HTTPException(status_code=400, detail="SERVICE is an internal identity and cannot be assigned to users")
 
 
 def _ensure_unique_username(db, user_id: Optional[str], username: str) -> None:
@@ -734,6 +744,11 @@ async def update_role_permissions(
         role = db.query(AuthRoleModel).filter(AuthRoleModel.id == role_id).first()
         if not role:
             raise HTTPException(status_code=404, detail="Role not found")
+        if role.system_role == SystemRole.SERVICE.value:
+            # `SERVICE` nunca carrega permissões (identidade de request com
+            # permissions=set()); uma linha legada não pode virar role de
+            # usuário por este caminho.
+            raise HTTPException(status_code=400, detail="SERVICE role cannot receive permissions")
         before = {"name": role.name, "permissions": list(role.permissions or [])}
 
         # Valida códigos contra o catálogo (desconhecido = 400).

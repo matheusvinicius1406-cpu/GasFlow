@@ -7,12 +7,41 @@ All state is backed by the database — no in-memory stores.
 
 from fastapi import APIRouter, HTTPException, Depends
 from app.presentation.dependencies import get_tenant_context, require_admin
-from app.domain.security.models import TenantContext
+from app.domain.security.models import SystemRole, TenantContext
 from app.presentation.schemas.delivery import CreateDriverResponse
 from pydantic import BaseModel
 from typing import Any, Optional, List, Tuple
 
 router = APIRouter(prefix="/delivery", tags=["delivery-ops"])
+
+
+# Papéis que operam a logística e podem listar entregas do tenant inteiro.
+# DRIVER é tratado à parte (escopo pelo próprio `driver_id` do token) e papéis
+# sem operação logística (CUSTOMER/SERVICE) são recusados.
+_DELIVERY_OPERATOR_ROLES = {
+    SystemRole.ADMIN,
+    SystemRole.MANAGER,
+    SystemRole.OPERATOR,
+    SystemRole.VIEWER,
+}
+
+
+def _scoped_driver_id(ctx: TenantContext, requested_driver_id: Optional[str]) -> Optional[str]:
+    """Define o filtro de entregador a partir da IDENTIDADE do token.
+
+    O `driver_id` da query string é escolha do cliente e não pode ampliar o
+    escopo: para role=DRIVER ele é simplesmente ignorado e a listagem fica
+    restrita ao vínculo do próprio token.
+    """
+    if ctx.role == SystemRole.DRIVER:
+        if not ctx.driver_id:
+            raise HTTPException(403, "Driver not linked to a delivery_driver")
+        return ctx.driver_id
+
+    if ctx.role in _DELIVERY_OPERATOR_ROLES or ctx.has_permission("admin.*"):
+        return requested_driver_id
+
+    raise HTTPException(403, "Insufficient permissions to list deliveries")
 
 
 # ── Helper: get a DB session ───────────────────────────
@@ -130,6 +159,8 @@ async def list_deliveries(
     from app.infrastructure.database.init_db import engine
     from app.infrastructure.repositories.delivery_persistence_repository import SQLAlchemyDeliveryPersistenceRepository
 
+    driver_id = _scoped_driver_id(ctx, driver_id)
+
     db = DBSession(bind=engine)
     try:
         repo = SQLAlchemyDeliveryPersistenceRepository(db, ctx.tenant_id)
@@ -145,10 +176,16 @@ async def get_delivery(delivery_id: str, ctx: TenantContext = Depends(get_tenant
     from app.infrastructure.database.init_db import engine
     from app.infrastructure.repositories.delivery_persistence_repository import SQLAlchemyDeliveryPersistenceRepository
 
+    scope_driver_id = _scoped_driver_id(ctx, None)
+
     db = DBSession(bind=engine)
     try:
         repo = SQLAlchemyDeliveryPersistenceRepository(db, ctx.tenant_id)
         delivery = repo.get_delivery(delivery_id)
+        # Entregador só enxerga a própria entrega; 404 mantém a existência de
+        # registros de terceiros fora da resposta.
+        if delivery and scope_driver_id is not None and delivery.driver_id != scope_driver_id:
+            raise HTTPException(404, "Delivery not found")
         if not delivery:
             raise HTTPException(404, "Delivery not found")
         return {"delivery": delivery.to_dict()}

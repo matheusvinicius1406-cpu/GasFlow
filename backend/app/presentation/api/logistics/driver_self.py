@@ -27,11 +27,13 @@ from app.presentation.dependencies import require_driver, require_role
 # "Ações de entrega" mais abaixo.
 from app.presentation.api.logistics.driver_api import (
     ActionRequest,
+    AvailabilityRequest,
     LocationUpdate,
     handle_accept_delivery,
     handle_arrive_delivery,
     handle_complete_delivery,
     handle_fail_delivery,
+    handle_set_availability,
     handle_start_delivery,
     handle_update_location,
 )
@@ -48,6 +50,27 @@ def _db() -> DBSession:
     from app.infrastructure.database.init_db import engine
 
     return DBSession(bind=engine)
+
+
+def _customer_phones(db: DBSession, tenant_id: str, codigos) -> dict:
+    """Telefone do cliente por código, sempre escopado no tenant.
+
+    O app usa o telefone no botão "Ligar" da tela de entrega. `DeliveryRecord`
+    só guarda o `customer_codigo`, então resolvemos no cadastro de clientes.
+    Cadastro ausente não é erro: o campo fica vazio (o app esconde/ignora).
+    """
+    from app.infrastructure.repositories.client_repository import SQLAlchemyClientRepository
+
+    wanted = {c for c in codigos if c}
+    if not wanted:
+        return {}
+    repo = SQLAlchemyClientRepository(db, tenant_id)
+    phones = {}
+    for codigo in wanted:
+        client = repo.buscar_por_codigo(codigo)
+        if client and client.telefone:
+            phones[codigo] = client.telefone
+    return phones
 
 
 @router.get("/deliveries")
@@ -71,7 +94,13 @@ async def list_my_deliveries(
     try:
         repo = SQLAlchemyDeliveryPersistenceRepository(db, tenant_id=ctx.tenant_id)
         records = repo.list_deliveries(status=status, driver_id=ctx.driver_id, limit=limit, offset=offset)
-        return {"deliveries": [r.to_dict() for r in records]}
+        phones = _customer_phones(db, ctx.tenant_id, [r.customer_codigo for r in records])
+        deliveries = []
+        for r in records:
+            item = r.to_dict()
+            item["phone"] = phones.get(r.customer_codigo or "")
+            deliveries.append(item)
+        return {"deliveries": deliveries}
     finally:
         db.close()
 
@@ -152,6 +181,24 @@ def _shared_ctx(ctx: TenantContext) -> Dict[str, Any]:
     if not ctx.driver_id:
         raise HTTPException(status_code=403, detail="Driver not linked to a delivery_driver")
     return {"tenant_id": ctx.tenant_id, "driver_id": ctx.driver_id, "role": str(ctx.role)}
+
+
+# ── Disponibilidade — auth principal ──────────────────────────────────────
+#
+# O toggle existia só em `/api/v1/driver/availability`, que aceita sessão de
+# driver no banco ou JWT de escopo `mobile`. O app loga em `/auth/login` e por
+# isso recebia 401. Aqui a mesma operação fica atrás de `require_driver`, sempre
+# escopada por `ctx.tenant_id`/`ctx.driver_id` — o entregador só muda o próprio
+# estado, nunca o de outro tenant.
+
+
+@router.post("/availability")
+async def set_my_availability(
+    req: AvailabilityRequest,
+    ctx: TenantContext = Depends(require_driver),
+):
+    """Entregador alterna o próprio estado (AVAILABLE, PAUSED, UNAVAILABLE)."""
+    return await handle_set_availability(_shared_ctx(ctx), req)
 
 
 @router.post("/deliveries/{delivery_id}/accept")

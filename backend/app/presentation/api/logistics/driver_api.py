@@ -80,6 +80,10 @@ class DriverDeliverySummary(BaseModel):
     order_reference: str
     customer_name: str
     masked_phone: Optional[str] = None
+    # Telefone do cliente para o botão "Ligar": só do próprio tenant e só para
+    # quem está atribuído à entrega (o handler já filtra por driver_id). Fica
+    # vazio quando o cadastro não tem telefone — nunca inventa número.
+    phone: Optional[str] = None
     address: str
     status: str
     scheduled_at: Optional[str] = None
@@ -95,6 +99,7 @@ class DriverDeliveryDetail(BaseModel):
     order_reference: str
     customer_name: str
     masked_phone: Optional[str] = None
+    phone: Optional[str] = None
     address: str
     address_reference: Optional[str] = None
     status: str
@@ -474,6 +479,27 @@ async def handle_driver_me(ctx: Dict) -> DriverMeResponse:
 # ═══════════════════════════════════════════════════════════
 
 
+def _customer_phones(db, tenant_id: str, codigos: list) -> Dict[str, str]:
+    """Telefone do cliente por código, sempre escopado no tenant.
+
+    Usado para preencher o botão "Ligar" do app do entregador (P2-3). Falha de
+    cadastro não pode derrubar a lista de entregas: um código sem cliente
+    simplesmente fica sem telefone.
+    """
+    from app.infrastructure.repositories.client_repository import SQLAlchemyClientRepository
+
+    wanted = {c for c in codigos if c}
+    if not wanted:
+        return {}
+    repo = SQLAlchemyClientRepository(db, tenant_id)
+    phones: Dict[str, str] = {}
+    for codigo in wanted:
+        client = repo.buscar_por_codigo(codigo)
+        if client and client.telefone:
+            phones[codigo] = client.telefone
+    return phones
+
+
 async def handle_list_deliveries(
     ctx: Dict,
     status: Optional[str] = None,
@@ -494,6 +520,7 @@ async def handle_list_deliveries(
         records = repo.list_deliveries(status=status, driver_id=driver_id, limit=limit, offset=offset)
 
         summaries = []
+        phones = _customer_phones(db, tenant_id, [r.customer_codigo for r in records])
         for r in records:
             addr_str = f"{r.address_street}, {r.address_number}"
             if r.address_neighborhood:
@@ -503,6 +530,7 @@ async def handle_list_deliveries(
                     delivery_id=r.delivery_id,
                     order_reference=r.order_id,
                     customer_name=r.customer_name or "",
+                    phone=phones.get(r.customer_codigo or ""),
                     address=addr_str,
                     status=r.status,
                     scheduled_at=r.scheduled_at.isoformat() if r.scheduled_at else None,
@@ -543,6 +571,7 @@ async def handle_get_delivery(ctx: Dict, delivery_id: str) -> DriverDeliveryDeta
             delivery_id=record.delivery_id,
             order_reference=record.order_id,
             customer_name=record.customer_name or "",
+            phone=_customer_phones(db, ctx["tenant_id"], [record.customer_codigo]).get(record.customer_codigo or ""),
             address=addr_str,
             address_reference=record.address_reference,
             status=record.status,

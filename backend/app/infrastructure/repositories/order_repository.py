@@ -72,11 +72,14 @@ class SQLAlchemyOrderRepository(TenantMixin, OrderRepository):
             notes=entity.notes,
         )
 
-    def criar(self, order: Order) -> Order:
+    def criar(self, order: Order, commit: bool = True) -> Order:
         model = self._to_model(order)
         model.tenant_id = self.tenant_id
         self.db.add(model)
-        self.db.commit()
+        if commit:
+            self.db.commit()
+        else:
+            self.db.flush()
         self.db.refresh(model)
         return self._to_entity(model)
 

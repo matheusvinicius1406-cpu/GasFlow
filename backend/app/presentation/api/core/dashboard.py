@@ -204,6 +204,127 @@ def _entregas_ativas(db: Any, tid: str, all_orders: list) -> list[dict[str, Any]
     return active_deliveries
 
 
+def _classificar_produto(codigo: str, nome: str, tipo: str = "") -> str:
+    """Classifica o produto para os KPIs do proprietário, de forma explicável.
+
+    Prioriza a coluna estruturada `products.tipo` (GAS/WATER/...). O texto do
+    código/nome é apenas fallback para bases antigas sem tipo preenchido —
+    assim um produto chamado "Água para botijão" não vira botijão só por
+    conter "BOTIJA" no nome quando o cadastro diz WATER.
+    """
+    tipo_norm = (tipo or "").strip().upper()
+    if tipo_norm in ("GAS", "GLP", "BOTIJAO", "BOTIJÃO", "13KG"):
+        return "BOTIJAO"
+    if tipo_norm in ("WATER", "AGUA", "ÁGUA", "GALAO", "GALÃO", "20L"):
+        return "AGUA"
+
+    alvo = f"{codigo or ''} {nome or ''}".upper()
+    if any(chave in alvo for chave in ("P13", "BOTIJA", "GLP", "13KG", "13 KG")):
+        return "BOTIJAO"
+    if any(chave in alvo for chave in ("AGUA", "ÁGUA", "20L", "20 L", "GALAO", "GALÃO")):
+        return "AGUA"
+    return "OUTROS"
+
+
+def _resumo_vendas_produtos(db: Any, tid: str, today: date) -> dict[str, Any]:
+    """Quantidades vendidas hoje por produto (pedidos não cancelados)."""
+    from app.application.reports.finance_reports import products
+
+    inicio = datetime.combine(today, datetime.min.time())
+    fim = inicio + __import__("datetime").timedelta(days=1)
+    try:
+        relatorio = products(db, tid, inicio, fim)
+    except Exception:
+        # Indicador gerencial: falha de agregação não derruba o dashboard.
+        logger.debug("dashboard.products_today_failed", exc_info=True)
+        return {"botijoes_sold_today": 0, "water_sold_today": 0, "products_today": []}
+
+    from app.infrastructure.repositories.product_model import ProductModel
+
+    codigos = [item["product_codigo"] for item in relatorio["items"] if item["product_codigo"]]
+    tipos = {
+        codigo: tipo
+        for codigo, tipo in db.query(ProductModel.codigo, ProductModel.tipo)
+        .filter(ProductModel.tenant_id == tid, ProductModel.codigo.in_(codigos))
+        .all()
+    } if codigos else {}
+
+    botijoes = 0
+    agua = 0
+    itens = []
+    for item in relatorio["items"]:
+        categoria = _classificar_produto(
+            item["product_codigo"], item["product_nome"], tipos.get(item["product_codigo"], "")
+        )
+        if categoria == "BOTIJAO":
+            botijoes += item["quantity"]
+        elif categoria == "AGUA":
+            agua += item["quantity"]
+        itens.append({**item, "category": categoria})
+    return {
+        "botijoes_sold_today": botijoes,
+        "water_sold_today": agua,
+        "products_today": itens,
+    }
+
+
+def _resumo_operacional(db: Any, tid: str, now: datetime) -> dict[str, Any]:
+    """Entregadores e entregas: disponíveis, em rota, atrasadas e tempo médio."""
+    from datetime import timedelta
+
+    from app.infrastructure.repositories.delivery_model import DeliveryDriverModel
+    from app.infrastructure.repositories.delivery_persistence_model import DeliveryRecord
+
+    drivers = (
+        db.query(DeliveryDriverModel)
+        .filter(DeliveryDriverModel.tenant_id == tid, DeliveryDriverModel.ativo.is_(True))
+        .all()
+    )
+    disponiveis = sum(1 for d in drivers if (d.status or "AVAILABLE") == "AVAILABLE")
+    em_rota = sum(1 for d in drivers if (d.status or "") == "BUSY")
+
+    ativos = ["PENDING", "ASSIGNED", "DISPATCHED", "EN_ROUTE", "ARRIVED"]
+    em_andamento = (
+        db.query(DeliveryRecord)
+        .filter(DeliveryRecord.tenant_id == tid, DeliveryRecord.status.in_(ativos))
+        .all()
+    )
+    limite_atraso = now - timedelta(minutes=60)
+    atrasadas = sum(
+        1
+        for d in em_andamento
+        if (d.scheduled_at and d.scheduled_at < now) or (not d.scheduled_at and d.created_at and d.created_at < limite_atraso)
+    )
+
+    desde = now - timedelta(days=30)
+    concluidas = (
+        db.query(DeliveryRecord)
+        .filter(
+            DeliveryRecord.tenant_id == tid,
+            DeliveryRecord.status == "DELIVERED",
+            DeliveryRecord.delivered_at.isnot(None),
+            DeliveryRecord.delivered_at >= desde,
+        )
+        .all()
+    )
+    durações = [
+        (d.delivered_at - (d.started_at or d.created_at)).total_seconds() / 60
+        for d in concluidas
+        if d.delivered_at and (d.started_at or d.created_at)
+    ]
+    tempo_medio = round(sum(durações) / len(durações), 1) if durações else None
+
+    return {
+        "drivers_available": disponiveis,
+        "drivers_on_route": em_rota,
+        "deliveries_pending": sum(1 for d in em_andamento if d.status == "PENDING"),
+        "deliveries_in_progress": len(em_andamento),
+        "deliveries_late": atrasadas,
+        "avg_delivery_minutes": tempo_medio,
+        "deliveries_completed_30d": len(concluidas),
+    }
+
+
 def _pedidos_recentes(all_orders: list) -> list[dict[str, Any]]:
     recent = sorted(all_orders, key=lambda o: o.created_at or datetime.min, reverse=True)[:5]
     return [
@@ -272,7 +393,9 @@ async def get_dashboard(ctx: TenantContext = Depends(get_tenant_context)) -> dic
     db = DBSession(bind=engine)
     tid = ctx.tenant_id
     try:
-        today = date.today()
+        # created_at/payment timestamps são UTC; date.today() local (UTC−3)
+        # jogava vendas da noite para o dia seguinte.
+        today = datetime.utcnow().date()
 
         # ── Orders ──────────────────────────────────────────
         all_orders = db.query(OrderModel).filter(OrderModel.tenant_id == tid).all()
@@ -298,6 +421,14 @@ async def get_dashboard(ctx: TenantContext = Depends(get_tenant_context)) -> dic
         # ── Active Deliveries ──────────────────────────────
         active_deliveries = _entregas_ativas(db, tid, all_orders)
 
+        # ── Vendas por produto (hoje) ──────────────────────
+        vendas = _resumo_vendas_produtos(db, tid, today)
+
+        # ── Operação (entregadores x entregas) ─────────────
+        # Timestamps operacionais são gravados em UTC (delivery_records.created_at);
+        # comparar com datetime.now() local marcava entrega atrasada como no prazo.
+        operacao = _resumo_operacional(db, tid, datetime.utcnow())
+
         # ── Recent Orders ───────────────────────────────────
         recent_orders = _pedidos_recentes(all_orders)
 
@@ -322,6 +453,8 @@ async def get_dashboard(ctx: TenantContext = Depends(get_tenant_context)) -> dic
                 "result": result,
             },
             "inventory": inventory,
+            "sales_today": vendas,
+            "operations": operacao,
             "trends": trends,
             "hourly_orders": hourly_data,
             "active_deliveries": active_deliveries,

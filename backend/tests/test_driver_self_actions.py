@@ -333,3 +333,46 @@ def test_status_do_entregador_persiste(client, admin_headers):
 
     snap = client.get(f"/delivery/drivers/{driver_id}", headers=admin_headers)
     assert snap.json()["driver"]["status"] == "PAUSED"
+
+
+# ── Disponibilidade no namespace do app ──────────────────
+
+
+def test_entregador_alterna_a_propria_disponibilidade(client, admin_headers):
+    """O app (auth principal) consegue pausar e voltar a ficar disponível."""
+    driver_id, headers = _active_driver(client, admin_headers, "disp")
+
+    paused = client.post("/driver/availability", headers=headers, json={"status": "PAUSED"})
+    assert paused.status_code == 200, paused.text
+    assert paused.json()["status"] == "PAUSED"
+
+    me = client.get("/driver/me", headers=headers)
+    assert me.status_code == 200, me.text
+    assert me.json()["status"] == "PAUSED"
+    assert me.json()["driver_id"] == driver_id
+
+    available = client.post("/driver/availability", headers=headers, json={"status": "AVAILABLE"})
+    assert available.status_code == 200, available.text
+    assert available.json()["status"] == "AVAILABLE"
+    assert client.get("/driver/me", headers=headers).json()["status"] == "AVAILABLE"
+
+
+def test_disponibilidade_nao_afeta_outro_entregador(client, admin_headers):
+    """A operação é escopada: pausar um entregador não muda o estado do outro."""
+    _, headers_a = _active_driver(client, admin_headers, "da")
+    _, headers_b = _active_driver(client, admin_headers, "db")
+
+    assert client.post("/driver/availability", headers=headers_a, json={"status": "PAUSED"}).status_code == 200
+    assert client.get("/driver/me", headers=headers_b).json()["status"] == "AVAILABLE"
+
+
+def test_disponibilidade_exige_token_de_entregador(client, admin_headers):
+    """Admin não usa o endpoint do app; sem token é 401."""
+    assert client.post("/driver/availability", headers=admin_headers, json={"status": "PAUSED"}).status_code == 403
+    assert client.post("/driver/availability", json={"status": "PAUSED"}).status_code == 401
+
+
+def test_disponibilidade_rejeita_status_invalido(client, admin_headers):
+    _, headers = _active_driver(client, admin_headers, "dv")
+    res = client.post("/driver/availability", headers=headers, json={"status": "ONLINE"})
+    assert res.status_code == 422, res.text

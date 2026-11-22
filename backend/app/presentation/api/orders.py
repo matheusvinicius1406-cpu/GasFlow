@@ -117,6 +117,10 @@ def create_order(
             },
         )
         return created
+    except HTTPException:
+        # Erros de contrato/negócio com status próprio (ex.: 404) não podem ser
+        # rebaixados a 422 pelo catch genérico abaixo.
+        raise
     except Exception as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
 
@@ -188,6 +192,11 @@ def update_order_status(
             db=repos.get("db"),
         )
         return order
+    except HTTPException:
+        # O 404 de pedido inexistente era capturado pelo catch genérico e virava
+        # 422 com o texto "404: Pedido não encontrado" — o cliente via erro de
+        # validação onde o correto é recurso ausente.
+        raise
     except Exception as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
 
@@ -218,5 +227,7 @@ def assign_driver(
             },
         )
         return order
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=422, detail=str(e)) from e

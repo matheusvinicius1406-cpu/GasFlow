@@ -250,7 +250,7 @@ class UpdateOrderStatusUseCase:
             return None
 
         # Immutability check
-        from app.domain.order.entity import TERMINAL_STATUSES
+        from app.domain.order.entity import TERMINAL_STATUSES, VALID_TRANSITIONS
 
         if order.status in TERMINAL_STATUSES:
             raise ValueError(f"Pedido {codigo} está em status {order.status.value} e não pode ser alterado")
@@ -259,6 +259,21 @@ class UpdateOrderStatusUseCase:
             order_status = OrderStatus(status)
         except ValueError as exc:
             raise ValueError(f"Status inválido: {status}") from exc
+
+        # Repetir o status atual é no-op bem-sucedido: consumidores reenviam o
+        # PATCH em retry e já dependem de 200 idempotente (ex.: CONFIRMED).
+        if order_status == order.status:
+            return order
+
+        # M2.17-D: o endpoint chamava `atualizar_status` direto e pulava
+        # `_transicionar_para`, então PENDING → DELIVERED era aceito. A regra
+        # de domínio (VALID_TRANSITIONS) passa a valer também neste caminho.
+        transicoes_validas = VALID_TRANSITIONS.get(order.status, [])
+        if order_status not in transicoes_validas:
+            raise ValueError(
+                f"Transição inválida: {order.status.value} → {order_status.value}. "
+                f"Status permitidos: {[s.value for s in transicoes_validas]}"
+            )
 
         # Decisão B3(a): nenhuma movimentação de estoque aqui.
         # CONFIRMED é apenas confirmação comercial; CANCELLED não devolve
