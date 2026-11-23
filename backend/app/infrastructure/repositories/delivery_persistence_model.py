@@ -338,8 +338,12 @@ class IdempotencyKeyRecord(Base):
     __tablename__ = "idempotency_keys"
 
     __table_args__ = (
-        UniqueConstraint("key", name="uq_idempotency_key"),
+        # P1 §12: unicidade por TENANT. Uma chave global fazia a ação repetida
+        # de outra empresa ser respondida como replay (entrega não acontecia e
+        # o app recebia sucesso). Ver migração e5a7c9d1f3b6.
+        UniqueConstraint("tenant_id", "key", name="uq_idempotency_tenant_key"),
         Index("ix_idempotency_tenant", "tenant_id"),
+        Index("ix_idempotency_tenant_key", "tenant_id", "key"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

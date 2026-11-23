@@ -1,0 +1,310 @@
+/**
+ * useAppUpdate — estado do auto-update de APK.
+ *
+ * Regras de UX/segurança:
+ * - a checagem roda em segundo plano, depois do boot; nunca bloqueia login;
+ * - só existe UI quando há atualização de fato (falha de rede é silenciosa);
+ * - atualização opcional pode ser adiada e não reaparece para o mesmo
+ *   versionCode; obrigatória não pode ser dispensada;
+ * - o APK só chega ao Android depois de tamanho, SHA-256, applicationId,
+ *   versionCode/Name e certificado conferirem.
+ */
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Platform } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+
+import { APP_VERSION } from "../generated/version.ts";
+import type { UpdateManifest } from "../logic/updateManifest.ts";
+import { formatBytes } from "../logic/updateManifest.ts";
+import { checkForAppUpdate } from "../logic/updateService.ts";
+import { updateFileName } from "../logic/updateService.ts";
+import {
+  dismissUpdate,
+  isUpdateDismissed,
+  type ManifestStorage,
+} from "../logic/updateCache.ts";
+import {
+  describeApkError,
+  verifyDownloadedApk,
+} from "../logic/apkVerification.ts";
+import {
+  canRequestPackageInstalls,
+  cancelDownload,
+  downloadApk,
+  getInstalledSignerSha256,
+  installApk,
+  isApkUpdaterAvailable,
+  onInstallResult,
+  openInstallPermissionSettings,
+  verifyApkFile,
+} from "../native/ApkUpdater.ts";
+
+export type UpdatePhase =
+  | "idle"
+  | "checking"
+  | "available"
+  | "downloading"
+  | "verifying"
+  | "permission"
+  | "awaiting_install"
+  | "done"
+  | "error";
+
+export interface AppUpdateState {
+  phase: UpdatePhase;
+  manifest: UpdateManifest | null;
+  required: boolean;
+  /** 0..1; -1 quando o servidor não informou Content-Length. */
+  progress: number;
+  bytesWritten: number;
+  bytesTotal: number;
+  error: string | null;
+  currentVersion: string;
+  sizeLabel: string;
+}
+
+const storage: ManifestStorage = AsyncStorage;
+
+const INITIAL: AppUpdateState = {
+  phase: "idle",
+  manifest: null,
+  required: false,
+  progress: 0,
+  bytesWritten: 0,
+  bytesTotal: 0,
+  error: null,
+  currentVersion: APP_VERSION.versionName,
+  sizeLabel: "",
+};
+
+export interface UseAppUpdate {
+  state: AppUpdateState;
+  start: () => Promise<void>;
+  cancel: () => Promise<void>;
+  retry: () => Promise<void>;
+  dismiss: () => Promise<void>;
+  openSettings: () => Promise<void>;
+  /** Depois de autorizar "instalar apps desconhecidos", retoma sem baixar de novo. */
+  resumeInstall: () => Promise<void>;
+}
+
+export function useAppUpdate(): UseAppUpdate {
+  const [state, setState] = useState<AppUpdateState>(INITIAL);
+  const dismissedRef = useRef(false);
+  const mounted = useRef(true);
+  const lastPathRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const check = useCallback(async () => {
+    const outcome = await checkForAppUpdate(
+      {
+        versionName: APP_VERSION.versionName,
+        versionCode: APP_VERSION.versionCode,
+        runtimeVersion: APP_VERSION.runtimeVersion,
+        channel: APP_VERSION.releaseChannel,
+      },
+      {
+        fetchFn: fetch,
+        storage,
+        // API do Android (24+) impede instalar em aparelho abaixo do mínimo
+        // declarado no manifesto. Fora do Android, 0 desativa a checagem.
+        androidSdk:
+          Platform.OS === "android" && typeof Platform.Version === "number"
+            ? Platform.Version
+            : 0,
+      },
+    );
+
+    if (!mounted.current || dismissedRef.current) return;
+
+    const manifest = outcome.manifest;
+    const evaluation = outcome.evaluation;
+    if (outcome.status !== "update" || !manifest || !evaluation?.available) {
+      // Sem atualização (ou offline/erro): não cobre a tela.
+      setState((prev) => ({ ...prev, phase: "idle" }));
+      return;
+    }
+
+    const optional = !evaluation.required;
+    if (optional && (await isUpdateDismissed(storage, manifest.version_code))) {
+      if (mounted.current) setState((prev) => ({ ...prev, phase: "idle" }));
+      return;
+    }
+
+    if (!mounted.current) return;
+    setState({
+      ...INITIAL,
+      phase: "available",
+      manifest,
+      required: evaluation.required,
+      sizeLabel: formatBytes(manifest.apk_size_bytes),
+    });
+  }, []);
+
+  useEffect(() => {
+    // 1,5 s depois do boot: não compete com splash/login.
+    const timer = setTimeout(() => {
+      void check();
+    }, 1_500);
+    return () => clearTimeout(timer);
+  }, [check]);
+
+  useEffect(() => {
+    return onInstallResult((event) => {
+      if (!mounted.current) return;
+      if (event.status === "success") {
+        setState((prev) => ({ ...prev, phase: "done", error: null }));
+      } else {
+        setState((prev) => ({
+          ...prev,
+          phase: "error",
+          error: event.message
+            ? `Instalação não concluída: ${event.message}`
+            : "Instalação cancelada ou recusada pelo Android.",
+        }));
+      }
+    }).remove;
+  }, []);
+
+  const start = useCallback(async () => {
+    const manifest = state.manifest;
+    if (!manifest) return;
+
+    if (!isApkUpdaterAvailable()) {
+      setState((prev) => ({
+        ...prev,
+        phase: "error",
+        error: "Este aparelho não suporta a instalação pelo app. Baixe o APK manualmente.",
+      }));
+      return;
+    }
+
+    try {
+      setState((prev) => ({
+        ...prev,
+        phase: "downloading",
+        progress: 0,
+        bytesWritten: 0,
+        bytesTotal: manifest.apk_size_bytes,
+        error: null,
+      }));
+
+      const path = await downloadApk(
+        manifest.apk_url,
+        updateFileName(manifest),
+        ({ bytes, totalBytes }) => {
+          if (!mounted.current) return;
+          setState((prev) => ({
+            ...prev,
+            bytesWritten: bytes,
+            bytesTotal: totalBytes > 0 ? totalBytes : manifest.apk_size_bytes,
+            progress: totalBytes > 0 ? Math.min(1, bytes / totalBytes) : -1,
+          }));
+        },
+      );
+
+      lastPathRef.current = path;
+      if (!mounted.current) return;
+      setState((prev) => ({ ...prev, phase: "verifying", progress: 1 }));
+
+      const inspection = await verifyApkFile(path);
+      const installedSigner = await getInstalledSignerSha256();
+      const verification = verifyDownloadedApk(manifest, inspection, installedSigner);
+      if (!verification.ok) {
+        setState((prev) => ({
+          ...prev,
+          phase: "error",
+          error: describeApkError(verification.errors[0]),
+        }));
+        return;
+      }
+
+      const allowed = await canRequestPackageInstalls();
+      if (!allowed) {
+        if (mounted.current) setState((prev) => ({ ...prev, phase: "permission" }));
+        return;
+      }
+
+      const outcome = await installApk(path);
+      if (!mounted.current) return;
+      setState((prev) => ({
+        ...prev,
+        phase: outcome.status === "permission_required" ? "permission" : "awaiting_install",
+      }));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Falha na atualização.";
+      if (/cancelad/i.test(message)) {
+        setState((prev) => ({ ...prev, phase: "available", progress: 0, error: null }));
+        return;
+      }
+      setState((prev) => ({ ...prev, phase: "error", error: message }));
+    }
+  }, [state.manifest]);
+
+  const cancel = useCallback(async () => {
+    try {
+      await cancelDownload();
+    } finally {
+      if (mounted.current) {
+        setState((prev) => ({
+          ...prev,
+          phase: prev.required ? "error" : "available",
+          error: prev.required ? "Atualização obrigatória — baixe para continuar." : null,
+          progress: 0,
+          bytesWritten: 0,
+        }));
+      }
+    }
+  }, []);
+
+  const retry = useCallback(async () => {
+    await start();
+  }, [start]);
+
+  const dismiss = useCallback(async () => {
+    // Só a atualização opcional pode ser adiada — exceto depois de instalar,
+    // quando "Fechar" precisa sempre funcionar (mesmo em release obrigatória).
+    if (!state.manifest || (state.required && state.phase !== "done")) return;
+    dismissedRef.current = true;
+    await dismissUpdate(storage, state.manifest.version_code);
+    if (mounted.current) setState((prev) => ({ ...prev, phase: "idle" }));
+  }, [state.manifest, state.required, state.phase]);
+
+  const openSettings = useCallback(async () => {
+    await openInstallPermissionSettings();
+  }, []);
+
+  const resumeInstall = useCallback(async () => {
+    const path = lastPathRef.current;
+    if (!path) {
+      await start();
+      return;
+    }
+    const allowed = await canRequestPackageInstalls();
+    if (!allowed) {
+      if (mounted.current) setState((prev) => ({ ...prev, phase: "permission" }));
+      return;
+    }
+    try {
+      const outcome = await installApk(path);
+      if (mounted.current) {
+        setState((prev) => ({
+          ...prev,
+          phase: outcome.status === "permission_required" ? "permission" : "awaiting_install",
+        }));
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Falha ao instalar.";
+      if (mounted.current) setState((prev) => ({ ...prev, phase: "error", error: message }));
+    }
+  }, [start]);
+
+  return { state, start, cancel, retry, dismiss, openSettings, resumeInstall };
+}

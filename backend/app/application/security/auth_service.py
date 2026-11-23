@@ -6,6 +6,7 @@ Authority: IDENTITY + POLICY + DOMAIN + DATABASE.
 Never trust: frontend, LLM, Agent, Workflow, WhatsApp.
 """
 
+import hashlib
 import logging
 import uuid
 from typing import Any, Dict, List, Optional
@@ -110,6 +111,14 @@ class AuthService:
 
         # Default roles
         for sys_role in SystemRole:
+            if sys_role is SystemRole.SERVICE:
+                # `SERVICE` NÃO é role de usuário: é identidade interna de
+                # máquina-para-máquina, criada por request em
+                # `TenantContext(role=SERVICE, permissions=set())`.
+                # Persisti-la viola a invariante do enum ("não é persistida
+                # em `auth_roles`") e diverge do catálogo `ROLE_MATRIX`, que é
+                # a fonte da verdade do seed. Ver `rbac_seed.ROLE_MATRIX`.
+                continue
             role = Role(
                 name=sys_role.value,
                 system_role=sys_role,
@@ -163,6 +172,8 @@ class AuthService:
 
         # Persist default roles
         for sys_role in SystemRole:
+            if sys_role is SystemRole.SERVICE:
+                continue  # identidade de request, nunca em `auth_roles`
             if not role_repo.get_by_name(sys_role.value):
                 role_repo.create(
                     role_id=str(uuid.uuid4()),
@@ -332,8 +343,14 @@ class AuthService:
         Generic error messages prevent user enumeration."""
         GENERIC_ERROR = "Invalid credentials."
 
-        # Rate limit check
-        if not self._rate_limiter.check(f"login:{username}", 5, 300):
+        # Rate limit check: balde por (conta, origem), nunca por conta sozinha.
+        # Chave com hash — username em texto puro não vai para o Redis — e com
+        # a origem, para que um atacante de um IP não consuma o orçamento da
+        # conta de quem tenta entrar legitimamente de outro lugar (CGNAT,
+        # escritório, celular).
+        account_key = hashlib.sha256((username or "").strip().lower().encode()).hexdigest()[:16]
+        origin_key = hashlib.sha256((ip_address or "unknown").encode()).hexdigest()[:16]
+        if not self._rate_limiter.check(f"login:acct:{account_key}:ip:{origin_key}", 5, 300):
             self._audit(username, "default", AuditAction.AUTH_FAILURE.value, result="RATE_LIMITED", ip=ip_address)
             return {"success": False, "error": "Too many login attempts. Try again later."}
 
@@ -354,7 +371,10 @@ class AuthService:
         if user.status == UserStatus.DISABLED:
             return {"success": False, "error": GENERIC_ERROR}
         if user.is_locked:
-            return {"success": False, "error": "Account is temporarily locked. Try again later."}
+            # Mensagem igual à de senha errada: "conta bloqueada" só aparece
+            # para conta que existe, então era um oráculo de enumeração.
+            self._audit(user.id, "default", AuditAction.AUTH_FAILURE.value, result="LOCKED", ip=ip_address)
+            return {"success": False, "error": GENERIC_ERROR}
 
         # Verify password
         if not verify_password(password, user.password_hash):
@@ -489,6 +509,94 @@ class AuthService:
                     oldest.revoke()
                 self._sessions[session.id] = session
                 self._sessions_by_token[token] = session.id
+
+    @_db_synchronized
+    def issue_session_for_driver(
+        self,
+        user_id: str,
+        tenant_id: str,
+        *,
+        ip_address: str = "",
+        user_agent: str = "",
+        platform: str = operator_token.PLATFORM_MOBILE,
+    ) -> Optional[Dict[str, Any]]:
+        """Emite sessão para um entregador já provado por outro fator.
+
+        Usado pelo fluxo de vinculação QR (D2): o desafio assinado **é** a
+        prova de posse, portanto não há senha a verificar. Todas as demais
+        invariantes do login continuam valendo e são revalidadas aqui, porque
+        o desafio pode ter sido criado antes de o usuário ser desativado:
+
+        * usuário existe, está ACTIVE e não está bloqueado;
+        * ``auth_users.driver_id`` preenchido (vínculo com o entregador);
+        * membership no **tenant exato** do desafio;
+        * role persistida é ``DRIVER``.
+
+        Qualquer falha devolve ``None`` — sem oráculo que distinga o motivo.
+        """
+        if not self._use_db:
+            return None
+
+        user_model = self._get_user_repo().get_by_id(user_id)
+        if not user_model:
+            return None
+        user = self._db_user_to_domain(user_model)
+        if not user.is_active or not user.driver_id:
+            return None
+
+        membership = self._get_membership(user.id, tenant_id)
+        if not membership:
+            return None
+        role = self._get_role(membership.role_id)
+        if not role or role.system_role != SystemRole.DRIVER:
+            return None
+
+        token = generate_token(user.id, tenant_id)
+        session = Session(
+            user_id=user.id,
+            tenant_id=tenant_id,
+            token=token,
+            expires_at=datetime.utcnow() + timedelta(minutes=self.SESSION_TTL_MINUTES),
+            ip_address=ip_address,
+            user_agent=user_agent,
+        )
+        self._persist_session(user, session, tenant_id, token, ip_address, user_agent)
+        refresh_token = self._issue_refresh_token(session)
+        access_token = operator_token.issue_access_token(
+            user_id=user.id,
+            tenant_id=tenant_id,
+            session_id=session.id,
+            role=role.system_role.value,
+            platform=platform if platform in operator_token.VALID_PLATFORMS else operator_token.PLATFORM_MOBILE,
+        )
+        self._audit(
+            user.id,
+            tenant_id,
+            AuditAction.AUTH_SUCCESS.value,
+            result="QR_BINDING",
+            ip=ip_address,
+        )
+
+        return {
+            "success": True,
+            "token": token,
+            "access_token": access_token,
+            "refresh_token": refresh_token,
+            "token_type": "Bearer",
+            "expires_in": operator_token.ACCESS_TTL_MINUTES * 60,
+            "user": {
+                "id": user.id,
+                "username": user.username,
+                "email": user.email,
+                "display_name": user.display_name,
+                "must_change_password": bool(user.must_change_password),
+                "driver_id": user.driver_id,
+            },
+            "tenant_id": tenant_id,
+            "role": role.system_role.value,
+            "session_id": session.id,
+            "expires_at": session.expires_at.isoformat() if session.expires_at else None,
+        }
 
     def _issue_refresh_token(self, session: Session) -> str:
         """Gera o refresh rotativo e (em DB) grava o hash na sessão."""
@@ -650,10 +758,19 @@ class AuthService:
         system_role = role.system_role if role else SystemRole.OPERATOR
         # P0 3.2: permissões do DB (catálogo + matriz + overrides) com
         # fallback para o JSON/dict legado quando o DB não tem catálogo.
+        # SEC-01B: sem membership no tenant da sessão não há papel — e não há
+        # permissões. Nada compensa a ausência de membership (nem override);
+        # a fronteira fica aqui, na fronteira de autorização compartilhada,
+        # e não em uma rota. Identidades globais (SYSTEM / serviço) não passam
+        # por cá sem membership: elas nascem com membership ou autenticam por
+        # chave de serviço.
         try:
             from app.application.security.permission_policy_loader import get_policy_loader
 
-            permissions = get_policy_loader().load_for_user(user.id, membership.role_id if membership else None)
+            if membership is None:
+                permissions = set()
+            else:
+                permissions = get_policy_loader().load_for_user(user.id, membership.role_id)
         except Exception:
             logger.exception("policy.loader.unavailable — usando permissões do role JSON")
             permissions = set(role.permissions) if role else set()
@@ -732,16 +849,33 @@ class AuthService:
             role = role_repo.get_by_name(role_name)
             if not role:
                 return {"success": False, "error": f"Role '{role_name}' not found"}
+            if role.system_role == SystemRole.SERVICE.value:
+                # `SERVICE` é identidade interna de máquina-para-máquina, não
+                # papel de usuário (invariante do enum). Uma linha legada em
+                # `auth_roles` não pode virar atribuição por `/auth/users`.
+                return {
+                    "success": False,
+                    "error": "SERVICE is an internal identity and cannot be assigned to users",
+                }
             import uuid
 
+            from sqlalchemy.exc import IntegrityError
+
             user_id = str(uuid.uuid4())
-            user_repo.create(
-                user_id=user_id,
-                username=username,
-                email=email,
-                display_name=display_name or username,
-                password_hash=hash_password(password),
-            )
+            try:
+                user_repo.create(
+                    user_id=user_id,
+                    username=username,
+                    email=email,
+                    display_name=display_name or username,
+                    password_hash=hash_password(password),
+                )
+            except IntegrityError as exc:
+                # SEC-01B: corrida contra outro INSERT do mesmo username viola
+                # o unique global — resposta controlada (400 na API), nunca 500.
+                if "username" in str(exc).lower():
+                    return {"success": False, "error": "Username already exists"}
+                raise
             self._get_membership_repo().create(user_id, tenant_id, role.id)
             self._audit(user_id, tenant_id, AuditAction.USER_CREATED.value, result="SUCCESS")
             return {"success": True, "user_id": user_id}
@@ -751,6 +885,13 @@ class AuthService:
             role = next((r for r in self._roles.values() if r.name == role_name), None)
             if not role:
                 return {"success": False, "error": f"Role '{role_name}' not found"}
+            if role.system_role is SystemRole.SERVICE:
+                # Mesma invariante do caminho de banco: SERVICE nunca é papel
+                # de usuário — só existe no `TenantContext` de request.
+                return {
+                    "success": False,
+                    "error": "SERVICE is an internal identity and cannot be assigned to users",
+                }
             user = User(
                 username=username,
                 email=email,

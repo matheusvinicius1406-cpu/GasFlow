@@ -188,8 +188,20 @@ class DeliveryRouteOptimizer:
 
         solution = routing.SolveWithParameters(params)
         if solution is None:
-            logger.debug("routing.solver_sem_solucao — mantendo a ordem de atribuição")
-            return None
+            # O teto de tempo pode expirar antes da PRIMEIRA solução — em
+            # processo frio a carga das DLLs nativas do OR-Tools consome o
+            # orçamento, e sob máquina carregada o mesmo acontece. Sem esta
+            # retentativa a rota volta com provider="fallback", que significa
+            # "OR-Tools ausente": um diagnóstico falso, já que ele está aqui.
+            # A construção gulosa abaixo não depende de relógio para produzir
+            # a primeira solução (solution_limit=1), então não há novo risco.
+            constructive = pywrapcp.DefaultRoutingSearchParameters()
+            constructive.first_solution_strategy = routing_enums_pb2.FirstSolutionStrategy.PATH_CHEAPEST_ARC
+            constructive.solution_limit = 1
+            solution = routing.SolveWithParameters(constructive)
+            if solution is None:
+                logger.debug("routing.solver_sem_solucao — mantendo a ordem de atribuição")
+                return None
 
         order: list[int] = []
         index = routing.Start(0)

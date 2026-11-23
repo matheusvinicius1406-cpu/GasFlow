@@ -101,3 +101,89 @@ test("settings.json corrompido cai nos defaults e regenera chaves", () => {
     assert.equal(s2.waPort, 3101);
   });
 });
+
+test("modo local gera credenciais de serviço com 256 bits base64url", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gf-cfg-test-"));
+  withStubbedElectron(tmp, () => {
+    delete req.cache[req.resolve(cfgPath)];
+    const cfg = req(cfgPath);
+    const s = cfg.loadSettings();
+    assert.equal(s.mode, "local", "default é modo local");
+    for (const field of ["printServiceKey", "relayServiceKey"]) {
+      assert.match(String(s[field]), /^[A-Za-z0-9_-]{43}$/, `${field} deve ser base64url de 32 bytes`);
+      assert.equal(String(s[field]).startsWith("print-"), false, "sem o formato antigo previsível");
+    }
+    assert.notEqual(s.printServiceKey, s.relayServiceKey, "credenciais independentes");
+  });
+});
+
+test("modo central NÃO gera chave local de impressão/relay", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gf-cfg-test-"));
+  withStubbedElectron(tmp, () => {
+    delete req.cache[req.resolve(cfgPath)];
+    fs.writeFileSync(path.join(tmp, "settings.json"), JSON.stringify({ mode: "central" }), "utf-8");
+    const cfg = req(cfgPath);
+    const s = cfg.loadSettings();
+    assert.equal(s.mode, "central");
+    // Uma chave gerada aqui não existe no Home Server: só produziria 401.
+    assert.equal(s.printServiceKey, "", "nenhuma chave local gerada no modo central");
+    assert.equal(s.relayServiceKey, "", "nenhuma chave local gerada no modo central");
+    assert.equal(s.deviceServiceKey, "", "credencial do dispositivo vem do administrador");
+  });
+});
+
+// ── generateKey() — segredos legados com fonte criptográfica ──────────────
+// `waApiKey` (WHATSAPP_SERVICE_KEY/MARCOS_GAS_API_KEY) e `backendAdminPassword`
+// (ADMIN_PASSWORD) são credenciais de autenticação: a geração precisa usar o
+// CSPRNG do SO. Entropia não se prova comparando chaves — verifica-se o
+// contrato observável (formato, origem da fonte, unicidade em amostra).
+
+const LEGACY_KEY_HEX = /^[0-9a-f]{64}$/; // randomBytes(32) em hex
+
+test("generateKey mantém o formato prefixo + 32 bytes em hex", () => {
+  delete req.cache[req.resolve(cfgPath)];
+  const cfg = req(cfgPath);
+  const wa = cfg.generateKey("wa");
+  const admin = cfg.generateKey("admin");
+  assert.ok(wa.startsWith("wa-"), "prefixo legado wa- preservado");
+  assert.ok(admin.startsWith("admin-"), "prefixo legado admin- preservado");
+  assert.match(wa.slice(3), LEGACY_KEY_HEX, "32 bytes (256 bits) em hex");
+  assert.match(admin.slice(6), LEGACY_KEY_HEX, "32 bytes (256 bits) em hex");
+  // Hex decodificado = 32 bytes reais de entropia.
+  assert.equal(Buffer.from(wa.slice(3), "hex").length, 32);
+});
+
+test("generateKey não usa Math.random nem timestamp previsível", () => {
+  delete req.cache[req.resolve(cfgPath)];
+  const cfg = req(cfgPath);
+  const source = cfg.generateKey.toString();
+  assert.equal(source.includes("Math.random"), false, "fonte não criptográfica banida");
+  assert.equal(source.includes("Date.now"), false, "sufixo de tempo previsível banido");
+  assert.equal(source.includes("randomBytes"), true, "CSPRNG do node:crypto");
+  const key = cfg.generateKey("wa");
+  assert.equal(/^\d{13}/.test(key.slice(3)), false, "sem timestamp em ms no sufixo");
+  assert.equal(key.includes(String(Date.now()).slice(0, 8)), false);
+});
+
+test("generateKey: amostra de 500 chaves não tem duplicatas", () => {
+  delete req.cache[req.resolve(cfgPath)];
+  const cfg = req(cfgPath);
+  const keys = new Set();
+  for (let i = 0; i < 500; i += 1) keys.add(cfg.generateKey("wa"));
+  assert.equal(keys.size, 500);
+});
+
+test("chaves geradas na 1ª execução usam o formato novo e são estáveis", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gf-cfg-test-"));
+  withStubbedElectron(tmp, () => {
+    delete req.cache[req.resolve(cfgPath)];
+    const cfg = req(cfgPath);
+    const s = cfg.loadSettings();
+    assert.match(String(s.waApiKey), /^wa-[0-9a-f]{64}$/, "waApiKey nova: formato CSPRNG");
+    assert.match(String(s.backendAdminPassword), /^admin-[0-9a-f]{64}$/, "senha admin nova: formato CSPRNG");
+    // Estabilidade entre loads (segredo persistido, não regenerado).
+    const again = cfg.loadSettings();
+    assert.equal(again.waApiKey, s.waApiKey);
+    assert.equal(again.backendAdminPassword, s.backendAdminPassword);
+  });
+});

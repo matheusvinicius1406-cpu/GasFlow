@@ -2,17 +2,23 @@
  * CRM Sync — empurra contatos do WhatsApp para o CRM do backend.
  *
  * Origem dos contatos: catálogo 1:1 do engine (getJids no Baileys;
- * getContacts no wwebjs, já normalizado pelo provider-manager). * Destino: POST {GASFLOW_BACKEND_URL}/whatsapp/contacts/sync-batch com
- * header X-GasFlow-Key (mesma chave do bridge de entrada).
+ * getContacts no wwebjs, já normalizado pelo provider-manager).
+ * Destino: POST {GASFLOW_BACKEND_URL}/whatsapp/contacts/sync-batch com
+ * `X-GasFlow-Account` + `X-GasFlow-Key` da conta de origem.
+ *
+ * P0 multiempresa: a credencial é POR CONTA. Antes, uma chave global fazia o
+ * backend gravar todos os contatos em `tenant_id="default"` — em deploy
+ * multiempresa isso punha contatos da empresa B no CRM da empresa A. Agora o
+ * tenant vem da conta resolvida pelo backend.
  *
  * Tolerante a falhas: erro de rede nunca derruba o serviço; lotes de 100.
  */
 
 import { providerManager } from './provider/provider-manager.js';
+import { hasServiceCredential, serviceHeaders } from './service-credentials.js';
 import { logger } from './log.js';
 
 const BACKEND_URL = (process.env.GASFLOW_BACKEND_URL || '').replace(/\/+$/, '');
-const SERVICE_KEY = process.env.GASFLOW_SERVICE_KEY || process.env.MARCOS_GAS_API_KEY || '';
 
 const BATCH_SIZE = Number(process.env.BATCH_SYNC_SIZE || 100);
 const TIMEOUT_MS = 15_000;
@@ -34,6 +40,13 @@ export async function syncAccountToCrm(accountId: string): Promise<CrmSyncResult
     return { sent: 0, batches: 0, ok: false, error: `Conta ${accountId} não conectada` };
   }
 
+  // Sem credencial própria o backend recusaria (401) — falha explícita e cedo,
+  // em vez de mandar lotes que serão descartados um a um.
+  if (!hasServiceCredential(accountId)) {
+    logger.warn('crm-sync.no_credential', { account: accountId });
+    return { sent: 0, batches: 0, ok: false, error: `Credencial de serviço ausente para ${accountId}` };
+  }
+
   const contacts = await account.getContacts();
   const oneToOne = contacts.filter((c) => !c.isGroup && c.phone);
   const payload = oneToOne.map((c) => ({
@@ -51,7 +64,7 @@ export async function syncAccountToCrm(accountId: string): Promise<CrmSyncResult
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(SERVICE_KEY ? { 'X-GasFlow-Key': SERVICE_KEY } : {}),
+          ...serviceHeaders(accountId),
         },
         body: JSON.stringify({ contacts: batch }),
         signal: AbortSignal.timeout(TIMEOUT_MS),

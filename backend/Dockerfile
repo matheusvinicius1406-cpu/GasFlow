@@ -47,8 +47,15 @@ RUN rm -rf \
 COPY . .
 
 # Create necessary directories
-RUN mkdir -p /app/backups /app/logs && \
-    chown -R gasflow:gasflow /app
+#
+# `/var/lib/gasflow-secrets` é o ponto de montagem do volume de segredos
+# (MOBILE_JWT_SECRET_FILE e companhia). Ele precisa existir NA IMAGEM com dono
+# `gasflow`: o Docker inicializa um volume nomeado vazio copiando conteúdo e
+# ownership do diretório da imagem. Sem isto o volume nasce root:root e o
+# processo não-root não consegue gerar o arquivo (boot aborta de propósito).
+RUN mkdir -p /app/backups /app/logs /var/lib/gasflow-secrets && \
+    chown -R gasflow:gasflow /app /var/lib/gasflow-secrets && \
+    chmod 700 /var/lib/gasflow-secrets
 
 # Switch to non-root user
 USER gasflow

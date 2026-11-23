@@ -15,13 +15,22 @@ Usage in router:
         ...
 """
 
-import hmac
+import logging
 from typing import Optional
 
 from fastapi import Depends, Header, HTTPException, Request
+from sqlalchemy.orm import Session
 
 from app.application.security.auth_service import AuthService
 from app.domain.security.models import TenantContext, SystemRole
+
+
+# Repassa a sessão de request para as dependências de serviço. Import tardio
+# para não criar ciclo (database.connection → settings → ...).
+def _get_request_db():
+    from app.infrastructure.database.dependencies import get_db
+
+    yield from get_db()
 
 
 # ── Singleton Auth Service ──────────────────────────────
@@ -107,6 +116,40 @@ def get_tenant_context(
 
 
 # ── Admin-only Dependency ───────────────────────────────
+
+
+# SEC-01B: tenant de bootstrap da plataforma — onde vivem o operador raiz
+# (admin-001) e as identidades de serviço. NÃO é uma role por tenant: é o
+# escopo de plataforma do modelo atual (ver is_platform_admin).
+PLATFORM_TENANT_ID = "default"
+
+
+def is_platform_admin(ctx: TenantContext) -> bool:
+    """Escopo de PLATAFORMA — necessário para mutar recursos GLOBAIS.
+
+    SEC-01B: `auth_roles`, `role_permissions` e `system_settings` são globais
+    (sem tenant_id) e compartilhados por todas as empresas do deploy. Um
+    administrador restrito a um tenant não pode alterá-los — faria uma empresa
+    reconfigurar (ou enfraquecer) a outra. Alcança o escopo quem é:
+
+    - `SystemRole.SYSTEM` — administrador global legítimo (SEC-01); ou
+    - membro da sessão no tenant de plataforma `default` (bootstrap: operador
+      raiz admin-001, pré-requisito de toda instalação single-tenant).
+
+    Evolução necessária (não aqui): roles e settings POR TENANT — aí a
+    customização deixa de ser global e este guard perde o motivo de existir.
+    """
+
+    # P0 multiempresa: a identidade de SERVIÇO (gateway WhatsApp) nunca é
+    # escopo de plataforma. Antes ela era criada como SYSTEM, o que dava à conta
+    # WhatsApp poder de administrar tenants e configuração global. Com a
+    # resolução por conta (ver require_whatsapp_service), o tenant do serviço
+    # passou a ser o tenant real da conta — que, na instalação single-tenant, é
+    # justamente o tenant de bootstrap. Sem esta linha, o gateway herdaria
+    # administração da plataforma exatamente por estar no tenant `default`.
+    if ctx.role == SystemRole.SERVICE:
+        return False
+    return ctx.role == SystemRole.SYSTEM or ctx.tenant_id == PLATFORM_TENANT_ID
 
 
 def require_admin(ctx: TenantContext = Depends(get_tenant_context)) -> TenantContext:
@@ -200,57 +243,216 @@ def require_renamer_enabled() -> None:
 
 
 # ── Service-to-Service (whatsapp → backend) ─────────────
+#
+# P0 multiempresa. A autenticação de serviço deixou de ser "uma chave global
+# que vira `tenant_id='default'`". Agora cada conta WhatsApp tem credencial
+# própria e o tenant vem da CONTA — nunca do corpo da requisição.
+#
+# Contrato (gateway → backend):
+#   X-GasFlow-Account: <account_id>   → identifica a conta
+#   X-GasFlow-Key:     <segredo>      → prova a identidade da conta
+#
+# O par é resolvido em `whatsapp_accounts`. `account_id` sozinho NÃO autoriza
+# nada: sem o hash da chave correspondente a requisição é recusada. Como
+# `account_id` é único no banco, o tenant resultante nunca é ambíguo.
+#
+# O que foi removido e por quê: antes, qualquer portador da chave global
+# obtinha `tenant_id="default"` + `role=SYSTEM`. Em deploy multiempresa isso
+# (a) gravava contatos de todas as empresas no CRM do tenant de bootstrap e
+# (b) dava ao gateway poder de administração da plataforma (`admin.*`).
+
+
+def _service_tenant_context(account) -> TenantContext:
+    """Contexto da identidade de SERVIÇO para uma conta já resolvida.
+
+    `SystemRole.SERVICE` (e não SYSTEM) de propósito: SYSTEM carrega `admin.*`
+    e é escopo de plataforma (`is_platform_admin`), o que permitiria ao gateway
+    administrar tenants e configuração global. SERVICE tem conjunto de
+    permissões vazio e só alcança os endpoints dedicados de máquina-para-máquina.
+    """
+    return TenantContext(
+        user_id=f"service:whatsapp:{account.account_id}",
+        tenant_id=account.tenant_id,
+        role=SystemRole.SERVICE,
+        permissions=set(),
+        session_id="service",
+        whatsapp_account_id=account.account_id,
+    )
+
+
+def _resolve_service_account(account_id: Optional[str], presented_key: Optional[str], db: "Session"):
+    """Resolve a conta pela credencial. Devolve `None` (recusa) ou a conta."""
+    from app.infrastructure.repositories.whatsapp_account_repository import (
+        SQLAlchemyWhatsAppAccountRepository,
+    )
+
+    account, reason = SQLAlchemyWhatsAppAccountRepository(db).resolve_credential(account_id or "", presented_key)
+    if account is None:
+        # Só o motivo; nem a chave nem o hash vão para o log.
+        logging.getLogger("gasflow.whatsapp.auth").warning(
+            "whatsapp.service_auth.rejected account=%s reason=%s",
+            account_id or "<ausente>",
+            reason,
+        )
+    return account
 
 
 def require_whatsapp_service_or_user(
     request: Request,
     authorization: Optional[str] = Header(None),
     x_gasflow_key: Optional[str] = Header(None),
+    x_gasflow_account: Optional[str] = Header(None),
+    db: "Session" = Depends(_get_request_db),
 ) -> TenantContext:
-    """Aceita chamada do serviço WhatsApp (X-GasFlow-Key) OU usuário autenticado.
+    """Aceita o serviço WhatsApp (conta + credencial) OU usuário autenticado.
 
     Usado em endpoints que o serviço WhatsApp precisa chamar (ex.:
-    POST /whatsapp/incoming). O serviço autentica com a chave compartilhada
-    (WHATSAPP_SERVICE_KEY/MARCOS_GAS_API_KEY); usuários continuam usando Bearer.
-    Sem chave configurada no backend, apenas usuários autenticados passam.
-    """
-    from app.core.config import settings
+    `POST /whatsapp/incoming`).
 
-    service_key = settings.whatsapp_service_key
-    if service_key and x_gasflow_key and hmac.compare_digest(service_key, x_gasflow_key):
-        return TenantContext(
-            user_id="service:whatsapp",
-            # Mesmo tenant do admin bootstrap (auth_service) — contatos criados
-            # pelo serviço precisam ser visíveis no CRM.
-            tenant_id="default",
-            role=SystemRole.SYSTEM,
-            permissions=set(),
-            session_id="service",
-        )
+    - Serviço: `X-GasFlow-Account` + `X-GasFlow-Key`. O tenant vem da conta.
+    - Usuário: Bearer. O tenant vem do token e o `account_id` do corpo é
+      validado em `validate_account_scope` antes de gravar qualquer coisa.
+    """
+    if x_gasflow_key and x_gasflow_account:
+        account = _resolve_service_account(x_gasflow_account, x_gasflow_key, db)
+        if account is None:
+            raise HTTPException(status_code=401, detail="Invalid service credential")
+        return _service_tenant_context(account)
+    if x_gasflow_key or x_gasflow_account:
+        # Credencial incompleta: nunca degrada para "usuário" silenciosamente,
+        # senão um gateway mal configurado passaria a operar como anônimo.
+        raise HTTPException(status_code=401, detail="Incomplete service credential")
     # Fallback: usuário normal (Bearer token)
     return get_tenant_context(request, authorization)
 
 
 def require_whatsapp_service(
     x_gasflow_key: Optional[str] = Header(None),
+    x_gasflow_account: Optional[str] = Header(None),
+    db: "Session" = Depends(_get_request_db),
 ) -> TenantContext:
-    """Exige a chave de serviço (X-GasFlow-Key) — sem fallback para JWT.
+    """Exige credencial de conta WhatsApp — sem fallback para JWT.
 
-    Diferença de require_whatsapp_service_or_user: aqui SOMENTE o serviço
+    Diferença de `require_whatsapp_service_or_user`: aqui SOMENTE o serviço
     WhatsApp pode chamar (superfície de máquina-para-máquina). Um token de
-    usuário roubado (XSS, log vazado) não consegue gravar contatos em lote
-    no CRM. Se a chave não estiver configurada no backend, o endpoint fica
-    indisponível (fail-closed) — nunca aberto.
+    usuário roubado (XSS, log vazado) não consegue gravar contatos em lote no
+    CRM. Fail-closed: conta inexistente, revogada ou chave errada → 401.
     """
-    from app.core.config import settings
+    if not x_gasflow_account or not x_gasflow_key:
+        raise HTTPException(status_code=401, detail="Service credential required")
+    account = _resolve_service_account(x_gasflow_account, x_gasflow_key, db)
+    if account is None:
+        raise HTTPException(status_code=401, detail="Invalid service credential")
+    return _service_tenant_context(account)
 
-    service_key = settings.whatsapp_service_key
-    if not service_key or not x_gasflow_key or not hmac.compare_digest(service_key, x_gasflow_key):
-        raise HTTPException(status_code=401, detail="Service key required")
+
+# ── Serviços internos que NÃO são o gateway WhatsApp ─────────────
+#
+# Impressão (agente do Desktop) e relay de localização são serviços próprios:
+# não falam WhatsApp, não herdam a credencial do gateway e não podem escolher
+# empresa. Cada um tem uma linha em `service_credentials` com tenant
+# registrado e escopo explícito (`printer.agent`, `driver.relay`).
+#
+# Contrato:
+#   X-GasFlow-Key: <segredo>   → identifica a credencial (256 bits, única)
+#
+# O chamador não declara quem é nem de qual empresa: o servidor resolve a
+# identidade a partir do segredo e deriva tenant + escopo da linha. Sem
+# `X-GasFlow-Account` nesta rota — esse header é exclusivo do contrato do
+# gateway (`require_whatsapp_service`) e é ignorado aqui de propósito.
+
+
+def _service_credential_context(credential) -> TenantContext:
+    """Contexto de uma credencial de serviço já autenticada e com escopo ok.
+
+    `SystemRole.SERVICE` (nunca SYSTEM) e `permissions=set()`: uma credencial
+    de impressão não vira "usuário" nem ganha permissão de rota — ela só
+    alcança os endpoints que exigem o escopo registrado.
+    """
     return TenantContext(
-        user_id="service:whatsapp",
-        tenant_id="default",
-        role=SystemRole.SYSTEM,
+        user_id=f"service:{credential.name}",
+        tenant_id=credential.tenant_id,
+        role=SystemRole.SERVICE,
         permissions=set(),
         session_id="service",
+        whatsapp_account_id=None,
+        service_name=credential.name,
+        service_scopes=set(credential.scopes),
     )
+
+
+def require_service(scope: str):
+    """Factory de dependência: exige credencial de serviço COM o `scope` dado.
+
+    Fail-closed nas três recusas: sem chave → 401; chave desconhecida ou
+    revogada → 401; credencial válida mas sem o escopo → 403. O log registra
+    apenas identidade, escopo e motivo — nunca a chave nem o hash.
+    """
+    from app.domain.security.service_credential import KNOWN_SCOPES
+
+    if scope not in KNOWN_SCOPES:
+        raise ValueError(f"escopo de serviço desconhecido: {scope}")
+
+    log = logging.getLogger("gasflow.service.auth")
+
+    def dependency(
+        x_gasflow_key: Optional[str] = Header(None),
+        db: "Session" = Depends(_get_request_db),
+    ) -> TenantContext:
+        from app.infrastructure.repositories.service_credential_repository import (
+            SQLAlchemyServiceCredentialRepository,
+        )
+
+        credential, reason = SQLAlchemyServiceCredentialRepository(db).resolve_credential(x_gasflow_key)
+        if credential is None:
+            log.warning("service.auth.rejected service=<desconhecida> scope=%s reason=%s", scope, reason)
+            raise HTTPException(status_code=401, detail="Service credential required")
+        if not credential.allows(scope):
+            # Identidade válida, escopo insuficiente: 403 (não 401) para
+            # distinguir "credencial errada" de "credencial sem permissão".
+            log.warning(
+                "service.auth.denied service=%s tenant=%s scope=%s reason=insufficient_scope",
+                credential.name,
+                credential.tenant_id,
+                scope,
+            )
+            raise HTTPException(status_code=403, detail="Insufficient service scope")
+        log.info(
+            "service.auth.ok service=%s tenant=%s scope=%s",
+            credential.name,
+            credential.tenant_id,
+            scope,
+        )
+        return _service_credential_context(credential)
+
+    return dependency
+
+
+def validate_account_scope(db: "Session", ctx: TenantContext, account_id: Optional[str]) -> None:
+    """Recusa `account_id` de outra empresa (IDOR) para identidades de usuário.
+
+    Duas checagens, porque há duas formas de o chamador estar autenticado:
+
+    1. Identidade de SERVIÇO: a credencial já fixou a conta. Um `account_id`
+       diferente no corpo é tentativa de usar a credencial da conta A para
+       escrever na conta B → 403.
+    2. Usuário (Bearer): a conta precisa pertencer ao tenant do token. Conta
+       inexistente no banco também recusa — não há mais caminho que aceite uma
+       conta arbitrária vinda do cliente.
+    """
+    if not account_id:
+        raise HTTPException(status_code=422, detail="account_id is required")
+
+    bound = getattr(ctx, "whatsapp_account_id", None)
+    if bound:
+        if account_id != bound:
+            raise HTTPException(status_code=403, detail="Account scope mismatch")
+        return
+
+    from app.infrastructure.repositories.whatsapp_account_repository import (
+        SQLAlchemyWhatsAppAccountRepository,
+    )
+
+    account = SQLAlchemyWhatsAppAccountRepository(db).find_by_account_id(account_id)
+    if account is None or not account.is_active or not account.owns(ctx.tenant_id):
+        raise HTTPException(status_code=403, detail="Account not available for this tenant")

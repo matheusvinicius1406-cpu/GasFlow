@@ -158,6 +158,54 @@ def _clear_rate_limiter():
         pass
 
 
+def _logging_snapshot():
+    """Estado global de logging que um teste não pode vazar para o próximo."""
+    import logging
+
+    loggers = {
+        name: (logger.level, logger.propagate, logger.disabled)
+        for name, logger in logging.root.manager.loggerDict.items()
+        if isinstance(logger, logging.Logger)
+    }
+    root = logging.getLogger()
+    return loggers, (root.level, logging.root.manager.disable)
+
+
+def _logging_restore(snapshot) -> None:
+    import logging
+
+    loggers, (root_level, manager_disable) = snapshot
+    logging.getLogger().level = root_level
+    # `logging.disable` é global (manager.disable): restaurar é a única forma
+    # de desfazer um `disable()` feito por código de aplicação ou de teste.
+    logging.root.manager.disable = manager_disable
+    for name in logging.root.manager.loggerDict:
+        logger = logging.root.manager.loggerDict.get(name)
+        if not isinstance(logger, logging.Logger):
+            continue
+        level, propagate, disabled = loggers.get(name, (logger.level, True, False))
+        logger.level = level
+        logger.propagate = propagate
+        logger.disabled = disabled
+
+
+@pytest.fixture(autouse=True)
+def _isolate_logging():
+    """Faz cada teste começar e terminar com o mesmo estado de logging.
+
+    Motivo concreto: `desktop_entry.run_migrations()` executa o Alembic no
+    processo e o `fileConfig` desativava os loggers do app. A correção vive em
+    `migrations/env.py`; esta fixture é a rede de segurança que impediria
+    qualquer vazamento futuro de nível/propagate/disabled entre testes — o que
+    quebrava a captura de `caplog` do seed só na suíte completa.
+    """
+    before = _logging_snapshot()
+    try:
+        yield
+    finally:
+        _logging_restore(before)
+
+
 def pytest_runtest_setup(item):
     """Clear rate limiter BEFORE every test.
 

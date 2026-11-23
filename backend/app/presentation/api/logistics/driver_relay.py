@@ -21,20 +21,21 @@ deste endpoint:
   (`driver.location.batch`, platform="mobile", actor_type="DRIVER")
 """
 
-import hmac
 import logging
 import uuid
 from datetime import datetime
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.domain.security.service_credential import SCOPE_DRIVER_RELAY
 from app.presentation.api.logistics.driver_api import (
     LocationUpdate,
     _get_db_session,
     handle_update_location,
 )
+from app.presentation.dependencies import TenantContext, require_service
 
 logger = logging.getLogger("gasflow.driver.relay")
 
@@ -58,24 +59,33 @@ class RelayLocationPayload(BaseModel):
 
 
 class RelayLocationBatch(BaseModel):
-    """Lote de posições de UM motorista (o relay agrupa por driver)."""
+    """Lote de posições de UM motorista (o relay agrupa por driver).
 
-    tenant_id: str = Field(default="default", min_length=1)
+    `tenant_id` é OPCIONAL e só é aceito quando confirma o tenant resolvido
+    pelo servidor a partir da credencial — divergência é rejeição (403). O
+    servidor nunca deriva o tenant deste campo.
+    """
+
+    tenant_id: Optional[str] = Field(default=None, min_length=1)
     driver_id: str = Field(..., min_length=1)
     positions: List[RelayLocationPayload] = Field(..., min_length=1, max_length=50)
 
 
-def _require_relay_service_key(x_gasflow_key: Optional[str] = Header(None)) -> None:
-    """Fail-closed: só passa com a chave de serviço configurada e igual.
-
-    Mesma confiança e mesma env do /whatsapp/incoming
-    (WHATSAPP_SERVICE_KEY/MARCOS_GAS_API_KEY).
-    """
-    from app.core.config import settings
-
-    service_key = settings.whatsapp_service_key
-    if not service_key or not x_gasflow_key or not hmac.compare_digest(service_key, x_gasflow_key):
-        raise HTTPException(status_code=401, detail="Service key required")
+def _relay_tenant(ctx: TenantContext, batch: RelayLocationBatch) -> str:
+    """Tenant autoritativo da credencial `relay`; corpo nunca manda nele."""
+    if not ctx.tenant_id:
+        raise HTTPException(status_code=401, detail="Service credential without tenant")
+    if batch.tenant_id is not None and batch.tenant_id != ctx.tenant_id:
+        # O cliente declarou outra empresa: recusa explícita em vez de
+        # "consertar" silenciosamente (auditoria de tentativa de escalada).
+        logger.warning(
+            "driver.relay_tenant_mismatch service=%s ctx_tenant=%s body_tenant=%s",
+            ctx.service_name,
+            ctx.tenant_id,
+            batch.tenant_id,
+        )
+        raise HTTPException(status_code=403, detail="Tenant mismatch for service credential")
+    return ctx.tenant_id
 
 
 def _audit_relay_ingest(db, driver_id: str, tenant_id: str, details: dict, result: str = "SUCCESS") -> None:
@@ -114,25 +124,28 @@ def _audit_relay_ingest(db, driver_id: str, tenant_id: str, details: dict, resul
 @router.post("/location/relay", summary="Ingest driver location from relay (service-to-service)")
 async def relay_driver_location(
     batch: RelayLocationBatch,
-    _: None = Depends(_require_relay_service_key),
+    ctx: TenantContext = Depends(require_service(SCOPE_DRIVER_RELAY)),
 ):
     """Ingest de posições vindas da rua: relay → desktop → backend.
 
-    Valida o driver_id contra os motoristas do tenant (posição só é aceita
-    DE um motorista real e ativo) e reusa o handler compartilhado por
-    posição (throttle 10s + work-hours + upsert + evento realtime).
+    Autenticação por credencial própria do relay (escopo `driver.relay`);
+    tenant resolvido no servidor. Valida o driver_id contra os motoristas do
+    tenant (posição só é aceita DE um motorista real e ativo) e reusa o
+    handler compartilhado por posição (throttle 10s + work-hours + upsert +
+    evento realtime).
     """
     from app.infrastructure.repositories.delivery_repository import SQLAlchemyDeliveryDriverRepository
 
+    tenant_id = _relay_tenant(ctx, batch)
     db = _get_db_session()
     try:
-        driver_repo = SQLAlchemyDeliveryDriverRepository(db, tenant_id=batch.tenant_id)
+        driver_repo = SQLAlchemyDeliveryDriverRepository(db, tenant_id=tenant_id)
         driver_model = driver_repo.find_by_id_as_model(batch.driver_id)
         if not driver_model or not driver_model.ativo:
             _audit_relay_ingest(
                 db,
                 batch.driver_id,
-                batch.tenant_id,
+                tenant_id,
                 {"reason": "unknown_driver", "positions": len(batch.positions)},
                 result="REJECTED",
             )
@@ -140,7 +153,7 @@ async def relay_driver_location(
 
         accepted, throttled = 0, 0
         for pos in batch.positions:
-            ctx = {"driver_id": batch.driver_id, "tenant_id": batch.tenant_id, "role": "DRIVER", "scope": "relay"}
+            req_ctx = {"driver_id": batch.driver_id, "tenant_id": tenant_id, "role": "DRIVER", "scope": "relay"}
             # Converte para o payload do handler compartilhado (app direto e
             # relay usam o mesmo ingest); recorded_at não é consumido a jusante.
             loc = LocationUpdate(
@@ -150,7 +163,7 @@ async def relay_driver_location(
                 speed=pos.speed,
                 bearing=pos.bearing,
             )
-            result = await handle_update_location(ctx, loc)
+            result = await handle_update_location(req_ctx, loc)
             if result.get("throttled"):
                 throttled += 1
             else:
@@ -159,7 +172,7 @@ async def relay_driver_location(
         _audit_relay_ingest(
             db,
             batch.driver_id,
-            batch.tenant_id,
+            tenant_id,
             {"accepted": accepted, "throttled": throttled, "received": len(batch.positions)},
         )
         return {"success": True, "accepted": accepted, "throttled": throttled}

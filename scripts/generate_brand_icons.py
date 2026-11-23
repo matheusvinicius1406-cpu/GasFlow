@@ -12,7 +12,13 @@ Saídas (todas derivadas da mesma arte, para a marca bater em qualquer lugar):
 
 Uso::
 
-    python scripts/generate_brand_icons.py
+    python scripts/generate_brand_icons.py                 # todos os destinos
+    python scripts/generate_brand_icons.py --target mobile # só Android + assets do app
+    python scripts/generate_brand_icons.py --target desktop
+    python scripts/generate_brand_icons.py --target web
+
+`--target mobile` NÃO toca em Desktop/Web — evita sobrescrever ícones de outro
+produto ao ajustar o app do entregador.
 
 A geometria é desenhada em alta resolução (4x) e reduzida com LANCZOS, para a
 chama ter borda limpa em 48 px e em 1024 px sem arquivo de origem.
@@ -20,6 +26,7 @@ chama ter borda limpa em 48 px e em 1024 px sem arquivo de origem.
 
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
 
 import numpy as np
@@ -199,8 +206,16 @@ def _axis(box: tuple[int, int, int, int]) -> tuple[float, float, float]:
     return (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2
 
 
-def render_mark(size: int, background: str = "dark") -> Image.Image:
-    """Renderiza a marca completa (``dark`` = badge do launcher, ``none`` = PNG transparente)."""
+def render_mark(
+    size: int, background: str = "dark", margin: float | None = None
+) -> Image.Image:
+    """Renderiza a marca completa.
+
+    ``background``: ``dark`` = badge do launcher, ``none`` = PNG transparente.
+    ``margin``: folga proporcional ao redor da chama; ``None`` usa o padrão de
+    cada variante (badge 0.30, transparente 0.06). O foreground adaptativo
+    passa 0.20 para caber na safe zone de 66dp do Android.
+    """
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     if background == "dark":
         gradient = vertical_gradient(size, BG_TOP, BG_BOTTOM).convert("RGBA")
@@ -218,7 +233,8 @@ def render_mark(size: int, background: str = "dark") -> Image.Image:
         badge = badge.resize((size, size), Image.Resampling.LANCZOS)
         canvas.paste(gradient, (0, 0), badge)
 
-    margin = 0.30 if background == "dark" else 0.06
+    if margin is None:
+        margin = 0.30 if background == "dark" else 0.06
     flame_box, core_box = boxes(size, margin)
     flame, flame_mask = flame_layer(
         size, flame_box, FLAME_TOP, FLAME_BOTTOM, flame_outline()
@@ -280,10 +296,21 @@ def write_android_icons() -> None:
 
     # Adaptive: camada de fundo é cor (values/colors.xml), foreground é a arte
     # com folga — o launcher recorta o círculo/mask por conta dele.
-    save_rgba(
-        render_mark(432, "none"),
-        MOBILE_RES / "mipmap-xxxhdpi" / "ic_launcher_foreground.png",
-    )
+    #
+    # O foreground existe em TODAS as densidades (108dp × escala). Antes só
+    # havia xxxhdpi e o launcher escalava a imagem errada para telas menores.
+    adaptive_foreground = {
+        "mdpi": 108,
+        "hdpi": 162,
+        "xhdpi": 216,
+        "xxhdpi": 324,
+        "xxxhdpi": 432,
+    }
+    for density, foreground_size in adaptive_foreground.items():
+        save_rgba(
+            render_mark(foreground_size, "none", margin=0.20),
+            MOBILE_RES / f"mipmap-{density}" / "ic_launcher_foreground.png",
+        )
     for name in ("ic_launcher.xml", "ic_launcher_round.xml"):
         xml = (
             '<?xml version="1.0" encoding="utf-8"?>\n'
@@ -382,14 +409,30 @@ def save_text(content: str, path: Path) -> None:
 
 
 def main() -> None:
-    """Gera todos os artefatos de marca."""
-    write_android_icons()
-    write_app_logo()
-    write_desktop_icons()
-    write_favicon_svg()
-    print(
-        "ok: mipmaps Android + adaptive, logo do app, icon.png/ico do desktop, favicon.svg"
+    """Gera os artefatos de marca do(s) destino(s) selecionado(s)."""
+    parser = argparse.ArgumentParser(description="Gera a marca unificada do GasFlow.")
+    parser.add_argument(
+        "--target",
+        choices=("all", "mobile", "desktop", "web"),
+        default="all",
+        help="destino dos ícones (default: all)",
     )
+    args = parser.parse_args()
+
+    generated: list[str] = []
+    if args.target in ("all", "mobile"):
+        write_android_icons()
+        write_app_logo()
+        generated.append("Android (mipmaps + adaptive)")
+        generated.append("mobile/assets (logo-mark/logo-badge)")
+    if args.target in ("all", "desktop"):
+        write_desktop_icons()
+        generated.append("desktop/build (icon.png/icon.ico)")
+    if args.target in ("all", "web"):
+        write_favicon_svg()
+        generated.append("frontend/public/favicon.svg")
+
+    print(f"ok [{args.target}]: " + ", ".join(generated))
 
 
 if __name__ == "__main__":

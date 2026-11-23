@@ -1,5 +1,5 @@
 from app.infrastructure.database.base import Base  # noqa: F401
-from app.infrastructure.database.connection import engine
+from app.infrastructure.database.connection import SessionLocal, engine
 
 # Importa todos os modelos para criar as tabelas.
 # Os imports abaixo são side-effect: registrar a classe no módulo faz o
@@ -12,6 +12,7 @@ from app.infrastructure.database.connection import engine
 from app.infrastructure.repositories.client_model import ClientModel  # noqa: F401
 from app.infrastructure.repositories.order_model import OrderModel  # noqa: F401
 from app.infrastructure.repositories.order_item_model import OrderItemModel  # noqa: F401
+from app.infrastructure.repositories.service_credential_model import ServiceCredentialModel  # noqa: F401
 from app.infrastructure.repositories.product_model import ProductModel  # noqa: F401
 from app.infrastructure.repositories.delivery_model import DeliveryDriverModel  # noqa: F401
 from app.infrastructure.repositories.driver_stock_model import (  # noqa: F401 — F7
@@ -118,8 +119,16 @@ def _ensure_sqlite_columns() -> None:
     Aqui comparamos o schema real (PRAGMA table_info) com o metadata e
     adicionamos as colunas faltantes via ALTER TABLE. Tipos SQLite são
     permissivos; defaults aplicam-se a linhas novas (NULL para as antigas).
+
+    **Somente SQLite**: `PRAGMA` é sintaxe exclusiva do SQLite e falha com
+    `ProgrammingError` em PostgreSQL. Em outros dialetos o schema vem do
+    Alembic (`alembic upgrade head`), então a operação vira no-op (R-1 do
+    relatório runtime LAB-01→LAB-05).
     """
     from sqlalchemy import text
+
+    if engine.url.get_backend_name() != "sqlite":
+        return  # PRAGMA é SQLite-only; Alembic é a fonte de schema nos demais dialetos
 
     type_map = {str: "TEXT", bool: "BOOLEAN", int: "INTEGER", float: "REAL"}
     with engine.connect() as conn:
@@ -326,6 +335,111 @@ def _seed_rbac_if_needed() -> None:
             "rbac.seed.applied",
             extra={**stats},
         )
+
+
+def _seed_service_credentials_if_needed() -> None:
+    """Registra as credenciais de serviço interno a partir do ambiente (idempotente).
+
+    Identidades independentes do gateway WhatsApp (menor privilégio):
+
+    - `print`  → escopo `printer.agent`  (agente de impressão do Desktop)
+    - `relay`  → escopo `driver.relay`   (relay de localização)
+
+    Contrato fail-closed:
+
+    - sem `PRINTER_SERVICE_KEY`/`RELAY_SERVICE_KEY` no ambiente → NENHUMA
+      credencial é criada (nada de chave default, nada de herdado do
+      WHATSAPP_SERVICE_KEY);
+    - chave já registrada → não regrava (o boot roda a cada início; trocar a
+      chave exige rotação explícita, não restart);
+    - o tenant da credencial vem de `SERVICE_CREDENTIAL_TENANT` (instalação
+      single-tenant do Desktop usa `default`) — é configuração do SERVIDOR,
+      nunca aceita da requisição.
+
+    A tabela é criada se faltar (`checkfirst`): bancos SQLite legados criados
+    por `create_all` antes desta revisão não passam pelo Alembic no boot.
+    """
+    import logging
+    import os
+
+    from app.domain.security.service_credential import (
+        SCOPE_DRIVER_RELAY,
+        SCOPE_PRINTER_AGENT,
+        verify_service_key,
+    )
+    from app.infrastructure.repositories.service_credential_repository import (
+        SQLAlchemyServiceCredentialRepository,
+    )
+
+    log = logging.getLogger("gasflow.init_db")
+
+    wanted = (
+        ("print", "PRINTER_SERVICE_KEY", (SCOPE_PRINTER_AGENT,)),
+        ("relay", "RELAY_SERVICE_KEY", (SCOPE_DRIVER_RELAY,)),
+    )
+    configured = [(name, key, scopes) for name, env, scopes in wanted if (key := os.getenv(env, "").strip())]
+    if not configured:
+        log.info("service_credentials.seed.skipped reason=no_service_keys")
+        return
+
+    tenant_id = os.getenv("SERVICE_CREDENTIAL_TENANT", "default").strip() or "default"
+
+    try:
+        ServiceCredentialModel.__table__.create(bind=engine, checkfirst=True)
+        # Banco SQLite existente (Desktop atualizado): `create_all` não altera
+        # tabela já criada. O seed roda antes da cadeia leve de colunas, e a
+        # janela de rotação precisa existir para o SELECT do repositório não
+        # falhar com "no such column". Em PostgreSQL o Alembic cuida disso.
+        if engine.url.get_backend_name() == "sqlite":
+            from sqlalchemy import text
+
+            with engine.begin() as conn:
+                existing_columns = {
+                    row[1]
+                    for row in conn.execute(text('PRAGMA table_info("service_credentials")')).fetchall()
+                }
+                for column_name in ("previous_key_hash", "previous_key_expires_at"):
+                    if column_name not in existing_columns:
+                        conn.execute(
+                            text(
+                                f'ALTER TABLE "service_credentials" ADD COLUMN "{column_name}" TEXT'
+                            )
+                        )
+        repo = SQLAlchemyServiceCredentialRepository(SessionLocal())
+        for name, key, scopes in configured:
+            existing = repo.find_by_name(name)
+            if existing is not None:
+                # Nunca sobrescreve: o boot não é canal de rotação. Mas ficar
+                # em silêncio é o que transforma "cofre perdido" em 401
+                # permanente sem diagnóstico — por isso o aviso explícito
+                # (sem chave, sem hash) quando a env não corresponde.
+                if not verify_service_key(key, existing.key_hash):
+                    log.warning(
+                        "service_credentials.seed.key_mismatch name=%s tenant=%s "
+                        "reason=env_key_not_registered (rotacão/recuperação via "
+                        "POST /admin/service-credentials/%s/rotate)",
+                        name,
+                        existing.tenant_id,
+                        name,
+                    )
+                if not existing.is_active:
+                    log.warning(
+                        "service_credentials.seed.revoked name=%s tenant=%s (credencial revogada; "
+                        "o seed NÃO reativa)",
+                        name,
+                        existing.tenant_id,
+                    )
+                continue
+            credential, _clear_key = repo.register(name=name, tenant_id=tenant_id, scopes=scopes, service_key=key)
+            log.info(
+                "service_credentials.seed.created name=%s tenant=%s scopes=%s prefix=%s",
+                credential.name,
+                credential.tenant_id,
+                ",".join(sorted(credential.scopes)),
+                credential.key_prefix,
+            )
+    except Exception:  # pragma: no cover — seed nunca derruba o boot
+        log.exception("service_credentials.seed.failed")
 
 
 def _revert_premature_stock_debits() -> None:
@@ -631,14 +745,8 @@ def _database_is_empty() -> bool:
 def _run_alembic_upgrade(url: str, backend_dir=None) -> bool:
     """Aplica `alembic upgrade head` no banco do `url`. True se aplicou.
 
-    Chamado SÓ para banco vazio (a cadeia completa cria o schema + a tabela
-    `alembic_version`). Qualquer indisponibilidade (alembic ausente, ini não
-    encontrado) devolve False e o chamador cai no `create_all` — o boot nunca
-    quebra por causa da migração. O env.py do Alembic resolve o DATABASE_URL
-    em runtime, então ele é apontado para `url` durante a execução.
-
-    `backend_dir` (raiz com alembic.ini + migrations/) é parametrizável para
-    teste; em runtime usa a raiz do pacote backend.
+    Chamado para o bootstrap SQLite de banco vazio. A configuração e o env.py
+    apontam o Alembic para a URL recebida; exceções de migration são propagadas.
     """
     import os
     from pathlib import Path
@@ -675,13 +783,53 @@ def _run_alembic_upgrade(url: str, backend_dir=None) -> bool:
     return True
 
 
+def _assert_postgres_schema_current(backend_dir=None) -> None:
+    """Recusa servir PostgreSQL vazio ou fora do Alembic head."""
+    from pathlib import Path
+
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+    from sqlalchemy import inspect, text
+
+    if backend_dir is None:
+        backend_dir = Path(__file__).resolve().parents[3]
+    else:
+        backend_dir = Path(backend_dir)
+    ini = backend_dir / "alembic.ini"
+    if not ini.is_file():
+        raise RuntimeError("alembic.ini ausente; recusando iniciar PostgreSQL")
+
+    cfg = Config(str(ini))
+    cfg.set_main_option("script_location", str(backend_dir / "migrations"))
+    expected_heads = set(ScriptDirectory.from_config(cfg).get_heads())
+    with engine.connect() as conn:
+        if not inspect(conn).has_table("alembic_version"):
+            raise RuntimeError("schema PostgreSQL sem alembic_version; execute o gate de deploy")
+        applied_heads = set(conn.execute(text("SELECT version_num FROM alembic_version")).scalars())
+    if not expected_heads or applied_heads != expected_heads:
+        raise RuntimeError("schema PostgreSQL fora do Alembic head; execute o gate de deploy")
+
+
 def _bootstrap_schema() -> None:
     """Cria o schema de um banco novo pela fonte de verdade (Alembic).
 
-    Banco vazio + ambiente não-test → `alembic upgrade head`.
-    Qualquer outro caso (legado já populado, testes, falha do alembic) usa
-    `create_all`, com `_ensure_sqlite_columns()` como rede de compat.
+    PostgreSQL fora de testes nunca cai para `create_all`: bancos vazios exigem
+    Alembic; bancos existentes são atualizados pelo gate explícito de deploy.
+    SQLite mantém o bootstrap legado do Desktop.
     """
+    import os
+
+    backend = engine.url.get_backend_name()
+
+    if backend != "sqlite":
+        if _alembic_boot_enabled():
+            _assert_postgres_schema_current()
+            return
+        if os.getenv("ENVIRONMENT", "development").strip().lower() != "test":
+            raise RuntimeError("Alembic está desabilitado para PostgreSQL")
+        Base.metadata.create_all(bind=engine)
+        return
+
     if _alembic_boot_enabled() and _database_is_empty():
         if _run_alembic_upgrade(str(engine.url)):
             return
@@ -689,7 +837,30 @@ def _bootstrap_schema() -> None:
 
 
 def init_db():
+    """Boot do schema + cadeia de migrações leves, selecionando o dialeto real.
+
+     1. `_bootstrap_schema()`: PostgreSQL exige schema no Alembic head; SQLite
+         mantém o bootstrap compatível com Desktop/testes.
+    2. Cadeia de migrações leves: **exclusiva do SQLite** (Desktop/prod legado
+       criado por `create_all`). Ela usa `PRAGMA` (`_ensure_sqlite_columns`),
+       `AUTOINCREMENT` (`_seed_rbac_if_needed`) e a reorg one-shot do app
+       (`_reorg_cleanup`) — nada disso é portável nem desejável em
+       PostgreSQL, onde o Alembic já é a única fonte de schema e semente.
+
+    Antes desta seleção por dialeto, o `PRAGMA` derrubava a cadeia inteira com
+    um `ERROR` "schema migration leve falhou" a cada boot em PostgreSQL
+    (R-1, relatório runtime LAB-01→LAB-05). Comportamento em SQLite: idêntico.
+    """
+    import logging
+
     _bootstrap_schema()
+    # Credenciais de serviço (print/relay): roda em QUALQUER dialeto — é
+    # seed de identidade, não migração de schema.
+    _seed_service_credentials_if_needed()
+    backend = engine.url.get_backend_name()
+    if backend != "sqlite":
+        logging.getLogger("gasflow.init_db").debug("init_db.light_migrations.skipped", extra={"backend": backend})
+        return
     try:
         _backup_before_migration()
         _ensure_sqlite_columns()
@@ -699,6 +870,4 @@ def init_db():
         _reorg_cleanup()
         _seed_rbac_if_needed()
     except Exception:  # pragma: no cover — nunca derrubar o boot por migration
-        import logging
-
         logging.getLogger("gasflow.init_db").exception("schema migration leve falhou")

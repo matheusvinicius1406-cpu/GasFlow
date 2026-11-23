@@ -1,0 +1,8 @@
+{
+  "backend/app/presentation/api/core/admin.py": "MISSING_IN_HEAD",
+  "backend/tests/test_persistence_validation.py": "MISSING_IN_HEAD",
+  "backend/tests/test_security.py": "MISSING_IN_HEAD",
+  "backend/tests/test_sync_batch_auth.py": "MISSING_IN_HEAD",
+  "desktop/src/main/config.ts": "MISSING_IN_HEAD",
+  "desktop/tests/config.test.ts": "MISSING_IN_HEAD"
+}

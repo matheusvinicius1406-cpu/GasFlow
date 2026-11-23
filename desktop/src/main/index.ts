@@ -87,14 +87,39 @@ const { printRawBytes } = require("./print-transport");
 let orchestrator = null;
 let printWorker = null;
 // ── Helpers ──────────────────────────────────────────────────────────
+// P0 §8: o Desktop tem dois modos explícitos.
+//   central → cliente do Home Server (HTTPS + PostgreSQL central). NÃO sobe
+//             backend local: um segundo banco (SQLite) na mesma máquina faria
+//             o operador ver dados divergentes do painel web.
+//   local   → comportamento histórico (uvicorn + SQLite no userData).
+// `resolveServer` (app-helpers, testado sem GUI) decide a base URL e se os
+// serviços locais sobem.
+function resolvedServer() {
+    return (0, app_helpers_1.resolveServer)(settings.mode || "local", settings.gasflowApiUrl, settings.centralUrl);
+}
+function runLocalServices() {
+    return resolvedServer().runLocalServices;
+}
 function backendPort() {
     return (0, app_helpers_1.backendPort)(settings.gasflowApiUrl);
 }
 function backendUrl() {
-    return (0, app_helpers_1.backendUrl)(settings.gasflowApiUrl);
+    const resolved = resolvedServer();
+    return resolved.baseUrl || (0, app_helpers_1.backendUrl)(settings.gasflowApiUrl);
 }
 function waBaseUrl() {
     return (0, app_helpers_1.waBaseUrl)(settings.waPort);
+}
+// ── Credenciais de serviço (print/relay) ────────────────────────────
+// Modo local: chave GERADA nesta máquina e registrada pelo backend embutido.
+// Modo central: chave de DISPOSITIVO emitida pelo administrador do Home Server
+// (`deviceServiceKey`) — uma por computador, revogável, com escopo mínimo.
+// NUNCA se envia uma chave global do Home Server para todos os desktops.
+function printCredential() {
+    return runLocalServices() ? (settings.printServiceKey || "") : (settings.deviceServiceKey || "");
+}
+function relayCredential() {
+    return runLocalServices() ? (settings.relayServiceKey || "") : (settings.deviceServiceKey || "");
 }
 function notify(title, body) {
     try {
@@ -134,6 +159,11 @@ function resolvePython() {
 function ensureBackend() {
     if (backend)
         return backend;
+    // Guarda de modo: em modo central não existe backend local, e subir um por
+    // engano criaria o segundo banco que o modo central existe para evitar.
+    if (!runLocalServices()) {
+        throw new Error("Modo central: o backend local não é iniciado (use o Home Server).");
+    }
     const { command, args, cwd } = resolvePython();
     const userData = electron_1.app.getPath("userData");
     const sqliteUrl = (0, app_helpers_1.sqliteDatabaseUrl)(userData);
@@ -149,6 +179,15 @@ function ensureBackend() {
             WHATSAPP_SERVICE_URL: waBaseUrl(),
             WHATSAPP_SERVICE_KEY: settings.waApiKey,
             MARCOS_GAS_API_KEY: settings.waApiKey,
+            // Credenciais de serviço INDEPENDENTES (§2): o print-worker e o
+            // relay não herdam a chave do WhatsApp. O backend registra as
+            // identidades no boot a partir destas envs (fail-closed: ausente
+            // não cria credencial).
+            PRINTER_SERVICE_KEY: settings.printServiceKey || "",
+            RELAY_SERVICE_KEY: settings.relayServiceKey || "",
+            // Tenant registrado nas credenciais de serviço — configuração do
+            // servidor (coerente com relayTenant do modo local).
+            SERVICE_CREDENTIAL_TENANT: settings.relayTenant || "default",
             AI_PROVIDER: "ollama",
             OLLAMA_BASE_URL: settings.ollamaBaseUrl,
             OLLAMA_MODEL: settings.ollamaTextModel,
@@ -230,21 +269,25 @@ function ensureOrchestrator() {
         }
     };
 
-    // Backend (API central + frontend servido). Health: GET /health.
-    orchestrator.register({
-        name: "backend",
-        start: () => ensureBackend().start(),
-        stop: () => ensureBackend().stop(),
-        isHealthy: async () => {
-            try {
-                const res = await fetch(`${backendUrl()}/health`, { signal: AbortSignal.timeout(2000) });
-                return res.ok;
-            } catch {
-                return false;
-            }
-        },
-        onEvent,
-    });
+    // Backend (API + frontend servido). Só existe em modo local: em modo
+    // central o processo é do Home Server, e "reiniciar" aqui não faria
+    // sentido (o app não é dono do processo).
+    if (runLocalServices()) {
+        orchestrator.register({
+            name: "backend",
+            start: () => ensureBackend().start(),
+            stop: () => ensureBackend().stop(),
+            isHealthy: async () => {
+                try {
+                    const res = await fetch(`${backendUrl()}/health`, { signal: AbortSignal.timeout(2000) });
+                    return res.ok;
+                } catch {
+                    return false;
+                }
+            },
+            onEvent,
+        });
+    }
 
     // Serviço WhatsApp (Baileys). Health: GET /api/health.
     orchestrator.register({
@@ -296,8 +339,11 @@ function ensurePrintWorker() {
     if (!printWorker) {
         printWorker = new PrintWorker({
             baseUrl: backendUrl(),
-            // Mesma chave de serviço que o backend recebe no boot (X-GasFlow-Key).
-            serviceKey: settings.waApiKey,
+            // Credencial própria do agente de impressão (escopo printer.agent).
+            // Local = chave da instalação; central = credencial do dispositivo.
+            // Em nenhum dos dois é a chave do WhatsApp: impressão não alcança
+            // o gateway.
+            serviceKey: printCredential(),
             printerName: settings.printerName || "",
             // Anti-duplicata: o backend devolve o job à fila quando o POST do
             // resultado se perde, e o cupom não pode sair duas vezes.
@@ -306,6 +352,11 @@ function ensurePrintWorker() {
                 logger_1.logger.info("print", `${event.type}: ${event.detail}`);
                 if (event.type === "failed") {
                     notify("GasFlow — falha na impressão", event.detail);
+                }
+                else if (event.type === "unauthorized") {
+                    // 401/403 repetido a cada poll não pode virar "sem sinal":
+                    // o operador precisa saber que a credencial foi recusada.
+                    notify("GasFlow — credencial de impressão recusada", event.detail);
                 }
                 else if (event.type === "expired") {
                     // Cupom de dia anterior que não saiu: sem aviso, o pedido fica
@@ -346,6 +397,28 @@ function registerProtectedIpc() {
     electron_1.ipcMain.handle("auth:session-changed", () => {
         // login/logout/change-password: força refetch de permissões.
         ipc_permissions_1.clearPermissionCache();
+        return { ok: true };
+    });
+    // Instalação de credencial de serviço pelo administrador autenticado nesta
+    // janela (rotação/recuperação). A chave vai direto para o cofre DPAPI e
+    // nunca para settings.json/log. O `kind` limita onde ela é gravada:
+    //   device → modo central (impressão + relay deste computador)
+    //   print  → modo local (agente de impressão)
+    //   relay  → modo local (ingestão de localização)
+    (0, ipc_permissions_1.registerProtectedHandler)("settings:setServiceKey", "admin.settings", async (_event, args) => {
+        const { isServiceKey } = require("./service-key");
+        const kind = args?.kind;
+        const key = args?.key;
+        if (!["device", "print", "relay"].includes(kind)) {
+            return { ok: false, error: "tipo de credencial inválido" };
+        }
+        if (!isServiceKey(key)) {
+            return { ok: false, error: "credencial inválida: esperado base64url de 32 bytes" };
+        }
+        const field = kind === "device" ? "deviceServiceKey" : kind === "print" ? "printServiceKey" : "relayServiceKey";
+        settings = { ...settings, [field]: String(key) };
+        (0, config_1.saveSettings)(settings);
+        logger_1.logger.info("settings", `credencial de serviço (${kind}) atualizada (valor não registrado)`);
         return { ok: true };
     });
     // reports:export-pdf (F9) → printToPDF da view atual: os gráficos da
@@ -581,10 +654,45 @@ function createWindow() {
         webPreferences: {
             contextIsolation: true,
             nodeIntegration: false,
+            // §8.3: sandbox explícito. O preload só usa `require("electron")`
+            // (contextBridge/ipcRenderer), que continua disponível sob sandbox —
+            // nenhuma API do Node precisa escapulir para o renderer.
+            sandbox: true,
+            webSecurity: true,
             // Ponte IPC (window.gasflow + window.gasflowUpdater) — dist/preload/index.js.
             preload: path_1.default.join(__dirname, "..", "preload", "index.js"),
         },
     });
+
+    // ── Política de navegação (§8.3) ────────────────────────────────
+    // Antes não havia nenhuma: um link na página (ou conteúdo injetado) podia
+    // navegar a janela principal para qualquer origem e links externos abriam
+    // uma janela Electron nova, sem preload e sem as proteções do app.
+    const isSameOrigin = (target) => {
+        try {
+            return new URL(target).origin === new URL(backendUrl()).origin;
+        }
+        catch {
+            return false;
+        }
+    };
+    // Links externos vão para o navegador do sistema — nunca para uma janela
+    // Electron controlada por conteúdo de terceiros.
+    mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+        if (/^https:\/\//i.test(url))
+            void electron_1.shell.openExternal(url);
+        return { action: "deny" };
+    });
+    // Navegação da janela principal: só a própria origem do backend.
+    mainWindow.webContents.on("will-navigate", (event, url) => {
+        if (!isSameOrigin(url)) {
+            event.preventDefault();
+            logger_1.logger.warn("app", `navegação bloqueada para fora da origem: ${url}`);
+        }
+    });
+    // Permissões de dispositivo: negadas por padrão (o app não usa câmera, mic
+    // nem geolocalização no renderer; o rastreio do entregador é no Mobile).
+    mainWindow.webContents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
     // Logger espelha linhas para o renderer (console de logs da UI).
     logger_1.setRendererSender((channel, payload) => {
         try {
@@ -622,9 +730,22 @@ if (!gotLock) {
 else {
     electron_1.app.on("second-instance", () => mainWindow?.focus());
     electron_1.app.whenReady().then(async () => {
+        const server = resolvedServer();
+        // Modo central mal configurado é fail-closed: sem URL válida não existe
+        // a quem se conectar, e cair para o backend local esconderia o erro
+        // enquanto o operador acharia estar no banco central.
+        if (server.mode === "central" && server.error) {
+            const { dialog } = await Promise.resolve().then(() => __importStar(require("electron")));
+            await dialog.showErrorBox("GasFlow Desktop — modo central", `Configuração inválida do Home Server:\n\n${server.error}\n\n` +
+                "Ajuste `centralUrl` em settings.json (ex.: https://gasflow.exemplo.com) e abra o app novamente.");
+            electron_1.app.quit();
+            return;
+        }
+        logger_1.logger.info("app", `modo ${server.mode} → ${server.baseUrl}`);
         // Plano de serviços decidido uma vez (flags do settings.json) — as
         // decisões puras ficam em app-helpers.planServices (testadas sem GUI).
-        const plan = (0, app_helpers_1.planServices)(settings);
+        // Em modo central, gateway WhatsApp e agente locais não sobem (§8.1).
+        const plan = (0, app_helpers_1.planServicesForMode)(settings, server.runLocalServices);
         // Handlers de settings registrados cedo — o renderer pode chamar a
         // qualquer momento depois do preload.
         registerSettingsIpc();
@@ -640,11 +761,19 @@ else {
             visionModel: settings.ollamaVisionModel,
         });
         try {
-            // F10.3: backend sob orquestração — falha no boot não mata o app;
-            // o health loop continua tentando (a janela mostra o estado).
-            await startOrchestrated("backend");
-            createWindow();
-            logger_1.logger.info("app", `backend pronto em ${backendUrl()} — frontend original servido pelo FastAPI`);
+            if (server.runLocalServices) {
+                // F10.3: backend sob orquestração — falha no boot não mata o app;
+                // o health loop continua tentando (a janela mostra o estado).
+                await startOrchestrated("backend");
+                createWindow();
+                logger_1.logger.info("app", `backend pronto em ${backendUrl()} — frontend original servido pelo FastAPI`);
+            }
+            else {
+                // Modo central: a janela carrega direto o Home Server. Sem
+                // backend local, sem SQLite local, sem watchdog de processo.
+                createWindow();
+                logger_1.logger.info("app", `cliente do Home Server: ${backendUrl()}`);
+            }
         }
         catch (e) {
             logger_1.logger.error("app", `backend não subiu: ${e.message}`);
@@ -670,7 +799,16 @@ else {
         // F10.3: agente também sob orquestração (antes só havia retry no boot).
         void startOrchestrated("agent");
         // F10.7: worker de impressão (pula se desligado nas configurações).
-        if (plan.printer) {
+        // Fail-closed: sem credencial não há como autenticar na fila. No modo
+        // central isso é o esperado até o administrador registrar ESTE
+        // dispositivo — subir o worker sem chave só produziria 401 silencioso.
+        if (plan.printer && !printCredential()) {
+            logger_1.logger.warn("print", server.runLocalServices
+                ? "sem credencial de impressão nesta instalação — worker não iniciado"
+                : "modo central: dispositivo sem credencial registrada — peça ao administrador " +
+                    "POST /admin/service-credentials/devices e instale a chave nas configurações");
+        }
+        else if (plan.printer) {
             void startOrchestrated("printer");
         }
         else {
@@ -693,16 +831,22 @@ else {
         // real. Desligado por padrão (relayEnabled=false no settings.json).
         // A decisão (flag E url) vem do plano de serviços, a mesma testada em
         // app-helpers.planServices.
-        if (plan.relay) {
+        if (plan.relay && !relayCredential()) {
+            logger_1.logger.warn("relay", server.runLocalServices
+                ? "sem credencial de relay nesta instalação — ingestão não iniciada"
+                : "modo central: dispositivo sem credencial registrada — ingestão de posições não iniciada");
+        }
+        else if (plan.relay) {
             // Fix do elo morto (rastreador): posição vinda da rua era entregue
             // ao renderer e descartada — o mapa do operador nunca via o
             // entregador fora da WiFi do depósito. Agora o main process ingere
-            // no backend embutido (auth service-to-service via X-GasFlow-Key,
-            // a mesma settings.waApiKey injetada no backend no boot).
+            // no backend (auth service-to-service via credencial própria do
+            // relay/dispositivo). O tenant NÃO vai no corpo: o servidor o
+            // resolve da credencial.
             const relayIngest = new relay_ingest_1.IngestClient({
                 baseUrl: backendUrl(),
-                serviceKey: settings.waApiKey,
-                tenantId: settings.relayTenant || "default",
+                serviceKey: relayCredential(),
+                tenantId: settings.relayTenant || "",
                 log: (level, scope, message) => logger_1.logger[level](scope, message),
             });
             relayClient = new relay_client_1.RelayClient({

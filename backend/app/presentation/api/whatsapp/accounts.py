@@ -12,7 +12,7 @@ Service Authentication:
 """
 
 import os
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Path
 from pydantic import BaseModel
 from typing import Optional
 from sqlalchemy.orm import Session
@@ -21,7 +21,7 @@ import httpx
 
 from app.domain.security.models import TenantContext
 from app.infrastructure.database.dependencies import get_db
-from app.presentation.dependencies import require_permission
+from app.presentation.dependencies import get_tenant_context, require_permission
 
 
 # As 31 rotas deste router são um PROXY para o serviço WhatsApp. Antes elas
@@ -40,6 +40,53 @@ router = APIRouter(
 
 WHATSAPP_SERVICE_URL = os.getenv("WHATSAPP_SERVICE_URL", "http://localhost:3001")
 WHATSAPP_SERVICE_KEY = os.getenv("MARCOS_GAS_API_KEY", "")
+#: Conta alvo das rotas legadas (`/whatsapp/qr`, `/whatsapp/status`...), que não
+#: recebem `account_id` no path. Mantém o comportamento antigo para o deploy
+#: single-tenant, mas a conta continua tendo de pertencer ao tenant do token.
+WHATSAPP_PRIMARY_ACCOUNT_ID = os.getenv("WHATSAPP_PRIMARY_ACCOUNT_ID", "primary")
+
+
+# ── Escopo de conta por tenant (P0 multiempresa) ──────────
+#
+# Toda rota que aceita `account_id` passava o valor direto para o serviço Node
+# sem nenhuma checagem: um usuário da empresa A lia o QR, enviava mensagem e
+# manipulava a sessão da conta da empresa B (IDOR cross-tenant). A autoridade
+# sobre "de quem é esta conta" é `whatsapp_accounts`; estas dependências são o
+# único caminho de validação das rotas de gateway.
+
+
+def _owned_account_or_404(db: Session, ctx: TenantContext, account_id: str) -> None:
+    """Recusa conta inexistente, revogada ou de outro tenant.
+
+    404 (e não 403) de propósito: 403 confirmaria a existência da conta de
+    outra empresa; 404 não distingue "não existe" de "não é sua".
+    """
+    from app.infrastructure.repositories.whatsapp_account_repository import (
+        SQLAlchemyWhatsAppAccountRepository,
+    )
+
+    account = SQLAlchemyWhatsAppAccountRepository(db).find_by_account_id(account_id)
+    if account is None or not account.is_active or not account.owns(ctx.tenant_id):
+        raise HTTPException(status_code=404, detail="Conta WhatsApp não encontrada.")
+
+
+def require_owned_account(
+    account_id: str = Path(...),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
+) -> str:
+    """Dependência: valida que `{account_id}` pertence ao tenant do token."""
+    _owned_account_or_404(db, ctx, account_id)
+    return account_id
+
+
+def require_owned_default_account(
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
+) -> str:
+    """Dependência das rotas legadas que operam na conta primária."""
+    _owned_account_or_404(db, ctx, WHATSAPP_PRIMARY_ACCOUNT_ID)
+    return WHATSAPP_PRIMARY_ACCOUNT_ID
 
 
 # ── Helpers ───────────────────────────────────────────────
@@ -133,43 +180,58 @@ class WhatsAppCampaignCreateRequest(BaseModel):
 
 
 @router.get("/accounts")
-async def list_accounts():
-    """List all WhatsApp accounts with status."""
-    return await _proxy_get("/whatsapp/accounts")
+async def list_accounts(
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """Lista as contas WhatsApp **do tenant do token**.
+
+    O serviço Node não conhece tenants: devolve todas as sessões que ele
+    gerencia. O filtro é aplicado aqui, contra `whatsapp_accounts`, que é a
+    autoridade de quem é dono de cada conta.
+    """
+    from app.infrastructure.repositories.whatsapp_account_repository import (
+        SQLAlchemyWhatsAppAccountRepository,
+    )
+
+    data = await _proxy_get("/whatsapp/accounts")
+    owned = set(SQLAlchemyWhatsAppAccountRepository(db).account_ids_for_tenant(ctx.tenant_id))
+    accounts = [a for a in (data.get("accounts") or []) if isinstance(a, dict) and a.get("id") in owned]
+    return {"accounts": accounts, "total": len(accounts)}
 
 
 @router.get("/accounts/{account_id}")
-async def get_account(account_id: str):
+async def get_account(account_id: str = Depends(require_owned_account)):
     """Get single account status."""
     return await _proxy_get(f"/whatsapp/accounts/{account_id}")
 
 
 @router.post("/accounts/{account_id}/start")
-async def start_account(account_id: str):
+async def start_account(account_id: str = Depends(require_owned_account)):
     """Start a specific WhatsApp account."""
     return await _proxy_post(f"/whatsapp/accounts/{account_id}/start")
 
 
 @router.post("/accounts/{account_id}/stop")
-async def stop_account(account_id: str):
+async def stop_account(account_id: str = Depends(require_owned_account)):
     """Stop a specific WhatsApp account."""
     return await _proxy_post(f"/whatsapp/accounts/{account_id}/stop")
 
 
 @router.post("/accounts/{account_id}/logout")
-async def logout_account(account_id: str):
+async def logout_account(account_id: str = Depends(require_owned_account)):
     """Logout a specific WhatsApp account."""
     return await _proxy_post(f"/whatsapp/accounts/{account_id}/logout")
 
 
 @router.get("/accounts/{account_id}/qr")
-async def get_account_qr(account_id: str):
+async def get_account_qr(account_id: str = Depends(require_owned_account)):
     """Get QR code for a specific account."""
     return await _proxy_get(f"/whatsapp/accounts/{account_id}/qr")
 
 
 @router.get("/accounts/{account_id}/health")
-async def account_health(account_id: str):
+async def account_health(account_id: str = Depends(require_owned_account)):
     """Health check for a specific account."""
     return await _proxy_get(f"/whatsapp/accounts/{account_id}/health")
 
@@ -192,8 +254,8 @@ class WhatsAppSendMessageRequest(BaseModel):
 
 @router.post("/accounts/{account_id}/messages")
 async def send_message(
-    account_id: str,
     data: WhatsAppSendMessageRequest,
+    account_id: str = Depends(require_owned_account),
     db: Session = Depends(get_db),
     _ctx: TenantContext = Depends(require_permission("whatsapp.send")),
 ):
@@ -257,7 +319,7 @@ async def send_message(
 
 
 @router.get("/accounts/{account_id}/messages")
-async def list_messages(account_id: str, limit: int = 50, offset: int = 0):
+async def list_messages(account_id: str = Depends(require_owned_account), limit: int = 50, offset: int = 0):
     """List sent messages for an account."""
     return await _proxy_get(f"/whatsapp/accounts/{account_id}/messages?limit={limit}&offset={offset}")
 
@@ -266,28 +328,33 @@ async def list_messages(account_id: str, limit: int = 50, offset: int = 0):
 # ═══════════════════════════════════════════════════════════
 
 
+# Rotas legadas: operam sempre na conta primária do deploy. A dependência
+# garante que essa conta pertence ao tenant do token — um segundo tenant não
+# pode usar o caminho legado para alcançar a conta do primeiro.
+
+
 @router.get("/status")
-async def get_status():
+async def get_status(_account: str = Depends(require_owned_default_account)):
     return await _proxy_get("/whatsapp/status")
 
 
 @router.get("/health")
-async def health_check():
+async def health_check(_account: str = Depends(require_owned_default_account)):
     return await _proxy_get("/whatsapp/health")
 
 
 @router.get("/qr")
-async def get_qr_code():
+async def get_qr_code(_account: str = Depends(require_owned_default_account)):
     return await _proxy_get("/whatsapp/qr")
 
 
 @router.post("/start")
-async def start_session():
+async def start_session(_account: str = Depends(require_owned_default_account)):
     return await _proxy_post("/whatsapp/start")
 
 
 @router.post("/logout")
-async def logout_session():
+async def logout_session(_account: str = Depends(require_owned_default_account)):
     return await _proxy_post("/whatsapp/logout")
 
 
@@ -299,7 +366,10 @@ async def logout_session():
 
 
 @router.post("/crm-sync")
-async def trigger_crm_sync(account_id: str = "primary"):
+async def trigger_crm_sync(
+    account_id: str = Depends(require_owned_default_account),
+    _ctx: TenantContext = Depends(require_permission("whatsapp.send")),
+):
     """Dispara o push de contatos (Node → POST /clients/contacts/sync-batch).
 
     O serviço WhatsApp coleta os contatos 1:1 da conta e envia ao CRM em
@@ -420,8 +490,8 @@ class WhatsAppCustomerStatusRequest(BaseModel):
 
 @router.post("/accounts/{account_id}/media")
 async def send_media(
-    account_id: str,
     payload: dict,
+    account_id: str = Depends(require_owned_account),
     _ctx: TenantContext = Depends(require_permission("whatsapp.send")),
 ):
     """Proxy: envio de mídia (data+mimetype base64 ou mediaPath)."""

@@ -8,6 +8,8 @@
  * Módulo puro com override injetável — testável via node --test.
  */
 
+import { APP_VERSION } from "../generated/version.ts";
+
 export interface ConnectionConfig {
   lanBaseUrl: string;
   cloudBaseUrl: string;
@@ -15,7 +17,12 @@ export interface ConnectionConfig {
 }
 
 export const DEFAULT_CONNECTION_CONFIG: ConnectionConfig = {
-  // Host machine a partir do emulador Android (10.0.2.2 = loopback do host)
+  // Default EXCLUSIVO de emulador Android (10.0.2.2 = loopback do host,
+  // :8000 = backend direto). Em servidor real o operador digita a URL do
+  // Home Server na tela de login (http://IP_DO_SERVIDOR, porta 80 — o nginx
+  // expõe /auth/*, /driver/* e /ws; o backend :8000 NÃO é publicado).
+  // Essa URL fica persistida no Keystore (serverConfig.ts) e não é
+  // sobrescrita por atualização do app.
   lanBaseUrl: "http://10.0.2.2:8000",
   cloudBaseUrl: "",
   relayToken: "",
@@ -45,10 +52,14 @@ export function getConnectionTargets(): {
 }
 
 /**
- * Retorna a versao atual do app (do build.gradle via React NativeDeviceInfo ou fallback).
- * No Android real, estoaria em buildConfig; para MVP, hardcoded + override possivel.
+ * Versao atual do app.
+ *
+ * Fonte unica: `mobile/version.json`, sincronizada para
+ * `src/generated/version.ts` por `npm run version:sync`. O Gradle le o mesmo
+ * JSON no build, entao `versionName` exibido e `versionName` do APK nao
+ * divergem. `setAppVersion` continua existindo apenas como override de teste.
  */
-let _appVersion = "1.2.1";
+let _appVersion: string = APP_VERSION.versionName;
 export function getCurrentAppVersion(): string {
   return _appVersion;
 }

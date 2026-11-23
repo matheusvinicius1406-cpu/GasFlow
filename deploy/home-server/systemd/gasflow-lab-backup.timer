@@ -1,0 +1,11 @@
+[Unit]
+Description=Backup diario do GasFlow LAB (03:15, recupera execucao perdida)
+
+[Timer]
+OnCalendar=*-*-* 03:15:00
+Persistent=true
+RandomizedDelaySec=120
+Unit=gasflow-lab-backup.service
+
+[Install]
+WantedBy=timers.target

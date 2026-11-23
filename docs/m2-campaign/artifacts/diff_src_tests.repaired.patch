@@ -1,0 +1,641 @@
+﻿diff --git a/backend/app/application/security/auth_service.py b/backend/app/application/security/auth_service.py
+index 140aaed..3c936fe 100644
+--- a/backend/app/application/security/auth_service.py
++++ b/backend/app/application/security/auth_service.py
+@@ -111,6 +111,14 @@ class AuthService:
+ 
+         # Default roles
+         for sys_role in SystemRole:
++            if sys_role is SystemRole.SERVICE:
++                # `SERVICE` NÃO é role de usuário: é identidade interna de
++                # máquina-para-máquina, criada por request em
++                # `TenantContext(role=SERVICE, permissions=set())`.
++                # Persisti-la viola a invariante do enum ("não é persistida
++                # em `auth_roles`") e diverge do catálogo `ROLE_MATRIX`, que é
++                # a fonte da verdade do seed. Ver `rbac_seed.ROLE_MATRIX`.
++                continue
+             role = Role(
+                 name=sys_role.value,
+                 system_role=sys_role,
+@@ -164,6 +172,8 @@ class AuthService:
+ 
+         # Persist default roles
+         for sys_role in SystemRole:
++            if sys_role is SystemRole.SERVICE:
++                continue  # identidade de request, nunca em `auth_roles`
+             if not role_repo.get_by_name(sys_role.value):
+                 role_repo.create(
+                     role_id=str(uuid.uuid4()),
+@@ -751,6 +761,14 @@ class AuthService:
+             role = role_repo.get_by_name(role_name)
+             if not role:
+                 return {"success": False, "error": f"Role '{role_name}' not found"}
++            if role.system_role == SystemRole.SERVICE.value:
++                # `SERVICE` é identidade interna de máquina-para-máquina, não
++                # papel de usuário (invariante do enum). Uma linha legada em
++                # `auth_roles` não pode virar atribuição por `/auth/users`.
++                return {
++                    "success": False,
++                    "error": "SERVICE is an internal identity and cannot be assigned to users",
++                }
+             import uuid
+ 
+             from sqlalchemy.exc import IntegrityError
+@@ -779,6 +797,13 @@ class AuthService:
+             role = next((r for r in self._roles.values() if r.name == role_name), None)
+             if not role:
+                 return {"success": False, "error": f"Role '{role_name}' not found"}
++            if role.system_role is SystemRole.SERVICE:
++                # Mesma invariante do caminho de banco: SERVICE nunca é papel
++                # de usuário — só existe no `TenantContext` de request.
++                return {
++                    "success": False,
++                    "error": "SERVICE is an internal identity and cannot be assigned to users",
++                }
+             user = User(
+                 username=username,
+                 email=email,
+diff --git a/backend/app/presentation/api/core/admin.py b/backend/app/presentation/api/core/admin.py
+index 22b25a3..e111666 100644
+--- a/backend/app/presentation/api/core/admin.py
++++ b/backend/app/presentation/api/core/admin.py
+@@ -120,9 +120,19 @@ def _reject_global_role(role) -> None:
+     `SYSTEM` concede admin.* e ainda o cartão de administrador global de
+     `_is_global_admin` — atribuído aqui, um admin de empresa nomearia um
+     administrador de todas as empresas.
++
++    `SERVICE` (P0 multiempresa) também é recusado aqui: é identidade interna de
++    máquina-para-máquina, sem linha em `auth_roles` (invariante do enum
++    `SystemRole.SERVICE`). A guarda vale mesmo se uma instalação legada tiver a
++    linha — criada pelo loop de defaults anterior a esta correção — para que
++    ninguém consiga associar um usuário a uma identidade de serviço.
+     """
+-    if role is not None and role.system_role == SystemRole.SYSTEM.value:
++    if role is None:
++        return
++    if role.system_role == SystemRole.SYSTEM.value:
+         raise HTTPException(status_code=400, detail="SYSTEM role cannot be assigned from tenant admin")
++    if role.system_role == SystemRole.SERVICE.value:
++        raise HTTPException(status_code=400, detail="SERVICE is an internal identity and cannot be assigned to users")
+ 
+ 
+ def _ensure_unique_username(db, user_id: Optional[str], username: str) -> None:
+@@ -734,6 +744,11 @@ async def update_role_permissions(
+         role = db.query(AuthRoleModel).filter(AuthRoleModel.id == role_id).first()
+         if not role:
+             raise HTTPException(status_code=404, detail="Role not found")
++        if role.system_role == SystemRole.SERVICE.value:
++            # `SERVICE` nunca carrega permissões (identidade de request com
++            # permissions=set()); uma linha legada não pode virar role de
++            # usuário por este caminho.
++            raise HTTPException(status_code=400, detail="SERVICE role cannot receive permissions")
+         before = {"name": role.name, "permissions": list(role.permissions or [])}
+ 
+         # Valida códigos contra o catálogo (desconhecido = 400).
+diff --git a/backend/tests/test_persistence_validation.py b/backend/tests/test_persistence_validation.py
+index 2ce162e..bbc2468 100644
+--- a/backend/tests/test_persistence_validation.py
++++ b/backend/tests/test_persistence_validation.py
+@@ -174,15 +174,72 @@ class TestIdempotencyPersistence:
+         assert count == 1
+ 
+     def test_idempotency_tenant_isolation(self, db):
+-        """Tenant A and B can have same key independently (if scoped)."""
++        """A chave de idempotência é escopada por TENANT (contrato P1 §12).
++
++        O teste anterior exigia unicidade GLOBAL em `key` (contrato da época).
++        O contrato real — confirmado no modelo (`uq_idempotency_tenant_key`),
++        na migração `e5a7c9d1f3b6` e nos chamadores (`driver_api` passa
++        `tenant_id`) — é `(tenant_id, key)`:
++
++        - mesmo tenant + mesma chave → replay (não duplica);
++        - tenants diferentes + mesma chave → escopos independentes (a chave de
++          A não bloqueia nem expõe a operação de B);
++        - o resultado registrado de A nunca é servido para B.
++        """
+         repo_a = SQLAlchemyIdempotencyRepository(db)
+-        repo_a.record("shared-key", tenant_id="tenant-a")
++        repo_a.record("shared-key", tenant_id="tenant-a", result_json={"origem": "A"})
++
++        # Mesmo tenant: existe no próprio escopo (replay).
++        assert repo_a.exists("shared-key", tenant_id="tenant-a") is True
+ 
+         repo_b = SQLAlchemyIdempotencyRepository(db)
+-        # If key is globally unique, B sees A's key
+-        assert repo_b.exists("shared-key")
+-        # Note: current implementation uses global key uniqueness.
+-        # If per-tenant is needed, the schema must change.
++        # Outro tenant: NÃO vê a chave da empresa A (nada de replay indevido).
++        assert repo_b.exists("shared-key", tenant_id="tenant-b") is False, (
++            "VAZAMENTO: a chave da empresa A apareceu no escopo da empresa B"
++        )
++        # Chamador legado sem tenant cai em `default` — também não enxerga A.
++        assert repo_b.exists("shared-key") is False
++
++        # E B consegue registrar a MESMA chave no próprio escopo.
++        repo_b.record("shared-key", tenant_id="tenant-b")
++        assert repo_b.exists("shared-key", tenant_id="tenant-b") is True
++
++        # Duas linhas com a mesma chave (uma por tenant) — unicidade é composta.
++        rows = (
++            db.query(IdempotencyKeyRecord)
++            .filter(IdempotencyKeyRecord.key == "shared-key")
++            .all()
++        )
++        assert {r.tenant_id for r in rows} == {"tenant-a", "tenant-b"}
++
++        # Resultado de A não vaza para o escopo de B.
++        assert repo_b.get_result("shared-key", tenant_id="tenant-a") == {"origem": "A"}  # mesmo pedido, outro escopo
++        assert repo_a.get_result("shared-key", tenant_id="tenant-b") is None
++
++    def test_db_constraint_rejects_duplicate_tenant_key(self, db):
++        """A proteção é no NÍVEL DA PERSISTÊNCIA, não só checagem prévia.
++
++        Duas requisições simultâneas com a mesma chave no mesmo tenant: a
++        segunda INSERT viola `uq_idempotency_tenant_key` (IntegrityError) —
++        mesmo que ambas passem pela checagem `exists()` antes.
++        """
++        from sqlalchemy.exc import IntegrityError
++
++        repo = SQLAlchemyIdempotencyRepository(db)
++        repo.record("race-key", tenant_id="tenant-a")
++
++        # Mesmo (tenant, key) — o banco recusa, não a aplicação.
++        db.add(IdempotencyKeyRecord(key="race-key", tenant_id="tenant-a"))
++        with pytest.raises(IntegrityError):
++            db.commit()
++        db.rollback()
++
++        # Mesma chave em OUTRO tenant continua válida (unicidade composta).
++        db.add(IdempotencyKeyRecord(key="race-key", tenant_id="tenant-b"))
++        db.commit()
++        repo2 = SQLAlchemyIdempotencyRepository(db)
++        assert repo2.exists("race-key", tenant_id="tenant-a") is True
++        assert repo2.exists("race-key", tenant_id="tenant-b") is True
+ 
+ 
+ # ═══════════════════════════════════════════════════════════
+@@ -297,17 +354,26 @@ class TestIdempotencyConcurrency:
+     def test_postgres_would_handle_true_concurrency(self, db):
+         """Documentation: SQLite doesn't support true concurrent writes.
+ 
+-        In production (PostgreSQL), UNIQUE constraint on 'key' column
+-        ensures exactly one insert wins in a race condition.
+-        This test validates the constraint exists in the schema.
++        In production (PostgreSQL), the UNIQUE constraint on
++        **(tenant_id, key)** ensures exactly one insert wins in a race
++        condition. This test validates the constraint exists in the schema
++        with the COMPOSITE columns — a unicidade global em `key` quebraria o
++        isolamento entre empresas.
+         """
+         from app.infrastructure.repositories.delivery_persistence_model import IdempotencyKeyRecord
+ 
+-        # Verify unique constraint exists
+         table = IdempotencyKeyRecord.__table__
+         unique_constraints = [c for c in table.constraints if hasattr(c, "columns")]
+         assert len(unique_constraints) > 0, "IdempotencyKeyRecord must have unique constraint"
+ 
++        column_sets = {tuple(sorted(c.columns.keys())) for c in unique_constraints}
++        assert ("key", "tenant_id") in column_sets, (
++            f"unicidade não é (tenant_id, key): {column_sets}"
++        )
++        assert ("key",) not in column_sets, (
++            "unicidade GLOBAL em `key` voltou — interferência entre empresas"
++        )
++
+ 
+ # ═══════════════════════════════════════════════════════════
+ # 5. CLEANUP TEST
+diff --git a/backend/tests/test_security.py b/backend/tests/test_security.py
+index 61241e5..9388cbf 100644
+--- a/backend/tests/test_security.py
++++ b/backend/tests/test_security.py
+@@ -325,8 +325,24 @@ class TestRBAC:
+         assert not ctx.has_permission("admin.*")
+ 
+     def test_roles_list(self, auth_service):
++        """Lista as roles ATRIBUÍVEIS — `SERVICE` não é role de usuário.
++
++        Invariante (enum `SystemRole.SERVICE`): identidade de request, sem
++        linha em `auth_roles`. O catálogo `ROLE_MATRIX` é a fonte da verdade;
++        este teste impede que a persistência padrão volte a divergir dele.
++        """
++        from app.infrastructure.database.rbac_seed import ROLE_MATRIX
++
+         roles = auth_service.get_roles()
+-        assert len(roles) == len(SystemRole)
++        names = {r.name for r in roles}
++        assignable = {sr.value for sr in SystemRole if sr is not SystemRole.SERVICE}
++
++        assert names == assignable, (
++            f"roles persistidas divergem do enum atribuível: "
++            f"faltam={assignable - names} sobram={names - assignable}"
++        )
++        assert "SERVICE" not in names, "SERVICE foi persistida como role de usuário"
++        assert names == set(ROLE_MATRIX), "enum atribuível diverge do catálogo ROLE_MATRIX"
+ 
+     def test_has_any_permission(self, auth_service):
+         ctx = auth_service.get_user_context("admin-001")
+diff --git a/backend/tests/test_sync_batch_auth.py b/backend/tests/test_sync_batch_auth.py
+index d7c8afe..f9527a3 100644
+--- a/backend/tests/test_sync_batch_auth.py
++++ b/backend/tests/test_sync_batch_auth.py
+@@ -1,20 +1,40 @@
+ """
+ sync-batch Auth Matrix — endpoint de máquina-para-máquina.
+ 
+-POST /whatsapp/contacts/sync-batch deve:
+-- aceitar SOMENTE a chave de serviço (X-GasFlow-Key igual a
+-  WHATSAPP_SERVICE_KEY/MARCOS_GAS_API_KEY do backend);
+-- rejeitar JWT válido de usuário (sem fallback Bearer) — um token vazado
+-  não pode sobrescrever o CRM em lote;
+-- rejeitar requisições anônimas;
+-- ficar indisponível (fail-closed) quando a chave não está configurada.
++Contrato ATUAL (desde `084e0e7`, isolamento multiempresa do gateway):
++
++- `POST /whatsapp/contacts/sync-batch` aceita SOMENTE `X-GasFlow-Account` +
++  `X-GasFlow-Key` válidos juntos, resolvidos em `whatsapp_accounts`;
++- o tenant vem DA LINHA da conta — nunca do corpo nem de uma chave global;
++- rejeita JWT de usuário (sem fallback Bearer): um token vazado não pode
++  sobrescrever o CRM em massa;
++- rejeita credencial incompleta, desconhecida, errada, de outra conta e conta
++  revogada (fail-closed);
++- a chave global legada (`settings.whatsapp_service_key`) NÃO autentica mais —
++  restaurá-la abriria o vetor que o `084e0e7` fechou.
++
++O teste antigo ainda mandava só `X-GasFlow-Key` com a chave global (contrato
++pré-conta) e por isso recebia 401. As fixtures agora REGISTRAM a credencial que
++o cliente apresenta — sem mock permissivo: a autenticação exercita o caminho
++real `require_whatsapp_service` → `resolve_credential`.
++
++Isolamento de tenant entre contas é coberto em
++`tests/test_whatsapp_tenant_isolation.py` (contato de B invisível para A);
++aqui ficam a matriz de autenticação e os casos de `last_interaction_at`.
+ """
+ 
+ import pytest
+ from fastapi.testclient import TestClient
+ 
+ from app.main import app
+-from app.core.config import settings
++
++# Contas de teste — chaves fixas do módulo (não são segredos reais).
++ACC_A = "sync_acc_a"
++KEY_A = "chave-sync-conta-a"
++ACC_B = "sync_acc_b"
++KEY_B = "chave-sync-conta-b"
++ACC_REVOKED = "sync_acc_revoked"
++KEY_REVOKED = "chave-sync-conta-revogada"
+ 
+ 
+ @pytest.fixture(scope="module")
+@@ -30,41 +50,128 @@ def admin_token(client):
+     return res.json()["token"]
+ 
+ 
+-def _post(client, headers):
++@pytest.fixture(scope="module")
++def accounts():
++    """Registra as contas (e suas credenciais) que os testes vão apresentar.
++
++    Tenant distinto por conta: uma credencial da conta B nunca resolve a
++    conta A, mesmo que o chamador declare a conta A no header.
++    """
++    from app.infrastructure.database.connection import SessionLocal
++    from app.infrastructure.repositories.whatsapp_account_repository import (
++        SQLAlchemyWhatsAppAccountRepository,
++    )
++
++    db = SessionLocal()
++    try:
++        repo = SQLAlchemyWhatsAppAccountRepository(db)
++        for account_id, tenant_id, key in (
++            (ACC_A, "sync_tenant_a", KEY_A),
++            (ACC_B, "sync_tenant_b", KEY_B),
++            (ACC_REVOKED, "sync_tenant_a", KEY_REVOKED),
++        ):
++            if repo.find_by_account_id(account_id) is None:
++                repo.register(account_id=account_id, tenant_id=tenant_id, service_key=key)
++            else:
++                repo.rotate_key(account_id, new_key=key)
++        # Revogação com efeito imediato (fixture faz a revogação em si).
++        repo.revoke(ACC_REVOKED)
++        yield True
++    finally:
++        db.close()
++
++
++def _post(client, headers, contacts=None):
+     return client.post(
+         "/whatsapp/contacts/sync-batch",
+-        json={"contacts": [{"telefone": "11999999999", "nome": "Teste"}]},
++        json={"contacts": contacts or [{"telefone": "11999999999", "nome": "Teste"}]},
+         headers=headers,
+     )
+ 
+ 
++def _svc(account_id, key):
++    return {"X-GasFlow-Account": account_id, "X-GasFlow-Key": key}
++
++
+ class TestSyncBatchAuthMatrix:
+-    def test_service_key_accepted(self, client, monkeypatch):
+-        monkeypatch.setattr(settings, "whatsapp_service_key", "secret-key-123")
+-        res = _post(client, {"X-GasFlow-Key": "secret-key-123"})
+-        assert res.status_code == 200
++    def test_valid_account_credential_accepted(self, client, accounts):
++        """Credencial válida da conta + tenant correto → 200."""
++        res = _post(client, _svc(ACC_A, KEY_A))
++        assert res.status_code == 200, res.text
+         body = res.json()
+         assert body["total"] == 1
++        assert body["errors"] == 0
+         assert body["results"][0]["action"] in ("created", "updated", "unchanged")
+ 
+-    def test_wrong_key_rejected(self, client, monkeypatch):
+-        monkeypatch.setattr(settings, "whatsapp_service_key", "secret-key-123")
+-        res = _post(client, {"X-GasFlow-Key": "wrong-key"})
++    def test_wrong_key_rejected(self, client, accounts):
++        res = _post(client, _svc(ACC_A, "wrong-key"))
+         assert res.status_code == 401
+ 
+-    def test_valid_jwt_rejected(self, client, admin_token):
+-        """JWT de usuário NÃO substitui a chave de serviço (sem fallback)."""
+-        res = _post(client, {"Authorization": f"Bearer {admin_token}"})
++    def test_missing_account_header_rejected(self, client, accounts):
++        """Tenant ausente/conta ausente: recusa explícita, nunca degrada."""
++        res = _post(client, {"X-GasFlow-Key": KEY_A})
+         assert res.status_code == 401
+ 
+-    def test_anonymous_rejected(self, client):
++    def test_missing_key_header_rejected(self, client, accounts):
++        res = _post(client, {"X-GasFlow-Account": ACC_A})
++        assert res.status_code == 401
++
++    def test_anonymous_rejected(self, client, accounts):
+         res = _post(client, {})
+         assert res.status_code == 401
+ 
+-    def test_unconfigured_key_fails_closed(self, client, monkeypatch):
+-        """Sem chave no backend, o endpoint fica indisponível — nunca aberto."""
+-        monkeypatch.setattr(settings, "whatsapp_service_key", "")
+-        res = _post(client, {"X-GasFlow-Key": "anything"})
++    def test_valid_jwt_rejected(self, client, admin_token, accounts):
++        """JWT de usuário NÃO substitui a credencial de serviço (sem fallback)."""
++        res = _post(client, {"Authorization": f"Bearer {admin_token}"})
++        assert res.status_code == 401
++
++    def test_unknown_account_fails_closed(self, client, accounts):
++        """Conta inexistente → 401 (fail-closed, sem criar identidade)."""
++        res = _post(client, _svc("sync_acc_inexistente", KEY_A))
++        assert res.status_code == 401
++
++    def test_credential_of_another_tenant_rejected(self, client, accounts):
++        """Credencial da conta B apresentada para a conta A → 401.
++
++        É o caso de "credencial de outro tenant": o servidor resolve a conta
++        PELA credencial, então declarar `X-GasFlow-Account: A` com a chave de B
++        não autentica nada (e o tenant nunca vem do corpo).
++        """
++        res = _post(client, _svc(ACC_A, KEY_B))
++        assert res.status_code == 401
++
++    def test_revoked_account_rejected(self, client, accounts):
++        """Conta revogada → 401 com efeito imediato."""
++        res = _post(client, _svc(ACC_REVOKED, KEY_REVOKED))
++        assert res.status_code == 401
++
++    def test_service_credential_cannot_authenticate_sync_batch(
++        self, client, accounts
++    ):
++        """Credencial de serviço de OUTRO escopo (impressão) não passa aqui.
++
++        O sync-batch é do gateway (conta WhatsApp); `service_credentials` com
++        escopo `printer.agent` não tem `X-GasFlow-Account` → 401 (identidade
++        errada, sem fallback).
++        """
++        from tests.service_credentials_helper import ensure_service_credential
++
++        printer_key = "sync-batch-printer-probe-key"
++        ensure_service_credential("sync-batch-printer", printer_key, ["printer.agent"])
++        res = _post(client, {"X-GasFlow-Key": printer_key})
++        assert res.status_code == 401
++
++    def test_legacy_global_key_does_not_authenticate(self, client, monkeypatch, accounts):
++        """A chave global legada (`WHATSAPP_SERVICE_KEY`) NÃO autentica mais.
++
++        Regressão do contrato pré-`084e0e7`: qualquer teste/instalação que
++        ainda dependa da chave global recebe 401 em vez de gravar no tenant
++        `default`.
++        """
++        from app.core.config import settings
++
++        monkeypatch.setattr(settings, "whatsapp_service_key", "secret-key-123")
++        res = _post(client, {"X-GasFlow-Key": "secret-key-123"})
+         assert res.status_code == 401
+ 
+ 
+@@ -75,61 +182,52 @@ class TestSyncBatchLastInteraction:
+     TypeError — o contato era descartado do lote em silêncio (errors:1).
+     """
+ 
+-    def test_iso_timestamp_is_parsed_and_syncs(self, client, monkeypatch):
+-        monkeypatch.setattr(settings, "whatsapp_service_key", "secret-key-123")
+-        res = client.post(
+-            "/whatsapp/contacts/sync-batch",
+-            json={
+-                "contacts": [
+-                    {
+-                        "telefone": "11990000001",
+-                        "nome": "Com Timestamp",
+-                        "last_interaction_at": "2026-09-05T10:00:00",
+-                    }
+-                ]
+-            },
+-            headers={"X-GasFlow-Key": "secret-key-123"},
++    def test_iso_timestamp_is_parsed_and_syncs(self, client, accounts):
++        res = _post(
++            client,
++            _svc(ACC_A, KEY_A),
++            [
++                {
++                    "telefone": "11990000001",
++                    "nome": "Com Timestamp",
++                    "last_interaction_at": "2026-09-05T10:00:00",
++                }
++            ],
+         )
+-        assert res.status_code == 200
++        assert res.status_code == 200, res.text
+         body = res.json()
+         assert body["errors"] == 0
+         assert body["results"][0]["action"] in ("created", "updated", "unchanged")
+ 
+-    def test_tz_aware_timestamp_is_accepted(self, client, monkeypatch):
+-        monkeypatch.setattr(settings, "whatsapp_service_key", "secret-key-123")
+-        res = client.post(
+-            "/whatsapp/contacts/sync-batch",
+-            json={
+-                "contacts": [
+-                    {
+-                        "telefone": "11990000002",
+-                        "nome": "Com TZ",
+-                        "last_interaction_at": "2026-09-05T10:00:00Z",
+-                    }
+-                ]
+-            },
+-            headers={"X-GasFlow-Key": "secret-key-123"},
++    def test_tz_aware_timestamp_is_accepted(self, client, accounts):
++        res = _post(
++            client,
++            _svc(ACC_A, KEY_A),
++            [
++                {
++                    "telefone": "11990000002",
++                    "nome": "Com TZ",
++                    "last_interaction_at": "2026-09-05T10:00:00Z",
++                }
++            ],
+         )
+-        assert res.status_code == 200
++        assert res.status_code == 200, res.text
+         assert res.json()["errors"] == 0
+ 
+-    def test_malformed_timestamp_dropped_but_contact_syncs(self, client, monkeypatch):
++    def test_malformed_timestamp_dropped_but_contact_syncs(self, client, accounts):
+         """Valor inválido é descartado (sem 422, sem erro no item)."""
+-        monkeypatch.setattr(settings, "whatsapp_service_key", "secret-key-123")
+-        res = client.post(
+-            "/whatsapp/contacts/sync-batch",
+-            json={
+-                "contacts": [
+-                    {
+-                        "telefone": "11990000003",
+-                        "nome": "Timestamp Ruim",
+-                        "last_interaction_at": "not-a-date",
+-                    }
+-                ]
+-            },
+-            headers={"X-GasFlow-Key": "secret-key-123"},
++        res = _post(
++            client,
++            _svc(ACC_A, KEY_A),
++            [
++                {
++                    "telefone": "11990000003",
++                    "nome": "Timestamp Ruim",
++                    "last_interaction_at": "not-a-date",
++                }
++            ],
+         )
+-        assert res.status_code == 200
++        assert res.status_code == 200, res.text
+         body = res.json()
+         assert body["errors"] == 0
+         assert body["results"][0]["action"] in ("created", "updated", "unchanged")
+diff --git a/desktop/src/main/config.ts b/desktop/src/main/config.ts
+index 1ed094f..a58efa5 100644
+--- a/desktop/src/main/config.ts
++++ b/desktop/src/main/config.ts
+@@ -1,5 +1,6 @@
+ import { app, safeStorage } from "electron";
+ import fs from "node:fs";
++import { randomBytes } from "node:crypto";
+ import path from "node:path";
+ 
+ import {
+@@ -98,11 +99,26 @@ const DEFAULTS: Settings = {
+ };
+ 
+ /**
+- * Chaves legadas (WhatsApp/admin) — formato antigo, mantido por compatibilidade.
+- * Credenciais de SERVIÇO usam `generateServiceKey()` (node:crypto), não isto.
++ * Chaves legadas (WhatsApp/admin) — formato `prefix-` + sufixo, mantido por
++ * compatibilidade com instalações existentes.
++ *
++ * Estes campos SÃO segredos de autenticação: `waApiKey` vira
++ * `WHATSAPP_SERVICE_KEY`/`MARCOS_GAS_API_KEY` (Bearer do gateway) e
++ * `backendAdminPassword` vira `ADMIN_PASSWORD` (login admin). A geração
++ * anterior usava `Math.random()` + `Date.now()` — PRNG não criptográfico de
++ * ~52 bits com sufixo previsível. Agora é o CSPRNG do SO
++ * (`node:crypto.randomBytes(32)` = 256 bits), mesmo padrão de `service-key.ts`.
++ *
++ * Hex (e não base64url) mantém o sufixo em `[0-9a-z]` — o contrato legado
++ * `prefix-<base36>` — e evita `-`/`_` que confundiriam qualquer split por
++ * prefixo. Chaves já persistidas NÃO são regeradas (`loadSettings` só gera
++ * quando o campo está vazio): nada é rotacionado implicitamente.
++ *
++ * Credenciais de SERVIÇO novas usam `generateServiceKey()` (node:crypto), não
++ * isto.
+  */
+-function generateKey(prefix: string): string {
+-    return `${prefix}-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
++export function generateKey(prefix: string): string {
++    return `${prefix}-${randomBytes(32).toString("hex")}`;
+ }
+ 
+ function settingsPath(): string {
+diff --git a/desktop/tests/config.test.ts b/desktop/tests/config.test.ts
+index 204493c..b15fb8d 100644
+--- a/desktop/tests/config.test.ts
++++ b/desktop/tests/config.test.ts
+@@ -131,3 +131,59 @@ test("modo central N├âO gera chave local de impress├úo/relay", () => {
+     assert.equal(s.deviceServiceKey, "", "credencial do dispositivo vem do administrador");
+   });
+ });
++
++// ── generateKey() — segredos legados com fonte criptográfica ──────────────
++// `waApiKey` (WHATSAPP_SERVICE_KEY/MARCOS_GAS_API_KEY) e `backendAdminPassword`
++// (ADMIN_PASSWORD) são credenciais de autenticação: a geração precisa usar o
++// CSPRNG do SO. Entropia não se prova comparando chaves — verifica-se o
++// contrato observável (formato, origem da fonte, unicidade em amostra).
++
++const LEGACY_KEY_HEX = /^[0-9a-f]{64}$/; // randomBytes(32) em hex
++
++test("generateKey mantém o formato prefixo + 32 bytes em hex", () => {
++  delete req.cache[req.resolve(cfgPath)];
++  const cfg = req(cfgPath);
++  const wa = cfg.generateKey("wa");
++  const admin = cfg.generateKey("admin");
++  assert.ok(wa.startsWith("wa-"), "prefixo legado wa- preservado");
++  assert.ok(admin.startsWith("admin-"), "prefixo legado admin- preservado");
++  assert.match(wa.slice(3), LEGACY_KEY_HEX, "32 bytes (256 bits) em hex");
++  assert.match(admin.slice(6), LEGACY_KEY_HEX, "32 bytes (256 bits) em hex");
++  // Hex decodificado = 32 bytes reais de entropia.
++  assert.equal(Buffer.from(wa.slice(3), "hex").length, 32);
++});
++
++test("generateKey não usa Math.random nem timestamp previsível", () => {
++  delete req.cache[req.resolve(cfgPath)];
++  const cfg = req(cfgPath);
++  const source = cfg.generateKey.toString();
++  assert.equal(source.includes("Math.random"), false, "fonte não criptográfica banida");
++  assert.equal(source.includes("Date.now"), false, "sufixo de tempo previsível banido");
++  assert.equal(source.includes("randomBytes"), true, "CSPRNG do node:crypto");
++  const key = cfg.generateKey("wa");
++  assert.equal(/^\d{13}/.test(key.slice(3)), false, "sem timestamp em ms no sufixo");
++  assert.equal(key.includes(String(Date.now()).slice(0, 8)), false);
++});
++
++test("generateKey: amostra de 500 chaves não tem duplicatas", () => {
++  delete req.cache[req.resolve(cfgPath)];
++  const cfg = req(cfgPath);
++  const keys = new Set();
++  for (let i = 0; i < 500; i += 1) keys.add(cfg.generateKey("wa"));
++  assert.equal(keys.size, 500);
++});
++
++test("chaves geradas na 1ª execução usam o formato novo e são estáveis", () => {
++  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gf-cfg-test-"));
++  withStubbedElectron(tmp, () => {
++    delete req.cache[req.resolve(cfgPath)];
++    const cfg = req(cfgPath);
++    const s = cfg.loadSettings();
++    assert.match(String(s.waApiKey), /^wa-[0-9a-f]{64}$/, "waApiKey nova: formato CSPRNG");
++    assert.match(String(s.backendAdminPassword), /^admin-[0-9a-f]{64}$/, "senha admin nova: formato CSPRNG");
++    // Estabilidade entre loads (segredo persistido, não regenerado).
++    const again = cfg.loadSettings();
++    assert.equal(again.waApiKey, s.waApiKey);
++    assert.equal(again.backendAdminPassword, s.backendAdminPassword);
++  });
++});

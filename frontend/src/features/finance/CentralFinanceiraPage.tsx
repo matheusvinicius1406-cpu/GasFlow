@@ -6,6 +6,7 @@ import {
   CalendarDays,
   CreditCard,
   FileDown,
+  FileSpreadsheet,
   History,
   Landmark,
   LineChart,
@@ -449,16 +450,28 @@ export function CentralFinanceiraPage() {
             Modo TV
           </Button>
           {secao === 'visao-geral' && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={vg.actions.exportCsv}
-              disabled={!vg.period}
-            >
-              <FileDown className="h-4 w-4" />
-              Exportar CSV
-            </Button>
+            <>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={vg.actions.exportCsv}
+                disabled={!vg.period}
+              >
+                <FileDown className="h-4 w-4" />
+                Exportar CSV
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={vg.actions.exportXlsx}
+                disabled={!vg.period}
+              >
+                <FileSpreadsheet className="h-4 w-4" />
+                Exportar XLSX
+              </Button>
+            </>
           )}
           <div className="flex items-center gap-1" role="group" aria-label="Período da Central Financeira">
             {presets.map((p) => (

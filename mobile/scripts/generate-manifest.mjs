@@ -1,0 +1,125 @@
+#!/usr/bin/env node
+/**
+ * Gera o manifesto de atualização (`stable.json` / `beta.json`) a partir do
+ * APK já compilado + `mobile/version.json`.
+ *
+ * O manifesto só é escrito depois de passar pelo MESMO validador que o app usa
+ * em runtime (`parseUpdateManifest`), então é impossível publicar um manifesto
+ * que o app rejeitaria.
+ *
+ * Uso:
+ *   node scripts/generate-manifest.mjs \
+ *     --apk android/app/build/outputs/apk/release/app-release.apk \
+ *     --apk-url https://github.com/OWNER/REPO/releases/download/mobile-v1.2.2/GasFlowDriver-1.2.2.apk \
+ *     --changelog-file release-notes/1.2.2.md \
+ *     --out dist/mobile/stable.json
+ *
+ * Opcionais: --release-date YYYY-MM-DD, --mandatory, --out -
+ */
+
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { parseUpdateManifest, UPDATER_APPLICATION_ID } from "../src/logic/updateManifest.ts";
+
+const MOBILE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const VERSION_FILE = join(MOBILE_ROOT, "version.json");
+
+function fail(message) {
+  console.error(`[manifest] ${message}`);
+  process.exit(1);
+}
+
+function parseArgs(argv) {
+  const args = { positional: [], flags: new Set() };
+  for (let index = 0; index < argv.length; index += 1) {
+    const token = argv[index];
+    if (!token.startsWith("--")) {
+      args.positional.push(token);
+      continue;
+    }
+    const key = token.slice(2);
+    const next = argv[index + 1];
+    if (next === undefined || next.startsWith("--")) {
+      args.flags.add(key);
+      continue;
+    }
+    args[key] = next;
+    index += 1;
+  }
+  return args;
+}
+
+function todayUtc() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function readChangelog(args, versionName) {
+  if (args["changelog-file"]) {
+    const path = isAbsolute(args["changelog-file"])
+      ? args["changelog-file"]
+      : join(MOBILE_ROOT, args["changelog-file"]);
+    if (!existsSync(path)) fail(`changelog não encontrado: ${path}`);
+    const lines = readFileSync(path, "utf8")
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^[-*#\s]+/, "").trim())
+      .filter((line) => line.length > 0);
+    if (lines.length === 0) fail("changelog vazio");
+    return lines.slice(0, 20);
+  }
+  if (args.changelog) return [args.changelog];
+  return [`Atualização ${versionName} do GasFlow Entregador.`];
+}
+
+const args = parseArgs(process.argv.slice(2));
+if (!args.apk) fail("--apk <caminho do APK> é obrigatório");
+if (!args["apk-url"]) fail("--apk-url <URL https do APK> é obrigatório");
+
+const apkPath = args.apk;
+if (!existsSync(apkPath)) fail(`APK não encontrado: ${apkPath}`);
+if (!statSync(apkPath).isFile()) fail(`APK inválido: ${apkPath}`);
+
+let version;
+try {
+  version = JSON.parse(readFileSync(VERSION_FILE, "utf8"));
+} catch (error) {
+  fail(`não foi possível ler version.json: ${error.message}`);
+}
+
+const apkBuffer = readFileSync(apkPath);
+const manifest = {
+  schema_version: 1,
+  application_id: UPDATER_APPLICATION_ID,
+  channel: version.releaseChannel,
+  version_name: version.versionName,
+  version_code: version.versionCode,
+  minimum_supported_version_code: version.minimumSupportedVersionCode,
+  runtime_version: version.runtimeVersion,
+  apk_url: args["apk-url"],
+  apk_sha256: createHash("sha256").update(apkBuffer).digest("hex"),
+  apk_size_bytes: apkBuffer.length,
+  release_date: args["release-date"] ?? todayUtc(),
+  changelog: readChangelog(args, version.versionName),
+  mandatory: args.flags.has("mandatory"),
+  minimum_supported_android: version.minimumSupportedAndroid,
+};
+
+const validation = parseUpdateManifest(manifest);
+if (!validation.ok || !validation.manifest) {
+  fail(`manifesto gerado é inválido:\n  ${validation.errors.join("\n  ")}`);
+}
+
+const output = `${JSON.stringify(validation.manifest, null, 2)}\n`;
+if (args.out && args.out !== "-") {
+  const outPath = isAbsolute(args.out) ? args.out : join(MOBILE_ROOT, args.out);
+  mkdirSync(dirname(outPath), { recursive: true });
+  writeFileSync(outPath, output, "utf8");
+  console.log(
+    `[manifest] ${args.out} — ${manifest.version_name} (${manifest.version_code}), ` +
+      `${manifest.apk_size_bytes} bytes, sha256 ${manifest.apk_sha256.slice(0, 12)}…`,
+  );
+} else {
+  process.stdout.write(output);
+}

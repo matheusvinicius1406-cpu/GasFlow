@@ -24,8 +24,15 @@ from app.infrastructure.database.init_db import Base  # noqa: F401,E402
 
 config = context.config
 
-if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+# O `fileConfig` do Alembic existe para o CLI (`alembic upgrade`). Quando a
+# migração roda **dentro** do processo da aplicação (`desktop_entry` e testes),
+# o app já é dono do logging: chamar o fileConfig aqui substituía os handlers do
+# root e desativava `gasflow`, `gasflow.init_db` e `uvicorn` pelo resto da vida
+# do processo — o app subia mudo (sem `seed.key_mismatch`, sem erros) e os
+# testes seguintes perdiam a captura de `caplog`. Quem chama passa
+# `attributes["configure_logger"] = False`.
+if config.config_file_name is not None and config.attributes.get("configure_logger", True):
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
 

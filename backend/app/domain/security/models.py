@@ -123,6 +123,12 @@ class SystemRole(str, Enum):
     CUSTOMER = "CUSTOMER"
     SYSTEM = "SYSTEM"
     VIEWER = "VIEWER"  # P0: somente leitura (roadmap multimodal, papel padrão)
+    # P0 multiempresa: identidade de máquina-para-máquina (gateway WhatsApp).
+    # Não é persistida em `auth_roles` — existe apenas no request context.
+    # Distinta de SYSTEM de propósito: SYSTEM tem `admin.*` e é escopo de
+    # plataforma; SERVICE tem permissões vazias e fica restrita ao tenant da
+    # conta WhatsApp que a credencial resolveu.
+    SERVICE = "SERVICE"
 
 
 @dataclass
@@ -211,6 +217,16 @@ class TenantContext:
     # Entregador autenticado pelo /auth/login: preenchido quando role=DRIVER,
     # com o `delivery_drivers.codigo` do vínculo (escopo das queries e do WS).
     driver_id: Optional[str] = None
+    # P0 multiempresa: conta WhatsApp que a credencial de serviço resolveu.
+    # Quando preenchido (role=SERVICE), o `account_id` da requisição tem de ser
+    # exatamente este — é o que impede usar a credencial da conta A para
+    # escrever na conversa da conta B.
+    whatsapp_account_id: Optional[str] = None
+    # Serviços internos que não são o gateway (impressão, relay): identidade
+    # registrada em `service_credentials` e os escopos que ela alcança. Só é
+    # preenchido por `require_service(scope)`, que já validou o escopo.
+    service_name: Optional[str] = None
+    service_scopes: Set[str] = field(default_factory=set)
 
     @property
     def is_authenticated(self) -> bool:

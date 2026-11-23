@@ -19,6 +19,7 @@ limit 10 login/min/IP; reuse de refresh revoga a família; toda query de
 rota filtra por driver_id do token.
 """
 
+import hashlib
 import secrets
 import uuid
 from datetime import datetime, timedelta
@@ -37,6 +38,7 @@ from app.application.security.jwt_crypto import (
     resolve_jwt_secret,
 )
 from app.domain.security.models import RateLimiter
+from app.core.client_ip import client_ip
 from app.core.config import settings
 from app.infrastructure.database.dependencies import get_db
 from app.infrastructure.repositories.delivery_persistence_repository import (
@@ -47,8 +49,30 @@ from sqlalchemy.orm import Session
 
 router = APIRouter(tags=["driver-mobile"])
 
-# ── Rate limiting (10 login/min/IP — prompt 3.1) ─────────────
+# ── Rate limiting do login mobile ────────────────────────────
+# Dois baldes (ver `_mobile_login_keys`). Constantes nomeadas para que o
+# teste comportamental use exatamente os mesmos números do endpoint.
+MOBILE_LOGIN_ACCOUNT_LIMIT = 10
+MOBILE_LOGIN_IP_LIMIT = 40
+MOBILE_LOGIN_WINDOW_SECONDS = 300
+
 _login_limiter = RateLimiter()
+
+
+def _mobile_login_keys(ip: str, username: str) -> tuple[str, str]:
+    """Chaves dos dois baldes do login mobile.
+
+    - ``acct``: (IP, conta) — brute force numa conta só. Isola colegas que
+      compartilham o mesmo IP público (CGNAT/escritório).
+    - ``ip``: agregado do IP — limita *spray* trocando de username.
+
+    O username nunca aparece em claro na chave (hash truncado).
+    """
+    account = hashlib.sha256((username or "").strip().lower().encode()).hexdigest()[:16]
+    return (
+        f"mobile-login:acct:{ip}:{account}",
+        f"mobile-login:ip:{ip}",
+    )
 
 
 # ── Mini-JWT HS256 (stdlib) ──────────────────────────────────
@@ -242,19 +266,35 @@ def is_within_work_hours(db: Session, tenant_id: str, now: Optional[datetime] = 
 
 @router.post("/auth/mobile/login", response_model=MobileTokenPair)
 def mobile_login(body: MobileLoginRequest, request: Request, db: Session = Depends(get_db)):
-    """Login mobile: JWT 15min + refresh 7d. Rate limit 10/min/IP."""
-    client_ip = request.client.host if request.client else "unknown"
-    if not _login_limiter.check(f"mobile-login:{client_ip}", 10, 60):
-        raise HTTPException(429, detail="Too many login attempts")
+    """Login mobile: JWT 15min + refresh 7d.
+
+    Dois baldes independentes (antes era um só por IP, o que colocava a frota
+    inteira atrás de um CGNAT no mesmo orçamento de 10/min):
+
+    - (IP, conta): 10 tentativas / 5 min — brute force numa conta só;
+    - IP agregado: 40 tentativas / 5 min — spray de senhas entre contas,
+      com folga para ~4 entregadores legítimos compartilhando o mesmo IP
+      público (cada um consome 1–2 tentativas no login normal).
+    """
+    ip = client_ip(request)
+    account_key, ip_key = _mobile_login_keys(ip, body.username)
+    if not _login_limiter.check(account_key, MOBILE_LOGIN_ACCOUNT_LIMIT, MOBILE_LOGIN_WINDOW_SECONDS):
+        raise HTTPException(429, detail="Too many login attempts", headers={"Retry-After": "300"})
+    if not _login_limiter.check(ip_key, MOBILE_LOGIN_IP_LIMIT, MOBILE_LOGIN_WINDOW_SECONDS):
+        raise HTTPException(429, detail="Too many login attempts", headers={"Retry-After": "300"})
 
     driver = _find_driver(db, body.username)
     if driver is None:
         raise HTTPException(401, detail="Invalid credentials")
-    if driver.password_hash:
-        import bcrypt
+    # Falha fechada: sem hash cadastrado não há como verificar a senha. Antes
+    # o `if` pulava a checagem e qualquer senha entrava (bypass).
+    stored_hash = (driver.password_hash or "").strip()
+    if not stored_hash:
+        raise HTTPException(401, detail="Invalid credentials")
+    import bcrypt
 
-        if not bcrypt.checkpw(body.password.encode(), driver.password_hash.encode()):
-            raise HTTPException(401, detail="Invalid credentials")
+    if not bcrypt.checkpw(body.password.encode(), stored_hash.encode()):
+        raise HTTPException(401, detail="Invalid credentials")
 
     driver_id = driver.codigo
     tenant_id = driver.tenant_id or "default"

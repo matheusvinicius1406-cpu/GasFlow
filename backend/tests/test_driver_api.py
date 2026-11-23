@@ -272,23 +272,23 @@ class TestIdempotency:
         from app.presentation.api.logistics.driver_api import _check_idempotency, _record_idempotency
 
         key = f"idem-unique-{_uuid.uuid4().hex[:12]}"  # Unique per run
-        assert _check_idempotency(key) is None  # First time
-        _record_idempotency(key)
-        result = _check_idempotency(key)
+        assert _check_idempotency(key, "default") is None  # First time
+        _record_idempotency(key, "default")
+        result = _check_idempotency(key, "default")
         assert result is not None  # Replay detected
         assert result["idempotent_replay"]
 
     def test_different_keys_independent(self, store, setup_data):
         from app.presentation.api.logistics.driver_api import _check_idempotency, _record_idempotency
 
-        _record_idempotency("key-1")
-        assert _check_idempotency("key-2") is None
+        _record_idempotency("key-1", "default")
+        assert _check_idempotency("key-2", "default") is None
 
     def test_no_key_always_proceeds(self, store, setup_data):
         from app.presentation.api.logistics.driver_api import _check_idempotency
 
-        assert _check_idempotency(None) is None
-        assert _check_idempotency("") is None
+        assert _check_idempotency(None, "default") is None
+        assert _check_idempotency("", "default") is None
 
 
 # ═══════════════════════════════════════════════════════════
@@ -394,8 +394,8 @@ class TestSync:
         from app.presentation.api.logistics.driver_api import _record_idempotency, _check_idempotency
 
         key = "sync-key-1"
-        _record_idempotency(key)
-        result = _check_idempotency(key)
+        _record_idempotency(key, "default")
+        result = _check_idempotency(key, "default")
         assert result["idempotent_replay"]
 
 
@@ -583,8 +583,8 @@ class TestAdversarial:
         from app.presentation.api.logistics.driver_api import _record_idempotency, _check_idempotency
 
         key = "replay-001"
-        _record_idempotency(key)
-        assert _check_idempotency(key)["idempotent_replay"]
+        _record_idempotency(key, "default")
+        assert _check_idempotency(key, "default")["idempotent_replay"]
 
     """19. Out-of-order action?"""
 
@@ -682,7 +682,7 @@ class TestAdversarial:
         from sqlalchemy.orm import Session as DBSession
 
         for i in range(10):
-            _record_idempotency(f"sync-key-{i}")
+            _record_idempotency(f"sync-key-{i}", "default")
         # Verify via database (single source of truth)
         db = DBSession(bind=db_engine)
         try:

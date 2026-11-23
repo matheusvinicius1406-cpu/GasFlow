@@ -27,11 +27,42 @@ O símbolo do app — launcher Android (legado + adaptive), `src/assets/logo-*.p
 ícone do desktop e favicon do web — é gerado pelo mesmo script:
 
 ```bash
+# todos os destinos (mobile + desktop + web)
 python scripts/generate_brand_icons.py
+
+# somente o Android/assets do app — NÃO toca em Desktop nem Web
+python scripts/generate_brand_icons.py --target mobile
 ```
 
 Mudou a paleta ou o desenho da marca, rode o script de novo: ele regrava todos
 os destinos a partir da mesma geometria (inclusive o `favicon.svg` vetorial).
+O foreground adaptativo é gerado em **todas** as densidades (mdpi–xxxhdpi) com
+margem para a safe zone do launcher; antes só existia xxxhdpi.
+
+## Versionamento centralizado
+
+A única fonte de verdade é **`mobile/version.json`**:
+
+```json
+{
+  "schemaVersion": 1,
+  "versionName": "1.2.2",
+  "versionCode": 5,
+  "runtimeVersion": "gasflow-rn076-1",
+  "releaseChannel": "stable",
+  "minimumSupportedVersionCode": 4,
+  "minimumSupportedAndroid": 24
+}
+```
+
+- `android/app/build.gradle` **lê o JSON** no build (não há versão digitada lá).
+- `src/generated/version.ts`, `package.json` e `package-lock.json` são
+  sincronizados por `npm run version:sync`.
+- `npm run version:check` falha se qualquer arquivo divergir (roda na CI).
+
+Para publicar uma versão nova, altere **somente** `version.json` e rode
+`npm run version:sync`; nunca edite `versionCode`/`versionName` à mão nos
+outros arquivos.
 
 ## ⚠️ Bloqueio conhecido — GPS em segundo plano (Fase 5)
 
@@ -73,10 +104,15 @@ por isso o build roda numa cópia em `C:\gflow`. Passo a passo completo em
 robocopy "C:\Users\mathe\OneDrive\Desktop\AUTOMA~1\GasFlow\mobile" ^
          "C:\gflow\mobile" /E /MT:16 /XD node_modules .cxx build .gradle
 cd /c/gflow/mobile && npm ci --no-audit --no-fund
+npm run version:check
 cd android
 JAVA_HOME="C:/Program Files/Eclipse Adoptium/jdk-17.0.19.10-hotspot" \
   ./gradlew assembleRelease --no-daemon
 ```
+
+> **Release exige keystore.** Sem `android/keystore.properties` (ou com
+> `storeFile` apontando para arquivo inexistente) o build **falha na hora**.
+> A debug key nunca assina produção. Configuração em `android/BUILD.md`.
 
 Artefato: `android/app/build/outputs/apk/release/app-release.apk` (~53 MB).
 O APK fica **fora do git** (`mobile/.gitignore` → `android/app/build/`).
@@ -166,8 +202,10 @@ o **release** instalado, o bundle não foi embutido no build — confira o
 
 ## Assinatura e custódia da keystore
 
-O `release` lê `android/keystore.properties` (gitignored). Sem o arquivo, o
-build cai na chave de debug — nunca falha por falta de assinatura local.
+O `release` lê `android/keystore.properties` (gitignored). **Sem o arquivo, o
+build de release falha** — não existe fallback para a debug key. A regra vale
+para `assembleRelease`, `bundleRelease` e também para tarefas genéricas como
+`build`/`assemble` que compilam a variante release.
 
 ```properties
 storeFile=gasflow-release.keystore
@@ -175,6 +213,10 @@ storePassword=<SEGREDO>
 keyAlias=gasflow
 keyPassword=<SEGREDO>
 ```
+
+> `storeFile` é resolvido relativo a `android/app/` (o `file()` do Gradle), não
+> a `android/`. Use `storeFile=gasflow-release.keystore` para o arquivo em
+> `android/app/gasflow-release.keystore`.
 
 | Item | Valor |
 |---|---|
@@ -213,13 +255,30 @@ política exige **rebuild do release** — não basta reinstalar o APK.
 
 ## Distribuição
 
-1. **Sideload / link direto** (recomendado para frota pequena): publicar o
-   `app-release.apk` num link interno e instalar com
-   `adb install -r app-release.apk` (o aparelho precisa permitir "fontes
-   desconhecidas").
-2. **Google Play — trilha de teste interno**: enviar o mesmo APK (ou um AAB)
+A partir da **1.2.2** o app tem atualização própria, independente do Home
+Server. O fluxo completo está em **`docs/UPDATE.md`** e **`docs/RELEASE.md`**.
+
+1. **Auto-update (recomendado):** o app consulta
+   `https://matheusvinicius1406-cpu.github.io/GasFlow/mobile/stable.json`,
+   baixa o APK de uma Release `mobile-v*`, confere SHA-256/tamanho/versão/
+   assinatura e abre o instalador do Android. O usuário sempre confirma.
+2. **Sideload / link direto:** publicar o `app-release.apk` num link interno e
+   instalar com `adb install -r app-release.apk` (o aparelho precisa permitir
+   "fontes desconhecidas").
+3. **Google Play — trilha de teste interno:** enviar o mesmo APK (ou um AAB)
    pela trilha interna; exige a keystore acima e o `applicationId` definitivo.
-3. **MDM** (frota gerenciada): distribuir via Intune/Microsoft Endpoint etc.
+4. **MDM** (frota gerenciada): distribuir via Intune/Microsoft Endpoint etc.
+
+O APK e o manifesto **não são publicados automaticamente** neste repositório
+sem uma tag `mobile-v*` e os secrets de assinatura configurados. Ver
+`docs/RELEASE.md`.
+
+## Em caso de problema
+
+- **Rollback:** nunca apague Releases antigas, nunca reduza `versionCode`,
+  nunca troque `applicationId`/certificado. Ver `docs/ROLLBACK.md`.
+- **Primeira migração (1.2.1 → 1.2.2):** `docs/MIGRATION-1.2.2.md`.
+- **Atualizador:** `docs/UPDATE.md`.
 
 ## Teste manual end-to-end
 
@@ -236,6 +295,13 @@ política exige **rebuild do release** — não basta reinstalar o APK.
 ## Testes e typecheck
 
 ```bash
-npm test          # node --test (lógica pura — sem device)
-npm run typecheck # tsc --noEmit
+npm run version:check # version.json × package/lock/TS
+npm test              # node --test (lógica pura — sem device)
+npm run typecheck     # tsc --noEmit
+npm run update:validate -- <manifest.json>  # schema + coerência com version.json
 ```
+
+Cobertura nova da 1.2.2: versionamento, manifesto (schema/host/hash/tamanho/
+downgrade/canal), cache, orquestração de rede/offline, verificação de APK e
+validação do login. **Instalação e assinatura em aparelho real não são testadas
+por unit test** — exigem device via ADB (ver `docs/UPDATE.md`).

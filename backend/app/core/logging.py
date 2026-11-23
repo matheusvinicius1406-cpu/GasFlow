@@ -7,12 +7,15 @@ Never logs: passwords, tokens, secrets.
 
 import logging
 import json
+import re
 import sys
 import time
 import uuid
 from datetime import datetime
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
+
+from app.core.client_ip import client_ip
 
 
 class StructuredFormatter(logging.Formatter):
@@ -43,6 +46,84 @@ class StructuredFormatter(logging.Formatter):
         return json.dumps(log_entry, default=str)
 
 
+# ── Sanitização de log ───────────────────────────────────────
+# Token nunca pode chegar a disco/stdout: log é o vetor de vazamento mais
+# fácil de passar despercebido — fica para sempre, vai para backup e é lido
+# por quem não deveria ter a sessão.
+
+#: Rotas cujo último segmento É a credencial (link de rastreamento público,
+#: convite de indicação). O valor é substituído antes de qualquer log.
+_SENSITIVE_PATH_PREFIXES = (
+    "/public/tracking/",
+    "/public/referral/invite/",
+)
+_REDACTED = "<redacted>"
+
+#: Segmento com cara de token (longo e sem separador de path).
+_TOKEN_SEGMENT = re.compile(r"^[A-Za-z0-9._~-]{20,}$")
+#: UUID é identificador de recurso, não credencial — mantém o log útil.
+_UUID_SEGMENT = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+#: Pares credencial=valor em qualquer texto (query, mensagem, args de log).
+_SECRET_PAIR = re.compile(
+    r"(?i)\b(access_token|refresh_token|pix_key|api_key|apikey|token|secret|password|pwd|signature|key)="
+    r"([^&\s\"']+)"
+)
+
+
+def _redact_text(text: str) -> str:
+    """Substitui ``chave=segredo`` por ``chave=<redacted>``."""
+    if not text:
+        return text
+    return _SECRET_PAIR.sub(lambda m: f"{m.group(1)}={_REDACTED}", text)
+
+
+def sanitize_path(path: str) -> str:
+    """Path seguro para log: remove credencial embutida na URL.
+
+    `request.url.path` não traz query string, mas o token pode estar no
+    próprio caminho (`/public/tracking/<token>`, `/public/referral/invite/<token>`).
+    """
+    for prefix in _SENSITIVE_PATH_PREFIXES:
+        if path.startswith(prefix):
+            head, sep, tail = path[len(prefix) :].partition("/")
+            return prefix + _REDACTED + (sep + tail if sep else "")
+    parts = path.split("/")
+    return "/".join(_REDACTED if (_TOKEN_SEGMENT.match(p) and not _UUID_SEGMENT.match(p)) else p for p in parts)
+
+
+class RedactingFilter(logging.Filter):
+    """Última barreira: redige credencial em QUALQUER registro que escapar.
+
+    Instalado no handler estruturado e nos loggers do Uvicorn/websockets —
+    é neles que o handshake `/ws?token=...` aparece quando algum nível sobe
+    para INFO. Filtrar só no nosso middleware não bastaria.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            if record.args:
+                rendered = record.getMessage()
+                redacted = _redact_text(rendered)
+                if redacted != rendered:
+                    record.msg = redacted
+                    record.args = ()
+            elif isinstance(record.msg, str):
+                record.msg = _redact_text(record.msg)
+        except Exception:  # log nunca pode derrubar a requisição
+            return True
+        return True
+
+
+#: Loggers de terceiros que imprimem a URL da requisição (com query).
+_REDACTED_LOGGERS = (
+    "uvicorn",
+    "uvicorn.error",
+    "uvicorn.access",
+    "uvicorn.protocols.websockets.websockets_impl",
+    "websockets",
+    "websockets.server",
+)
+
 _LOGGING_CONFIGURED = False
 
 
@@ -67,7 +148,12 @@ def setup_logging(level: str = "INFO"):
     # Console handler with structured format
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(StructuredFormatter())
+    redactor = RedactingFilter()
+    handler.addFilter(redactor)
     root_logger.addHandler(handler)
+
+    for name in _REDACTED_LOGGERS:
+        logging.getLogger(name).addFilter(redactor)
 
     # Quiet noisy libraries
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
@@ -93,7 +179,10 @@ class LoggingMiddleware(BaseHTTPMiddleware):
 
         request_id = str(uuid.uuid4())[:8]
         start_time = time.time()
-        client_ip = request.client.host if request.client else "unknown"
+        # IP confiável (só header de proxy autorizado) e path já sanitizado:
+        # o log é a última chance de não gravar credencial em disco.
+        client_addr = client_ip(request)
+        safe_path = sanitize_path(request.url.path)
 
         # Attach request_id to request state
         request.state.request_id = request_id
@@ -103,13 +192,13 @@ class LoggingMiddleware(BaseHTTPMiddleware):
         except Exception:
             duration_ms = round((time.time() - start_time) * 1000, 1)
             logger.error(
-                f"Request failed: {request.method} {request.url.path}",
+                f"Request failed: {request.method} {safe_path}",
                 extra={
-                    "endpoint": f"{request.method} {request.url.path}",
+                    "endpoint": f"{request.method} {safe_path}",
                     "status_code": 500,
                     "duration_ms": duration_ms,
                     "request_id": request_id,
-                    "client_ip": client_ip,
+                    "client_ip": client_addr,
                 },
                 exc_info=True,
             )
@@ -125,13 +214,13 @@ class LoggingMiddleware(BaseHTTPMiddleware):
             log_fn = logger.warning
 
         log_fn(
-            f"{request.method} {request.url.path} -> {response.status_code}",
+            f"{request.method} {safe_path} -> {response.status_code}",
             extra={
-                "endpoint": f"{request.method} {request.url.path}",
+                "endpoint": f"{request.method} {safe_path}",
                 "status_code": response.status_code,
                 "duration_ms": duration_ms,
                 "request_id": request_id,
-                "client_ip": client_ip,
+                "client_ip": client_addr,
             },
         )
 

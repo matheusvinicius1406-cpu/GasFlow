@@ -154,3 +154,60 @@ def test_migrations_schema_matches_models(migrated_db):
                 )
 
     assert not divergencias, "Migrations desalinhadas dos models:\n" + "\n".join(divergencias)
+
+
+def _call_attr(node):
+    """Nome do atributo de uma chamada (`sa.text` -> ``"text"``), ou None."""
+    import ast
+
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        return node.func.attr
+    return None
+
+
+def _boolean_text_server_default(node):
+    """Devolve o literal 0/1 de um `Column(Boolean, server_default=text("0"))`."""
+    import ast
+
+    if _call_attr(node) != "Column" or len(node.args) < 2:
+        return None
+    if _call_attr(node.args[1]) != "Boolean":
+        return None
+    for kw in node.keywords:
+        if kw.arg != "server_default":
+            continue
+        default = kw.value
+        if _call_attr(default) == "text" and default.args:
+            valor = default.args[0]
+            if isinstance(valor, ast.Constant) and valor.value in ("0", "1"):
+                return valor.value
+    return None
+
+
+def _scan_boolean_text_defaults(path):
+    """Lista as colunas booleanas com default textual 0/1 num arquivo de migration."""
+    import ast
+
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return [
+        f"{path.name}: {ast.unparse(node)}" for node in ast.walk(tree) if _boolean_text_server_default(node) is not None
+    ]
+
+
+def test_boolean_server_defaults_are_dialect_safe():
+    """Boolean nao pode usar DEFAULT 0/1: o PostgreSQL recusa inteiro como default.
+
+    O SQLite aceita `BOOLEAN DEFAULT 0`, entao um ensaio so em SQLite nao prova
+    compatibilidade com o banco de producao. O PostgreSQL responde
+    "column ... is of type boolean but default expression is of type integer".
+    `sa.false()`/`sa.true()` compilam para `false`/`true` no PostgreSQL e
+    `0`/`1` no SQLite.
+    """
+    versions_dir = BACKEND_DIR / "migrations" / "versions"
+    ofensas = []
+    for path in sorted(versions_dir.glob("*.py")):
+        ofensas.extend(_scan_boolean_text_defaults(path))
+
+    assert not ofensas, (
+        "Boolean com server_default textual 0/1 quebra no PostgreSQL; use sa.false()/sa.true():\n" + "\n".join(ofensas)
+    )

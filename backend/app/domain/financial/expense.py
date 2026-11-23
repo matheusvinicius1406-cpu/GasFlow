@@ -1,7 +1,9 @@
 """
 Expense Domain Entity — FASE 8
 
-Expense = operational cost记录. Immutable after creation.
+Expense = operational cost record. Immutable after creation: edits go through
+the repository/use case, which writes an audit trail and the corresponding cash
+adjustment. Corrections never rewrite history silently.
 """
 
 from datetime import datetime

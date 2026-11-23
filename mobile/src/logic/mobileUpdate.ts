@@ -1,21 +1,32 @@
 /**
- * mobileUpdate.ts — verificacao de atualizacoes OTA para o APK.
+ * mobileUpdate — contrato tipado do endpoint de versão servido pelo Home Server.
  *
- * O desktop usa electron-updater com GitHub Releases. O mobile nao tem
- * CodePush nem App Center — implementamos um mecanismo leve via API backend:
+ * O caminho principal de OTA do APK continua sendo o manifesto estático
+ * (`updateManifest.ts`, GitHub Pages + Releases): não depende do servidor de
+ * campo estar no ar. Este módulo cobre a segunda fonte, `GET
+ * /api/v1/mobile/version`, usada quando o app está apontado para um Home Server
+ * e o operador publica `mobile_version.json` no deploy.
  *
- * 1. App abre → GET /api/v1/mobile/version (ou relay equivalente)
- * 2. Backend retorna { latest_version, download_url, changelog, min_required }
- * 3. Se latest_version > current → mostra dialog de atualizacao
- * 4. Usuario clica "Atualizar" → abre o link de download (APK direto)
- * 5. Android instala o APK por cima (same signature)
+ * Regras (as mesmas do manifesto — nada aqui confia na rede):
+ * - o payload é validado campo a campo antes de virar decisão;
+ * - `latest_version` e `min_required` precisam ser versões numéricas válidas;
+ * - `download_url` só é aceito em HTTPS ou caminho relativo servido pelo
+ *   próprio backend (`""` quando o operador ainda não publicou o APK);
+ * - `min_required` acima da versão instalada significa atualização obrigatória.
  *
- * O APK e distribuido via URL direta (Nginx, S3, ou relay).
- * O backend mantem um arquivo version.json que o admin atualiza no deploy.
+ * Módulo puro (fetch e relógio injetados) — roda em `node --test` e no app.
  */
 
-import { Linking } from "react-native";
+/** Mesma rota usada por `api.ts` para o backend (prefixo `/api` não é stripado). */
+export const MOBILE_VERSION_PATH = "/api/v1/mobile/version";
 
+/**
+ * Payload de `GET /api/v1/mobile/version`
+ * (`backend/app/presentation/api/mobile_version.py::MobileVersionResponse`).
+ *
+ * Todos os campos são `string`: o backend faz coerção para texto e devolve os
+ * defaults quando `mobile_version.json` está ausente ou inválido.
+ */
 export interface MobileVersionInfo {
   latest_version: string;
   download_url: string;
@@ -24,83 +35,126 @@ export interface MobileVersionInfo {
   release_date: string;
 }
 
-export interface UpdateCheckResult {
-  hasUpdate: boolean;
-  isRequired: boolean;
-  versionInfo: MobileVersionInfo | null;
-  error: string | null;
+export interface MobileVersionParseResult {
+  ok: boolean;
+  info: MobileVersionInfo | null;
+  errors: string[];
 }
 
-/**
- * Compara versoes semver (major.minor.patch).
- * Retorna positivo se a > b, negativo se a < b, 0 se iguais.
- */
+const FIELDS: readonly (keyof MobileVersionInfo)[] = [
+  "latest_version",
+  "download_url",
+  "changelog",
+  "min_required",
+  "release_date",
+];
+
+/** `1.2.10` → `[1, 2, 10]`. */
+function parseVersion(value: string): number[] | null {
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(value.trim());
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+/** Compara duas versões `x.y.z`: negativo se `a < b`, 0 se iguais. */
 export function compareVersions(a: string, b: string): number {
-  const pa = a.split(".").map(Number);
-  const pb = b.split(".").map(Number);
-  for (let i = 0; i < 3; i++) {
-    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (diff !== 0) return diff;
+  const left = parseVersion(a);
+  const right = parseVersion(b);
+  if (!left || !right) return 0;
+  for (let index = 0; index < 3; index += 1) {
+    if (left[index] !== right[index]) return left[index] - right[index];
   }
   return 0;
 }
 
-/**
- * Verifica se ha atualizacao disponivel.
- * @param currentVersion versao atual do app (ex: "1.2.0")
- * @param baseUrl base URL do backend (ex: "http://192.168.1.5:8000")
- */
-export async function checkForUpdate(
-  currentVersion: string,
-  baseUrl: string
-): Promise<UpdateCheckResult> {
+function isAcceptableDownloadUrl(value: string): boolean {
+  if (value === "") return true; // operador ainda não publicou o APK
+  if (value.startsWith("/")) return true; // servido pelo próprio backend/proxy
   try {
-    const url = `${baseUrl}/api/v1/mobile/version`;
-    const res = await fetch(url, {
-      method: "GET",
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(5000),
-    });
-
-    if (!res.ok) {
-      return { hasUpdate: false, isRequired: false, versionInfo: null, error: `HTTP ${res.status}` };
-    }
-
-    const data: MobileVersionInfo = await res.json();
-
-    // Validar campos obrigatorios
-    if (!data.latest_version || !data.download_url) {
-      return { hasUpdate: false, isRequired: false, versionInfo: null, error: "Resposta invalida" };
-    }
-
-    const hasUpdate = compareVersions(data.latest_version, currentVersion) > 0;
-    const isRequired = hasUpdate && data.min_required
-      ? compareVersions(currentVersion, data.min_required) < 0
-      : false;
-
-    return { hasUpdate, isRequired, versionInfo: data, error: null };
-  } catch (err) {
-    return {
-      hasUpdate: false,
-      isRequired: false,
-      versionInfo: null,
-      error: err instanceof Error ? err.message : "Erro desconhecido",
-    };
+    const url = new URL(value);
+    return url.protocol === "https:";
+  } catch {
+    return false;
   }
 }
 
 /**
- * Abre o link de download do APK no navegador/gerenciador de downloads.
+ * Valida o JSON devolvido pelo backend.
+ *
+ * Devolve `ok: false` com a lista de erros em vez de lançar: o chamador decide
+ * entre mostrar "atualização indisponível" e cair no manifesto estático.
  */
-export async function openDownloadLink(downloadUrl: string): Promise<boolean> {
-  try {
-    const supported = await Linking.canOpenURL(downloadUrl);
-    if (supported) {
-      await Linking.openURL(downloadUrl);
-      return true;
+export function parseMobileVersionInfo(raw: unknown): MobileVersionParseResult {
+  const errors: string[] = [];
+  if (typeof raw !== "object" || raw === null) {
+    return { ok: false, info: null, errors: ["payload não é objeto"] };
+  }
+  const record = raw as Record<string, unknown>;
+  const info: Partial<MobileVersionInfo> = {};
+
+  for (const field of FIELDS) {
+    const value = record[field];
+    if (typeof value !== "string") {
+      errors.push(`${field} ausente ou não textual`);
+      continue;
     }
-    return false;
-  } catch {
-    return false;
+    info[field] = value;
+  }
+
+  if (info.latest_version && !parseVersion(info.latest_version)) {
+    errors.push("latest_version não é x.y.z");
+  }
+  if (info.min_required && !parseVersion(info.min_required)) {
+    errors.push("min_required não é x.y.z");
+  }
+  if (info.download_url !== undefined && !isAcceptableDownloadUrl(info.download_url)) {
+    errors.push("download_url não é HTTPS nem caminho relativo");
+  }
+
+  return errors.length === 0
+    ? { ok: true, info: info as MobileVersionInfo, errors: [] }
+    : { ok: false, info: null, errors };
+}
+
+/** Verdadeiro quando a versão instalada está abaixo do mínimo exigido. */
+export function isUpdateRequired(installedVersion: string, info: MobileVersionInfo): boolean {
+  return compareVersions(installedVersion, info.min_required) < 0;
+}
+
+export interface MobileVersionDeps {
+  fetchFn: typeof fetch;
+  timeoutMs?: number;
+}
+
+const DEFAULT_TIMEOUT_MS = 8_000;
+
+/**
+ * Consulta `GET {baseUrl}/api/v1/mobile/version`.
+ *
+ * `baseUrl` é a raiz do backend (`https://gasflow.home`, sem `:8000`), como em
+ * `config.ts`. Falha de rede ou payload inválido não lança: devolve o resultado
+ * da validação com `ok: false`, para o app manter o manifesto em cache.
+ */
+export async function fetchMobileVersion(
+  baseUrl: string,
+  deps: MobileVersionDeps,
+): Promise<MobileVersionParseResult> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), deps.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  try {
+    const response = await deps.fetchFn(`${baseUrl.replace(/\/+$/, "")}${MOBILE_VERSION_PATH}`, {
+      method: "GET",
+      headers: { Accept: "application/json", "Cache-Control": "no-cache" },
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      return { ok: false, info: null, errors: [`HTTP ${response.status}`] };
+    }
+    return parseMobileVersionInfo(await response.json());
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "falha de rede";
+    return { ok: false, info: null, errors: [message] };
+  } finally {
+    clearTimeout(timer);
   }
 }

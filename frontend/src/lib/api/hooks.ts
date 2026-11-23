@@ -34,6 +34,27 @@ export interface DashboardData {
     out_of_stock_count: number
     low_stock_products: Array<{ product_codigo: string; quantity: number; minimum: number }>
   }
+  // Opcionais: respostas antigas do backend não os trazem.
+  sales_today?: {
+    botijoes_sold_today: number
+    water_sold_today: number
+    products_today: Array<{
+      product_codigo: string
+      product_nome: string
+      quantity: number
+      revenue: number | string
+      category: 'BOTIJAO' | 'AGUA' | 'OUTROS'
+    }>
+  }
+  operations?: {
+    drivers_available: number
+    drivers_on_route: number
+    deliveries_pending: number
+    deliveries_in_progress: number
+    deliveries_late: number
+    avg_delivery_minutes: number | null
+    deliveries_completed_30d: number
+  }
   trends: {
     today_orders: { value: number; positive: boolean }
     today_revenue: { value: number; positive: boolean }

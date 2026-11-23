@@ -57,25 +57,38 @@ def b64url_decode(data: str) -> bytes:
 # ── Segredo ──────────────────────────────────────────────────
 
 
-def ensure_file_secret(path: str) -> str:
+def ensure_file_secret(path: str, *, strict_if_invalid: bool = False) -> str:
     """Secret estável gerado uma única vez e persistido FORA do repositório.
 
     Escrita atômica (tmp + replace) para não expor um secret parcialmente
     gravado em caso de crash. Usado como último recurso de configuração em
     desktop/instalação single-machine (o backend empacotado roda no PC do
     depósito, sem orquestração — um arquivo local é aceitável).
+
+    `strict_if_invalid` (produção): arquivo existente porém ilegível/curto é
+    ERRO, não motivo para regenerar. Regenerar em silêncio trocaria todas as
+    assinaturas e derrubaria as sessões válidas — falha de configuração tem de
+    aparecer no startup, não virar um bug intermitente semanas depois.
     """
     directory = os.path.dirname(path)
     if directory:
         os.makedirs(directory, exist_ok=True)
     if os.path.exists(path):
+        problem = ""
         try:
             with open(path, "r", encoding="utf-8") as fh:
                 stored = fh.read().strip()
             if len(stored) >= 32:
                 return stored
-        except OSError:
-            pass  # ilegível/corrompido → regenera
+            problem = f"conteúdo inválido ({len(stored)} caracteres, mínimo 32)"
+        except OSError as exc:
+            problem = f"arquivo ilegível ({exc.__class__.__name__})"
+        if strict_if_invalid:
+            raise RuntimeError(
+                f"Segredo em {path} existe mas está {problem}. "
+                "Corrija o arquivo ou remova-o para gerar um novo (isso invalida "
+                "tokens já emitidos)."
+            )
     generated = secrets.token_urlsafe(48)
     tmp_path = f"{path}.{os.getpid()}.tmp"
     with open(tmp_path, "w", encoding="utf-8") as fh:
@@ -117,7 +130,7 @@ def resolve_jwt_secret(
 
     path = os.getenv(file_env_var) or os.path.join(tempfile.gettempdir(), "gasflow", default_file_name)
     try:
-        return ensure_file_secret(path)
+        return ensure_file_secret(path, strict_if_invalid=(environment == "production"))
     except OSError:
         if environment == "production":
             raise RuntimeError(

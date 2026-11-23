@@ -174,15 +174,72 @@ class TestIdempotencyPersistence:
         assert count == 1
 
     def test_idempotency_tenant_isolation(self, db):
-        """Tenant A and B can have same key independently (if scoped)."""
+        """A chave de idempotência é escopada por TENANT (contrato P1 §12).
+
+        O teste anterior exigia unicidade GLOBAL em `key` (contrato da época).
+        O contrato real — confirmado no modelo (`uq_idempotency_tenant_key`),
+        na migração `e5a7c9d1f3b6` e nos chamadores (`driver_api` passa
+        `tenant_id`) — é `(tenant_id, key)`:
+
+        - mesmo tenant + mesma chave → replay (não duplica);
+        - tenants diferentes + mesma chave → escopos independentes (a chave de
+          A não bloqueia nem expõe a operação de B);
+        - o resultado registrado de A nunca é servido para B.
+        """
         repo_a = SQLAlchemyIdempotencyRepository(db)
-        repo_a.record("shared-key", tenant_id="tenant-a")
+        repo_a.record("shared-key", tenant_id="tenant-a", result_json={"origem": "A"})
+
+        # Mesmo tenant: existe no próprio escopo (replay).
+        assert repo_a.exists("shared-key", tenant_id="tenant-a") is True
 
         repo_b = SQLAlchemyIdempotencyRepository(db)
-        # If key is globally unique, B sees A's key
-        assert repo_b.exists("shared-key")
-        # Note: current implementation uses global key uniqueness.
-        # If per-tenant is needed, the schema must change.
+        # Outro tenant: NÃO vê a chave da empresa A (nada de replay indevido).
+        assert repo_b.exists("shared-key", tenant_id="tenant-b") is False, (
+            "VAZAMENTO: a chave da empresa A apareceu no escopo da empresa B"
+        )
+        # Chamador legado sem tenant cai em `default` — também não enxerga A.
+        assert repo_b.exists("shared-key") is False
+
+        # E B consegue registrar a MESMA chave no próprio escopo.
+        repo_b.record("shared-key", tenant_id="tenant-b")
+        assert repo_b.exists("shared-key", tenant_id="tenant-b") is True
+
+        # Duas linhas com a mesma chave (uma por tenant) — unicidade é composta.
+        rows = (
+            db.query(IdempotencyKeyRecord)
+            .filter(IdempotencyKeyRecord.key == "shared-key")
+            .all()
+        )
+        assert {r.tenant_id for r in rows} == {"tenant-a", "tenant-b"}
+
+        # Resultado de A não vaza para o escopo de B.
+        assert repo_b.get_result("shared-key", tenant_id="tenant-a") == {"origem": "A"}  # mesmo pedido, outro escopo
+        assert repo_a.get_result("shared-key", tenant_id="tenant-b") is None
+
+    def test_db_constraint_rejects_duplicate_tenant_key(self, db):
+        """A proteção é no NÍVEL DA PERSISTÊNCIA, não só checagem prévia.
+
+        Duas requisições simultâneas com a mesma chave no mesmo tenant: a
+        segunda INSERT viola `uq_idempotency_tenant_key` (IntegrityError) —
+        mesmo que ambas passem pela checagem `exists()` antes.
+        """
+        from sqlalchemy.exc import IntegrityError
+
+        repo = SQLAlchemyIdempotencyRepository(db)
+        repo.record("race-key", tenant_id="tenant-a")
+
+        # Mesmo (tenant, key) — o banco recusa, não a aplicação.
+        db.add(IdempotencyKeyRecord(key="race-key", tenant_id="tenant-a"))
+        with pytest.raises(IntegrityError):
+            db.commit()
+        db.rollback()
+
+        # Mesma chave em OUTRO tenant continua válida (unicidade composta).
+        db.add(IdempotencyKeyRecord(key="race-key", tenant_id="tenant-b"))
+        db.commit()
+        repo2 = SQLAlchemyIdempotencyRepository(db)
+        assert repo2.exists("race-key", tenant_id="tenant-a") is True
+        assert repo2.exists("race-key", tenant_id="tenant-b") is True
 
 
 # ═══════════════════════════════════════════════════════════
@@ -297,16 +354,25 @@ class TestIdempotencyConcurrency:
     def test_postgres_would_handle_true_concurrency(self, db):
         """Documentation: SQLite doesn't support true concurrent writes.
 
-        In production (PostgreSQL), UNIQUE constraint on 'key' column
-        ensures exactly one insert wins in a race condition.
-        This test validates the constraint exists in the schema.
+        In production (PostgreSQL), the UNIQUE constraint on
+        **(tenant_id, key)** ensures exactly one insert wins in a race
+        condition. This test validates the constraint exists in the schema
+        with the COMPOSITE columns — a unicidade global em `key` quebraria o
+        isolamento entre empresas.
         """
         from app.infrastructure.repositories.delivery_persistence_model import IdempotencyKeyRecord
 
-        # Verify unique constraint exists
         table = IdempotencyKeyRecord.__table__
         unique_constraints = [c for c in table.constraints if hasattr(c, "columns")]
         assert len(unique_constraints) > 0, "IdempotencyKeyRecord must have unique constraint"
+
+        column_sets = {tuple(sorted(c.columns.keys())) for c in unique_constraints}
+        assert ("key", "tenant_id") in column_sets, (
+            f"unicidade não é (tenant_id, key): {column_sets}"
+        )
+        assert ("key",) not in column_sets, (
+            "unicidade GLOBAL em `key` voltou — interferência entre empresas"
+        )
 
 
 # ═══════════════════════════════════════════════════════════

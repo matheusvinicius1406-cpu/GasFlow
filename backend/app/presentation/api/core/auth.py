@@ -1,5 +1,5 @@
 """
-Auth API — FASE 13
+Auth API — FASE 13 + D2.4 QR Challenge
 
 POST /auth/login — Authenticate (emite access JWT + refresh)
 POST /auth/refresh — Rotaciona access+refresh (B5)
@@ -9,16 +9,69 @@ GET /auth/users — List users (admin)
 POST /auth/users — Create user (admin)
 GET /auth/roles — List roles
 GET /auth/audit — Audit log (admin)
+POST /auth/challenge/generate — QR Challenge generate (admin)
+GET /auth/challenge/{id}/status — QR Challenge status (admin)
+POST /auth/challenge/consume — QR Challenge consume (public, rate-limited)
+POST /auth/challenge/{id}/revoke — QR Challenge revoke (admin)
 """
 
+import logging
 from fastapi import APIRouter, HTTPException, Depends, Request
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy.orm import Session
 from typing import Optional
 
+from app.core.client_ip import client_ip
 from app.domain.security.models import TenantContext
-from app.presentation.dependencies import get_auth_service, get_tenant_context, require_admin
+from app.infrastructure.database.dependencies import get_db
+from app.presentation.dependencies import (
+    get_auth_service,
+    get_tenant_context,
+    is_platform_admin,
+    require_admin,
+)
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+# ── QR Challenge Schemas ─────────────────────────────────
+
+
+class GenerateChallengeRequest(BaseModel):
+    driver_id: str = Field(..., min_length=1, max_length=100)
+
+
+class GenerateChallengeResponse(BaseModel):
+    ok: bool
+    challenge_id: Optional[str] = None
+    qr_payload: Optional[str] = None
+    expires_at: Optional[str] = None
+    expires_in_seconds: Optional[int] = None
+    error: Optional[str] = None
+
+
+class ChallengeStatusResponse(BaseModel):
+    ok: bool
+    challenge_id: Optional[str] = None
+    status: Optional[str] = None
+    expires_at: Optional[str] = None
+    device_linked: Optional[bool] = None
+    linked_at: Optional[str] = None
+    error: Optional[str] = None
+
+
+class ConsumeChallengeRequest(BaseModel):
+    qr_payload: str = Field(..., min_length=1, max_length=200)
+    device_name: str = Field(..., min_length=1, max_length=200)
+    app_installation_id: str = Field(..., min_length=1, max_length=100)
+
+
+class RevokeChallengeResponse(BaseModel):
+    ok: bool
+    message: Optional[str] = None
+    error: Optional[str] = None
 
 
 # ── Schemas ─────────────────────────────────────────────
@@ -168,11 +221,13 @@ def _bearer_token(request: Request) -> str:
 
 
 def _client_ip(request: Request) -> str:
-    """IP do cliente para a trilha de auditoria (proxy-aware no primeiro hop)."""
-    forwarded = request.headers.get("x-forwarded-for", "")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else ""
+    """IP do cliente para a trilha de auditoria.
+
+    Mesma fonte do rate limit (`app.core.client_ip`): header de IP só vale
+    quando o peer é um proxy autorizado. Antes, qualquer cliente escrevia a
+    própria trilha de auditoria mandando `X-Forwarded-For`.
+    """
+    return client_ip(request)
 
 
 @router.get("/me")
@@ -229,10 +284,22 @@ async def list_users(ctx: TenantContext = Depends(require_admin)):
 
 @router.post("/users")
 async def create_user(req: CreateUserRequest, ctx: TenantContext = Depends(require_admin)):
+    # SEC-01B: conta é global (auth_users sem tenant_id) e a membership criada
+    # aqui define o tenant. Dois vetores fechados para admin de empresa:
+    #   1. `tenant_id` explícito de OUTRA empresa → provisionamento alheio
+    #      (inclusive o tenant de plataforma "default", via de escalação);
+    #   2. papel SYSTEM → cunha administrador global (equivalente legado do
+    #      `_reject_global_role` de /admin/users).
+    # Ambos exigem escopo de plataforma (operador raiz/SYSTEM) — mesmo
+    # contrato do bootstrap: root provisiona em qualquer tenant.
+    target_tenant = req.tenant_id or ctx.tenant_id
+    if not is_platform_admin(ctx) and (target_tenant != ctx.tenant_id or req.role.upper() == "SYSTEM"):
+        raise HTTPException(
+            status_code=403,
+            detail="Cross-tenant or global (SYSTEM) user provisioning requires platform administrator",
+        )
     auth = get_auth_service()
-    result = auth.create_user(
-        req.username, req.email, req.password, req.display_name, req.role, req.tenant_id or ctx.tenant_id
-    )
+    result = auth.create_user(req.username, req.email, req.password, req.display_name, req.role, target_tenant)
     if not result["success"]:
         raise HTTPException(status_code=400, detail=result["error"])
     return {"success": True, "user_id": result["user_id"]}
@@ -270,8 +337,21 @@ async def get_audit(ctx: TenantContext = Depends(require_admin), limit: int = 50
 
 
 @router.get("/tenants")
-async def list_tenants(_ctx: TenantContext = Depends(require_admin)):
-    """List all tenants (admin only)."""
+async def list_tenants(ctx: TenantContext = Depends(require_admin)):
+    """Lista todas as empresas (somente administradores de plataforma).
+
+    SEC-01C: o listing é GLOBAL (cruza todos os tenants) — com apenas
+    `require_admin`, qualquer admin de qualquer empresa enumerava todas as
+    demais (enumeração cross-tenant). A autorização usa o contexto da sessão
+    (token validado + membership vinda do banco); o tenant informado pelo
+    cliente nunca decide privilégio.
+
+    Risco residual documentado (heurística SEC-01B): ADMIN não-bootstrap do
+    tenant `default` também atende `is_platform_admin`. Mitigação futura:
+    flag `is_platform` explícita (migration própria, fora do SEC-01C).
+    """
+    if not is_platform_admin(ctx):
+        raise HTTPException(status_code=403, detail="Tenant management requires platform administrator")
     auth = get_auth_service()
     tenants = auth.get_tenants()
     return {"tenants": [{"id": t.id, "name": t.name} for t in tenants]}
@@ -279,9 +359,162 @@ async def list_tenants(_ctx: TenantContext = Depends(require_admin)):
 
 @router.post("/tenants")
 async def create_tenant(req: CreateTenantRequest, ctx: TenantContext = Depends(require_admin)):
-    """Create a new tenant (admin only)."""
+    """Cria uma nova empresa (somente administradores de plataforma).
+
+    SEC-01C: com apenas `require_admin`, qualquer admin de empresa criava
+    tenants novos — e `auth.create_tenant` o associa ADMINISTRADOR ao tenant
+    criado (membership automática), ou seja, spawn de empresas sob controle
+    alheio. Escopo de plataforma é validado no `ctx` da sessão; o
+    `req.tenant_id` serve apenas para nomear o recurso, nunca para autorizar.
+    Contrato legítimo de criação (payload, 200/400, membership do criador)
+    inalterado para quem é de plataforma.
+    """
+    if not is_platform_admin(ctx):
+        raise HTTPException(status_code=403, detail="Tenant management requires platform administrator")
     auth = get_auth_service()
     result = auth.create_tenant(req.tenant_id, req.name, ctx.user_id)
     if not result["success"]:
         raise HTTPException(status_code=400, detail=result["error"])
     return {"success": True, "tenant_id": result["tenant_id"]}
+
+
+# ── QR Challenge Endpoints (D2.4) ──────────────────────────
+
+
+def get_qr_challenge_service(
+    db: Session = Depends(get_db),
+    auth=Depends(get_auth_service),
+):
+    """Serviço QR com a sessão de banco da requisição.
+
+    A sessão é aberta e fechada pelo ``get_db`` — o código original usava
+    ``next(get_db())`` e nunca fechava a sessão, vazando conexões a cada QR
+    gerado/consultado.
+    """
+    from app.application.qr.challenge_service import QrChallengeService
+
+    return QrChallengeService(db, auth_service=auth)
+
+
+@router.post("/challenge/generate", response_model=GenerateChallengeResponse)
+async def generate_challenge(
+    req: GenerateChallengeRequest,
+    ctx: TenantContext = Depends(require_admin),
+    service=Depends(get_qr_challenge_service),
+):
+    """Gera um desafio QR Code para vinculação de dispositivo.
+
+    Requer autenticação administrativa. O tenant vem do contexto autenticado
+    (nunca do cliente). O segredo aparece **uma única vez**, no payload do QR.
+    """
+    from app.application.qr.challenge_service import QrChallengeError
+
+    try:
+        secret, challenge = service.generate_challenge(
+            admin_user_id=ctx.user_id,
+            tenant_id=ctx.tenant_id,
+            driver_id=req.driver_id,
+        )
+    except QrChallengeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except Exception:
+        logger.exception("qr.challenge.generate.error")
+        raise HTTPException(status_code=500, detail="Internal error") from None
+
+    qr_payload = f"{service.PAYLOAD_PREFIX}:{challenge.challenge_id}:{secret}"
+    return GenerateChallengeResponse(
+        ok=True,
+        challenge_id=challenge.challenge_id,
+        qr_payload=qr_payload,
+        expires_at=challenge.expires_at.isoformat() if challenge.expires_at else None,
+        expires_in_seconds=service.TTL_SECONDS,
+    )
+
+
+@router.get("/challenge/{challenge_id}/status", response_model=ChallengeStatusResponse)
+async def get_challenge_status(
+    challenge_id: str,
+    ctx: TenantContext = Depends(require_admin),
+    service=Depends(get_qr_challenge_service),
+):
+    """Consulta o status de um desafio QR (somente administrador do tenant)."""
+    try:
+        challenge = service.get_challenge_by_id(challenge_id)
+    except Exception:
+        logger.exception("qr.challenge.status.error")
+        raise HTTPException(status_code=500, detail="Internal error") from None
+
+    if challenge is None:
+        raise HTTPException(status_code=404, detail="Challenge not found")
+    if challenge.tenant_id != ctx.tenant_id:
+        # 404, não 403: confirmar a existência de um desafio de outro tenant
+        # já seria vazamento entre empresas.
+        raise HTTPException(status_code=404, detail="Challenge not found")
+
+    return ChallengeStatusResponse(
+        ok=True,
+        challenge_id=challenge.challenge_id,
+        status=challenge.status,
+        expires_at=challenge.expires_at.isoformat() if challenge.expires_at else None,
+        device_linked=challenge.status == "CONSUMED",
+        linked_at=challenge.consumed_at.isoformat() if challenge.consumed_at else None,
+    )
+
+
+@router.post("/challenge/consume")
+async def consume_challenge(
+    req: ConsumeChallengeRequest,
+    request: Request,
+    service=Depends(get_qr_challenge_service),
+):
+    """Consome um desafio QR Code e autentica o entregador.
+
+    Endpoint público (não requer autenticação prévia): a prova é o segredo de
+    256 bits embutido no QR. Tenant, entregador e sessão são determinados pelo
+    backend a partir do desafio — nunca aceitos do cliente.
+    """
+    try:
+        result = service.consume_challenge(
+            qr_payload=req.qr_payload,
+            device_name=req.device_name,
+            app_installation_id=req.app_installation_id,
+            ip_address=_client_ip(request),
+            user_agent=request.headers.get("user-agent", ""),
+        )
+    except Exception:
+        logger.exception("qr.challenge.consume.error")
+        raise HTTPException(status_code=500, detail="Internal error") from None
+
+    if not result.get("success"):
+        # 401 genérico: não distingue inexistente / expirado / consumido.
+        raise HTTPException(status_code=401, detail=result.get("error", "Invalid or expired challenge"))
+
+    return {
+        "ok": True,
+        "access_token": result["access_token"],
+        "refresh_token": result["refresh_token"],
+        "token_type": "Bearer",
+        "expires_in": result["expires_in"],
+        "user": result["user"],
+        "tenant_id": result["tenant_id"],
+        "role": result["role"],
+        "expires_at": result["expires_at"],
+    }
+
+
+@router.post("/challenge/{challenge_id}/revoke", response_model=RevokeChallengeResponse)
+async def revoke_challenge(
+    challenge_id: str,
+    ctx: TenantContext = Depends(require_admin),
+    service=Depends(get_qr_challenge_service),
+):
+    """Revoga (cancela) um desafio QR ainda não consumido."""
+    try:
+        revoked = service.revoke_challenge(challenge_id, ctx.tenant_id)
+    except Exception:
+        logger.exception("qr.challenge.revoke.error")
+        raise HTTPException(status_code=500, detail="Internal error") from None
+
+    if not revoked:
+        raise HTTPException(status_code=404, detail="Challenge not found or already consumed")
+    return RevokeChallengeResponse(ok=True, message="Challenge revoked")

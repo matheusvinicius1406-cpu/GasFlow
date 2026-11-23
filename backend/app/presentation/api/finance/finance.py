@@ -10,9 +10,10 @@ from decimal import Decimal
 from math import ceil
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query, Depends
+from fastapi import APIRouter, HTTPException, Query, Depends, Response
 from sqlalchemy.orm import Session
 
+from app.infrastructure.database.cash_lock import cash_balance_lock
 from app.infrastructure.database.dependencies import get_db
 from app.presentation.dependencies import get_tenant_context, require_permission
 from app.domain.security.models import TenantContext
@@ -24,19 +25,26 @@ from app.infrastructure.repositories.financial_repositories import (
     SQLAlchemyReceivableRepository,
     SQLAlchemyExpenseRepository,
     SQLAlchemyCashMovementRepository,
+    SQLAlchemyCashSessionRepository,
     SQLAlchemyFinancialLedgerRepository,
     SQLAlchemyFinanceBudgetRepository,
     SQLAlchemySavedReportRepository,
 )
 from app.infrastructure.repositories.order_repository import SQLAlchemyOrderRepository
 from app.application.financial.audit import log_finance_audit
+from app.application.reports.xlsx import build_xlsx
 from app.domain.events.event_bus import EventType, publish_payment_event
 from app.application.financial.use_cases import (
     RegisterPaymentUseCase,
     RegisterExpenseUseCase,
+    EditExpenseUseCase,
+    CancelExpenseUseCase,
     RefundPaymentUseCase,
     FinancialReportsUseCase,
+    OpenCashSessionUseCase,
+    CloseCashSessionUseCase,
 )
+from app.domain.financial.cash_session import CashSessionError
 from app.presentation.schemas.financial import (
     PaymentCreate,
     PaymentResponse,
@@ -46,8 +54,15 @@ from app.presentation.schemas.financial import (
     ExpenseCreate,
     ExpenseResponse,
     ExpenseListResponse,
+    ExpenseEdit,
     CashMovementResponse,
     CashMovementListResponse,
+    CashSessionResponse,
+    CashSessionOpenRequest,
+    CashSessionCloseRequest,
+    CashSessionOpenResponse,
+    CashSessionCloseResponse,
+    CashSessionListResponse,
     DailySummaryResponse,
     PeriodSummaryResponse,
     CategoryBreakdownResponse,
@@ -393,42 +408,50 @@ def list_expenses(
 def register_expense(
     data: ExpenseCreate,
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context),
+    ctx: TenantContext = Depends(require_permission("finance.write")),
 ):
     uc = RegisterExpenseUseCase(
         expense_repo=SQLAlchemyExpenseRepository(db, ctx.tenant_id),
         cash_repo=SQLAlchemyCashMovementRepository(db, ctx.tenant_id),
         ledger_repo=SQLAlchemyFinancialLedgerRepository(db, ctx.tenant_id),
     )
-    try:
-        result = uc.execute(
-            {
-                "description": data.description,
-                "amount": data.amount,
-                "category": data.category,
-                "date": data.date,
-                "payment_method": data.payment_method,
-                "notes": data.notes,
-            }
-        )
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
-    expense = result["expense"]
-    log_finance_audit(
-        db,
-        tenant_id=ctx.tenant_id,
-        actor_id=ctx.user_id,
-        action="expense.created",
-        resource="expense",
-        resource_id=str(expense.id),
-        after={
-            "description": expense.description,
-            "amount": expense.amount,
-            "category": expense.category,
-            "date": expense.date,
-            "status": expense.status,
-        },
-    )
+    with cash_balance_lock(db, ctx.tenant_id):
+        try:
+            result = uc.execute(
+                {
+                    "description": data.description,
+                    "amount": data.amount,
+                    "category": data.category,
+                    "date": data.date,
+                    "payment_method": data.payment_method,
+                    "notes": data.notes,
+                },
+                commit=False,
+            )
+            expense = result["expense"]
+            log_finance_audit(
+                db,
+                tenant_id=ctx.tenant_id,
+                actor_id=ctx.user_id,
+                action="expense.created",
+                resource="expense",
+                resource_id=str(expense.id),
+                after={
+                    "description": expense.description,
+                    "amount": expense.amount,
+                    "category": expense.category,
+                    "date": expense.date,
+                    "status": expense.status,
+                },
+                commit=False,
+            )
+            db.commit()
+        except ValueError as e:
+            db.rollback()
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        except Exception as e:
+            db.rollback()
+            raise HTTPException(status_code=500, detail="Falha ao registrar despesa; nada foi gravado") from e
     return {"status": "created", "expense": ExpenseResponse.model_validate(_to_dict(expense))}
 
 
@@ -436,30 +459,253 @@ def register_expense(
 def cancel_expense(
     expense_id: int,
     db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(get_tenant_context),
+    ctx: TenantContext = Depends(require_permission("finance.write")),
 ):
     repo = SQLAlchemyExpenseRepository(db, ctx.tenant_id)
     existing = repo.get_by_id(expense_id)
     if not existing:
         raise HTTPException(status_code=404, detail="Expense not found")
-    expense = repo.cancel(expense_id)
-    if not expense:
-        raise HTTPException(status_code=404, detail="Expense not found")
+    uc = CancelExpenseUseCase(
+        expense_repo=repo,
+        cash_repo=SQLAlchemyCashMovementRepository(db, ctx.tenant_id),
+        ledger_repo=SQLAlchemyFinancialLedgerRepository(db, ctx.tenant_id),
+    )
+    with cash_balance_lock(db, ctx.tenant_id):
+        try:
+            result = uc.execute(expense_id, commit=False)
+            expense = result["expense"]
+            if result["status"] == "cancelled":
+                log_finance_audit(
+                    db,
+                    tenant_id=ctx.tenant_id,
+                    actor_id=ctx.user_id,
+                    action="expense.cancelled",
+                    resource="expense",
+                    resource_id=str(expense_id),
+                    before={
+                        "status": existing.status,
+                        "amount": str(existing.amount),
+                        "description": existing.description,
+                    },
+                    after={"status": expense.status},
+                    commit=False,
+                )
+            db.commit()
+        except ValueError as e:
+            db.rollback()
+            message = str(e)
+            status_code = 404 if message == "Expense not found" else 400
+            raise HTTPException(status_code=status_code, detail=message) from e
+        except Exception as e:
+            db.rollback()
+            raise HTTPException(status_code=500, detail="Falha ao cancelar despesa; nada foi gravado") from e
+    return {
+        "status": result["status"],
+        "expense": ExpenseResponse.model_validate(_to_dict(expense)),
+    }
+
+
+@router.get("/cash/sessions", response_model=CashSessionListResponse)
+def list_cash_sessions(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=100),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(require_permission("finance.read")),
+):
+    """Histórico de sessões de caixa (gaveta), mais recentes primeiro."""
+    repo = SQLAlchemyCashSessionRepository(db, ctx.tenant_id)
+    items, total = repo.list_all(page=page, page_size=page_size)
+    return CashSessionListResponse(
+        items=[_cash_session_to_response(s) for s in items],
+        total=total,
+        page=page,
+        page_size=page_size,
+        total_pages=ceil(total / page_size) if page_size else 1,
+    )
+
+
+@router.get("/cash/session/current", response_model=dict)
+def get_current_cash_session(
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(require_permission("finance.read")),
+):
+    """Sessão de caixa OPEN atual (null quando não há caixa aberto)."""
+    repo = SQLAlchemyCashSessionRepository(db, ctx.tenant_id)
+    session = repo.get_open()
+    return {
+        "session": _cash_session_to_response(session) if session else None,
+        "is_open": session is not None,
+    }
+
+
+@router.post("/cash/sessions/open", response_model=CashSessionOpenResponse)
+def open_cash_session(
+    data: CashSessionOpenRequest,
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(require_permission("finance.write")),
+):
+    """Abre a sessão de caixa (gaveta) com o fundo informado.
+
+    Recusa abrir uma segunda sessão enquanto houver uma aberta. O fundo
+    reconcilia o livro caixa via ADJUSTMENT (não zera o saldo).
+    """
+    use_case = OpenCashSessionUseCase(
+        session_repo=SQLAlchemyCashSessionRepository(db, ctx.tenant_id),
+        cash_repo=SQLAlchemyCashMovementRepository(db, ctx.tenant_id),
+        ledger_repo=SQLAlchemyFinancialLedgerRepository(db, ctx.tenant_id),
+    )
+    try:
+        result = use_case.execute(
+            opening_balance=data.opening_balance,
+            opened_by=ctx.user_id,
+            opening_notes=data.opening_notes,
+        )
+    except CashSessionError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+
+    session = result["session"]
     log_finance_audit(
         db,
         tenant_id=ctx.tenant_id,
         actor_id=ctx.user_id,
-        action="expense.cancelled",
-        resource="expense",
-        resource_id=str(expense_id),
-        before={
-            "status": existing.status,
-            "amount": existing.amount,
-            "description": existing.description,
-        },
-        after={"status": expense.status},
+        action="cash_session.opened",
+        resource="cash_session",
+        resource_id=str(session.id),
+        after={"opening_balance": str(session.opening_balance), "status": session.status.value},
     )
-    return {"status": "cancelled", "expense": ExpenseResponse.model_validate(_to_dict(expense))}
+    return CashSessionOpenResponse(
+        status=result["status"],
+        session=_cash_session_to_response(session),
+        opening_balance=result["opening_balance"],
+    )
+
+
+@router.post("/cash/sessions/close", response_model=CashSessionCloseResponse)
+def close_cash_session(
+    data: CashSessionCloseRequest,
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(require_permission("finance.write")),
+):
+    """Fecha a sessão de caixa com conferência cega.
+
+    Compara o valor contado com o saldo esperado do livro caixa; a diferença
+    vira um ADJUSTMENT que fixa o saldo no valor contado (o próximo turno
+    começa do valor conferido). Nada é zerado silenciosamente.
+    """
+    use_case = CloseCashSessionUseCase(
+        session_repo=SQLAlchemyCashSessionRepository(db, ctx.tenant_id),
+        cash_repo=SQLAlchemyCashMovementRepository(db, ctx.tenant_id),
+        ledger_repo=SQLAlchemyFinancialLedgerRepository(db, ctx.tenant_id),
+    )
+    try:
+        result = use_case.execute(
+            counted_balance=data.counted_balance,
+            closed_by=ctx.user_id,
+            notes=data.notes,
+        )
+    except CashSessionError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+
+    session = result["session"]
+    log_finance_audit(
+        db,
+        tenant_id=ctx.tenant_id,
+        actor_id=ctx.user_id,
+        action="cash_session.closed",
+        resource="cash_session",
+        resource_id=str(session.id),
+        before={"status": "OPEN"},
+        after={
+            "status": session.status.value,
+            "counted_balance": str(session.counted_balance),
+            "expected_balance": str(session.expected_balance),
+            "difference": str(session.difference),
+        },
+    )
+    return CashSessionCloseResponse(
+        status=result["status"],
+        session=_cash_session_to_response(session),
+        expected_balance=result["expected_balance"],
+        counted_balance=result["counted_balance"],
+        difference=result["difference"],
+        book_balance=result["book_balance"],
+    )
+
+
+@router.patch("/expenses/{expense_id}", response_model=dict)
+def edit_expense(
+    expense_id: int,
+    data: ExpenseEdit,
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(require_permission("finance.write")),
+):
+    """Edit an existing expense (only provided fields are updated).
+
+    Regra de negócio: despesa é imutável após criação. Alteração de valor não
+    reescreve a saída de caixa: gera um CashMovement ADJUSTMENT compensatório e
+    um FinancialLedgerEntry imutável. Despesa cancelada não pode ser editada.
+    """
+    repo = SQLAlchemyExpenseRepository(db, ctx.tenant_id)
+    existing = repo.get_by_id(expense_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Expense not found")
+
+    old_values = {
+        "description": existing.description,
+        "amount": str(existing.amount),
+        "category": existing.category,
+        "notes": existing.notes,
+    }
+
+    uc = EditExpenseUseCase(
+        expense_repo=repo,
+        cash_repo=SQLAlchemyCashMovementRepository(db, ctx.tenant_id),
+        ledger_repo=SQLAlchemyFinancialLedgerRepository(db, ctx.tenant_id),
+    )
+    with cash_balance_lock(db, ctx.tenant_id):
+        try:
+            result = uc.execute(expense_id, data.model_dump(exclude_unset=True), commit=False)
+            expense = result["expense"]
+            log_finance_audit(
+                db,
+                tenant_id=ctx.tenant_id,
+                actor_id=ctx.user_id,
+                action="expense.edited",
+                resource="expense",
+                resource_id=str(expense_id),
+                before=old_values,
+                after={
+                    "description": expense.description,
+                    "amount": str(expense.amount),
+                    "category": expense.category,
+                    "notes": expense.notes,
+                    "cash_adjustment": (
+                        str(result["amount_changed"]["delta"])
+                        if result.get("amount_changed")
+                        else None
+                    ),
+                },
+                commit=False,
+            )
+            db.commit()
+        except ValueError as e:
+            db.rollback()
+            message = str(e)
+            status_code = 404 if message == "Expense not found" else 400
+            raise HTTPException(status_code=status_code, detail=message) from e
+        except Exception as e:
+            db.rollback()
+            raise HTTPException(status_code=500, detail="Falha ao editar despesa; nada foi gravado") from e
+
+    return {
+        "status": "edited",
+        "expense": ExpenseResponse.model_validate(_to_dict(expense)),
+        "amount_changed": (
+            {k: str(v) for k, v in result["amount_changed"].items()}
+            if result.get("amount_changed")
+            else None
+        ),
+    }
 
 
 # ── Cash Movements ───────────────────────────────────
@@ -542,6 +788,89 @@ def period_report(
     if not result["daily"]:
         raise HTTPException(400, "Período vazio")
     return PeriodSummaryResponse(**result)
+
+
+def _period_export(
+    db: Session,
+    ctx: TenantContext,
+    days: int,
+    date_from: Optional[str],
+    date_to: Optional[str],
+) -> dict:
+    """Mesmos dados e filtros do /reports/period, compartilhados pelas exportações."""
+    start, end = _resolve_period(days, date_from, date_to)
+    result = _reports_use_case(db, ctx).period_summary(start, end)
+    if not result["daily"]:
+        raise HTTPException(400, "Período vazio")
+    return result
+
+
+def _brl(value) -> str:
+    return f"{Decimal(str(value)):.2f}".replace(".", ",")
+
+
+@router.get("/reports/period.csv")
+def period_report_csv(
+    days: int = Query(30, ge=1, le=365),
+    date_from: Optional[str] = Query(None, alias="from"),
+    date_to: Optional[str] = Query(None, alias="to"),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(require_permission("finance.read")),
+):
+    """CSV do relatório de período (mesmos filtros e permissão do JSON)."""
+    result = _period_export(db, ctx, days, date_from, date_to)
+    lines = ["Data;Recebimentos;Despesas;Resultado"]
+    for item in result["daily"]:
+        lines.append(
+            f"{item['date']};{_brl(item['receipts'])};{_brl(item['expenses'])};{_brl(item['net_result'])}"
+        )
+    lines.append(
+        f"TOTAL;{_brl(result['total_receipts'])};{_brl(result['total_expenses'])};{_brl(result['net_result'])}"
+    )
+    content = "\ufeff" + "\r\n".join(lines) + "\r\n"
+    filename = f"relatorio_{result['from']}_a_{result['to']}.csv"
+    return Response(
+        content=content,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/reports/period.xlsx")
+def period_report_xlsx(
+    days: int = Query(30, ge=1, le=365),
+    date_from: Optional[str] = Query(None, alias="from"),
+    date_to: Optional[str] = Query(None, alias="to"),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(require_permission("finance.read")),
+):
+    """XLSX do relatório de período, gerado sem dependência externa."""
+    result = _period_export(db, ctx, days, date_from, date_to)
+    resumo = [
+        ["Relatório de período"],
+        ["De", result["from"]],
+        ["Até", result["to"]],
+        ["Dias", result["days"]],
+        [],
+        ["Indicador", "Valor"],
+        ["Recebimentos", result["total_receipts"]],
+        ["Despesas", result["total_expenses"]],
+        ["Resultado", result["net_result"]],
+    ]
+    diario = [["Data", "Recebimentos", "Despesas", "Resultado"]]
+    diario += [
+        [item["date"], item["receipts"], item["expenses"], item["net_result"]]
+        for item in result["daily"]
+    ]
+    diario.append(["TOTAL", result["total_receipts"], result["total_expenses"], result["net_result"]])
+
+    content = build_xlsx([("Resumo", resumo), ("Diario", diario)])
+    filename = f"relatorio_{result['from']}_a_{result['to']}.xlsx"
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 def _reports_use_case(db: Session, ctx: TenantContext) -> FinancialReportsUseCase:
@@ -891,4 +1220,21 @@ def _receivable_to_response(r) -> ReceivableResponse:
         status=r.status.value if hasattr(r.status, "value") else r.status,
         created_at=r.created_at,
         settled_at=r.settled_at,
+    )
+
+
+def _cash_session_to_response(s) -> CashSessionResponse:
+    return CashSessionResponse(
+        id=s.id,
+        status=s.status.value if hasattr(s.status, "value") else s.status,
+        opening_balance=s.opening_balance,
+        expected_balance=s.expected_balance,
+        counted_balance=s.counted_balance,
+        difference=s.difference,
+        opened_at=s.opened_at,
+        closed_at=s.closed_at,
+        opened_by=s.opened_by,
+        closed_by=s.closed_by,
+        opening_notes=s.opening_notes,
+        closing_notes=s.closing_notes,
     )

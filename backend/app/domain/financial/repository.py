@@ -12,8 +12,9 @@ from typing import Dict, Optional, List, Tuple
 
 from app.domain.financial.payment import Payment, PaymentStatus
 from app.domain.financial.receivable import Receivable
-from app.domain.financial.expense import Expense, ExpenseStatus
+from app.domain.financial.expense import Expense, ExpenseCategory, ExpenseStatus
 from app.domain.financial.cash_movement import CashMovement, CashMovementType
+from app.domain.financial.cash_session import CashSession
 from app.domain.financial.ledger import FinancialLedgerEntry, LedgerEventType
 
 
@@ -137,6 +138,25 @@ class ExpenseRepository(ABC):
     def cancel(self, expense_id: int) -> Optional[Expense]: ...
 
     @abstractmethod
+    def edit(
+        self,
+        expense_id: int,
+        description: Optional[str] = None,
+        amount: Optional[Decimal] = None,
+        category: Optional[ExpenseCategory] = None,
+        date: Optional[datetime] = None,
+        payment_method: Optional[str] = None,
+        notes: Optional[str] = None,
+    ) -> Optional[Expense]:
+        """Atualiza os campos informados e devolve a despesa resultante.
+
+        A entidade de domínio é imutável; quem garante o rastro (auditoria,
+        ajuste de caixa e lançamento no ledger) é o caso de uso
+        `EditExpenseUseCase`, que chama este método apenas depois de ler o
+        estado anterior. Devolve `None` quando a despesa não existe no tenant.
+        """
+
+    @abstractmethod
     def total_by_period(self, start: datetime, end: datetime) -> Decimal: ...
 
     @abstractmethod
@@ -196,6 +216,25 @@ class CashMovementRepository(ABC):
             totals[cursor.date()] = self.total_by_type_and_period(CashMovementType.RECEIPT, cursor, nxt)
             cursor = nxt
         return totals
+
+
+class CashSessionRepository(ABC):
+    """Sessões de caixa (um caixa aberto por tenant)."""
+
+    @abstractmethod
+    def create(self, session: CashSession) -> CashSession: ...
+
+    @abstractmethod
+    def update(self, session: CashSession) -> CashSession: ...
+
+    @abstractmethod
+    def get_by_id(self, session_id: int) -> Optional[CashSession]: ...
+
+    @abstractmethod
+    def get_open(self) -> Optional[CashSession]: ...
+
+    @abstractmethod
+    def list_all(self, page: int = 1, page_size: int = 50) -> Tuple[List[CashSession], int]: ...
 
 
 class FinancialLedgerRepository(ABC):

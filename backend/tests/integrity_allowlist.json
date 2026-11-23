@@ -56,6 +56,31 @@
       "reason": "Cargas do veículo do entregador — núcleo do estoque do entregador (F7)."
     },
     {
+      "check": "dado-invisivel",
+      "target": "client_addresses",
+      "reason": "Endereços alternativos do cliente — CRUD nas rotas /crm/client-addresses; tabela específica do módulo CRM."
+    },
+    {
+      "check": "dado-invisivel",
+      "target": "client_tag_links",
+      "reason": "Links cliente ↔ tag — CRUD nas rotas /crm/tag-links; relacionamento many-to-many por tenant."
+    },
+    {
+      "check": "dado-invisivel",
+      "target": "client_tags",
+      "reason": "Tags manuais do cliente — CRUD nas rotas /crm/tags; tag case-insensitive por empresa."
+    },
+    {
+      "check": "dado-invisivel",
+      "target": "client_vip_history",
+      "reason": "Histórico VIP do cliente — append-only; auditoria de mudanças de condição VIP."
+    },
+    {
+      "check": "dado-invisivel",
+      "target": "product_segment_prices",
+      "reason": "Preço por segmento por produto — resolução no backend a partir de clients.tipo; tabela de exceção ao preço padrão."
+    },
+    {
       "check": "tela-sem-link",
       "target": "/cadastro",
       "reason": "Auto-cadastro por convite (hospedado na Vercel) — o link é gerado e enviado ao cliente, não vive no menu interno."

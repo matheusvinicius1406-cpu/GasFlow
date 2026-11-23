@@ -13,6 +13,12 @@ import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import EmptyState from "../components/ui/EmptyState";
 import StatusChip from "../components/ui/StatusChip";
+import {
+  type DriverAvailability,
+  availabilityActionLabel,
+  availabilityLabel,
+  isPaused,
+} from "../logic/availability";
 import { colors, radius, spacing, typography } from "../theme";
 
 export interface RouteDelivery {
@@ -28,6 +34,10 @@ interface Props {
   onOpenDelivery: (deliveryId: string) => void;
   /** Fase 7.5: km percorridos hoje (vem do /driver/me). */
   todayDistanceKm?: number;
+  /** Estado confirmado pelo servidor (nunca inferido da conexão). */
+  availability?: DriverAvailability;
+  onToggleAvailability: () => void;
+  availabilityBusy?: boolean;
 }
 
 export default function RouteTodayScreen({
@@ -35,6 +45,9 @@ export default function RouteTodayScreen({
   onStartRoute,
   onOpenDelivery,
   todayDistanceKm,
+  availability = "AVAILABLE",
+  onToggleAvailability,
+  availabilityBusy = false,
 }: Props) {
   const total = deliveries.length;
   const done = deliveries.filter((d) => d.status === "DELIVERED").length;
@@ -65,6 +78,28 @@ export default function RouteTodayScreen({
 
               <View style={styles.track}>
                 <View style={[styles.trackFill, { width: `${percent}%` }]} />
+              </View>
+
+              <View style={styles.availabilityRow}>
+                <View
+                  style={[
+                    styles.availabilityDot,
+                    isPaused(availability) ? styles.availabilityDotPaused : styles.availabilityDotOnline,
+                  ]}
+                />
+                <Text style={styles.availabilityText}>{availabilityLabel(availability)}</Text>
+                <TouchableOpacity
+                  onPress={onToggleAvailability}
+                  disabled={availabilityBusy}
+                  testID="toggle-availability"
+                  accessibilityRole="button"
+                  accessibilityLabel={availabilityActionLabel(availability)}
+                  style={[styles.availabilityButton, availabilityBusy ? styles.availabilityButtonBusy : null]}
+                >
+                  <Text style={styles.availabilityButtonText}>
+                    {availabilityActionLabel(availability)}
+                  </Text>
+                </TouchableOpacity>
               </View>
 
               {typeof todayDistanceKm === "number" ? (
@@ -152,6 +187,36 @@ const styles = StyleSheet.create({
     borderColor: colors.brand,
   },
   percentText: { color: colors.brand, fontSize: typography.label, fontWeight: "800" },
+  availabilityRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginTop: spacing.md,
+    paddingTop: spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  availabilityDot: { width: 8, height: 8, borderRadius: 4, marginRight: spacing.sm },
+  availabilityDotOnline: { backgroundColor: colors.success },
+  availabilityDotPaused: { backgroundColor: colors.warning },
+  availabilityText: {
+    flex: 1,
+    color: colors.foreground,
+    fontSize: typography.caption,
+    fontWeight: "600",
+  },
+  availabilityButton: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  availabilityButtonBusy: { opacity: 0.5 },
+  availabilityButtonText: {
+    color: colors.brand,
+    fontSize: typography.caption,
+    fontWeight: "700",
+  },
   track: {
     height: 8,
     borderRadius: radius.full,

@@ -1,0 +1,108 @@
+# ═══════════════════════════════════════════════════════════════
+# GasFlow Home Server — borda TLS da LAN (CA interna, R$ 0,00)
+#
+# Único ponto de entrada da rede local. O nginx do `frontend` continua
+# servindo a SPA e fazendo proxy de /api, /auth, /driver, /ws — nada
+# mudou dentro dele. O Caddy só termina TLS na frente.
+#
+# Nomes cobertos pelo certificado (mesma CA interna do Caddy):
+#   - gasflow.home        (hostname local; exige entrada no DNS/hosts)
+#   - $GASFLOW_LAN_IP     (endereço IPv4 privado atual do servidor)
+#
+# A CA raiz fica no volume `gasflow-hs-lab_caddy_data` (fora do Git).
+# Exporte-a e instale no Android para confiar no certificado:
+#   docs/home-server/HOME_SERVER_NETWORK.md
+#
+# `local_certs` obriga a CA interna mesmo para nomes públicos — nenhum
+# certificado sai para a internet e nada depende de ACME.
+#
+# ── IP do cliente (B1) ─────────────────────────────────────────
+# O Caddy SOBRESCREVE X-GasFlow-Client-IP em todo request:
+#   - acesso direto na LAN  → peer do socket ({remote_host});
+#   - acesso via túnel      → CF-Connecting-IP, e só quando o peer é o
+#                             cloudflared (rede `edge`). Header vindo de
+#                             qualquer outro peer é ignorado.
+# X-Forwarded-For é removido para que nada a jusante tente "melhorar" a
+# cadeia com texto controlado pelo cliente.
+# ═══════════════════════════════════════════════════════════════
+
+{
+	local_certs
+	# Sem HTTP→HTTPS automático: a porta 80 do host é de outros serviços
+	# desta máquina (GasFlow Desktop/e2e). Só publicamos 443.
+	auto_https disable_redirects
+	# Navegador/Android que abre `https://<ip>` NÃO envia SNI (RFC 6066
+	# proíbe IP em SNI). Sem um SNI padrão o Caddy não escolhe certificado
+	# e aborta o handshake (TLSV1_ALERT_INTERNAL_ERROR). Com isto, quem
+	# acessa pelo IP recebe o certificado de IP da CA interna.
+	default_sni {$GASFLOW_LAN_IP}
+}
+
+gasflow.home, {$GASFLOW_LAN_IP} {
+	tls internal
+
+	encode gzip
+
+	# Cabeçalhos de segurança na borda. O HSTS vale só para este host;
+	# não force includeSubDomains (a LAN tem outros serviços).
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	# ── Acesso direto (LAN) ────────────────────────────────────
+	# Qualquer peer fora da rede do túnel é tratado como cliente final:
+	# o IP do cliente é o próprio peer TCP, não um header.
+	@direct not remote_ip {$GASFLOW_EDGE_CIDR:172.30.0.0/24}
+	handle @direct {
+		reverse_proxy frontend:80 {
+			header_up X-GasFlow-Client-IP {remote_host}
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto https
+			header_up -X-Forwarded-For
+		}
+	}
+
+	# ── Acesso pelo túnel (cloudflared na rede `edge`) ─────────
+	# Só o peer na sub-rede do túnel pode declarar o IP do cliente, e
+	# apenas via CF-Connecting-IP (gravado pelo Cloudflare). Sem o header,
+	# o backend cai no peer (o cloudflared) — bucket compartilhado, nunca
+	# um IP escolhido pelo cliente.
+	@tunnel remote_ip {$GASFLOW_EDGE_CIDR:172.30.0.0/24}
+	handle @tunnel {
+		reverse_proxy frontend:80 {
+			header_up X-GasFlow-Client-IP {http.request.header.CF-Connecting-IP}
+			header_up X-Real-IP {http.request.header.CF-Connecting-IP}
+			header_up X-Forwarded-Proto https
+			header_up -X-Forwarded-For
+		}
+	}
+
+	# ── Log de acesso ──────────────────────────────────────────
+	# 1) a query string inteira é apagada do URI logado (token de
+	#    rastreamento, /ws?token=... não chegam ao disco);
+	# 2) credenciais em header e cookie são removidas do registro.
+	log {
+		output stdout
+		format filter {
+			wrap console
+			fields {
+				# Token no PRÓPRIO path (link público) → <redacted>
+				request>uri regexp "(/public/tracking/|/public/referral/invite/)[^/?#]*" "$1<redacted>"
+				# Query inteira fora (o primeiro filtro roda antes deste)
+				request>uri regexp "\?.*$" ""
+				# Credenciais em header
+				request>headers>Authorization delete
+				request>headers>Cookie delete
+				request>headers>Set-Cookie delete
+				request>headers>Referer delete
+				# Redirect (307) do FastAPI ecoa a query no Location
+				resp_headers>Location delete
+			}
+		}
+		level INFO
+	}
+}

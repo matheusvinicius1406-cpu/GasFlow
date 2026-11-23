@@ -115,9 +115,16 @@ class PrintWorker {
             if (claimed.kind === "error") {
                 // Erro de rede/back-end/chave: não marca como impressora offline
                 // (o problema pode ser o backend, não a térmica).
+                const changed = this.lastError !== claimed.detail;
                 this.state = "ERROR";
                 this.lastError = claimed.detail;
                 this.lastTickAt = Date.now();
+                // Credencial recusada avisa UMA vez por transição (não a cada
+                // poll de 3s): sem isso o operador só vê "Com erro" e não
+                // descobre que precisa pedir rotação/recuperação ao admin.
+                if (claimed.unauthorized && changed) {
+                    this.emit({ type: "unauthorized", detail: claimed.detail });
+                }
                 return { printed: false };
             }
             if (claimed.kind === "empty") {
@@ -206,7 +213,10 @@ class PrintWorker {
             if (res.status === 401 || res.status === 403) {
                 return {
                     kind: "error",
-                    detail: `chave de serviço rejeitada pelo backend (HTTP ${res.status}) — confira a chave configurada no app`,
+                    unauthorized: true,
+                    detail: `chave de serviço rejeitada pelo backend (HTTP ${res.status}) — ` +
+                        "confira a credencial nas configurações; se o cofre desta máquina foi perdido, " +
+                        "peça ao administrador para rotacionar a credencial do dispositivo",
                 };
             }
             if (!res.ok) {

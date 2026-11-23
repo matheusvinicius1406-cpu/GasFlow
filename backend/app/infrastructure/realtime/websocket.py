@@ -296,25 +296,31 @@ def _verify_ws_token(token: str) -> Optional[dict]:
 
 
 async def _resolve_ws_channel(websocket: WebSocket, meta: dict, channel: str) -> Optional[str]:
-    """Deriva o canal da sessão e valida o tenant. `None` ⇒ canal fechado."""
-    # Derive channel from role if not specified
-    if not channel:
-        if meta["role"] == "DRIVER" and meta.get("driver_id"):
-            channel = f"driver:{meta['driver_id']}"
-        else:
-            channel = f"tenant:{meta['tenant_id']}"
+    """Deriva o canal da sessão e valida o tenant. `None` ⇒ canal fechado.
 
-    # Security: ensure channel matches tenant. Driver sessions attach to their
-    # own driver:{id} channel (o nome não contém o tenant) — permitido apenas
-    # para o próprio driver_id da sessão.
-    if meta["tenant_id"] and meta["tenant_id"] not in channel:
-        if meta.get("role") == "DRIVER" and meta.get("driver_id"):
-            if channel != f"driver:{meta['driver_id']}":
-                await websocket.close(code=4003, reason="Forbidden: channel mismatch")
-                return None
-        else:
-            await websocket.close(code=4003, reason="Forbidden: tenant mismatch")
-            return None
+    Só existem dois formatos de canal (`tenant:{id}` e `driver:{id}`), então a
+    comparação é de IGUALDADE EXATA.
+
+    O bug corrigido: a checagem era `tenant_id not in channel` — substring, não
+    igualdade. Um usuário do tenant `gas` podia assinar `tenant:gas-flow` (e
+    `tenant:gasolina`) porque a string do seu tenant aparecia dentro do nome do
+    canal alheio. Era vazamento cross-tenant de eventos em tempo real por
+    colisão de prefixo.
+    """
+    if meta.get("role") == "DRIVER" and meta.get("driver_id"):
+        expected = f"driver:{meta['driver_id']}"
+        mismatch_reason = "Forbidden: channel mismatch"
+    else:
+        expected = f"tenant:{meta['tenant_id']}"
+        mismatch_reason = "Forbidden: tenant mismatch"
+
+    # Canal não informado: assume o canal natural da sessão.
+    if not channel:
+        return expected
+
+    if channel != expected:
+        await websocket.close(code=4003, reason=mismatch_reason)
+        return None
 
     return channel
 

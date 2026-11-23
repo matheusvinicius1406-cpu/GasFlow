@@ -74,6 +74,10 @@ export interface DeliveryDTO {
   status: string;
 }
 
+import type { DriverAvailability } from "./availability";
+
+export type { DriverAvailability } from "./availability";
+
 export interface DriverMeDTO {
   driver_id: string;
   name: string;
@@ -174,6 +178,30 @@ export async function fetchDriverMe(fetchFn: typeof fetch, baseUrl: string, toke
   });
 }
 
+/**
+ * Alterna o estado do próprio entregador (`POST /driver/availability`).
+ *
+ * Usa o namespace do app (auth principal). O endpoint legado
+ * `/api/v1/driver/availability` não aceita o token de `/auth/login`.
+ */
+export async function setDriverAvailability(
+  fetchFn: typeof fetch,
+  baseUrl: string,
+  token: string,
+  status: DriverAvailability,
+  reason?: string,
+): Promise<{ success: boolean; status: string }> {
+  return requestJson<{ success: boolean; status: string }>(
+    fetchFn,
+    `${baseUrlClean(baseUrl)}/driver/availability`,
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(reason ? { status, reason } : { status }),
+    },
+  );
+}
+
 /** URL do WebSocket de realtime para o canal `driver:{driver_id}`. */
 export function driverWsUrl(baseUrl: string, token: string): string {
   const clean = baseUrlClean(baseUrl).replace(/^http/, "ws");
@@ -186,8 +214,26 @@ export function driverWsUrl(baseUrl: string, token: string): string {
 // (`/auth/login`). As rotas antigas `/api/v1/driver/*` aceitavam só sessão de
 // driver no banco ou JWT de escopo `mobile`, que o app não tem: respondiam 401
 // em aceitar/iniciar/concluir/falhar.
+//
+// Cadeia de estados do backend (driver_api.py — can_* / INVALID_STATE):
+// start (ASSIGNED|DISPATCHED → EN_ROUTE) · arrive (EN_ROUTE → ARRIVED) ·
+// complete (ARRIVED → DELIVERED). O `arrive` é obrigatório: concluir sem
+// chegar responde 400.
 
-export type DeliveryAction = "accept" | "start" | "complete" | "fail";
+export type DeliveryAction = "accept" | "start" | "arrive" | "complete" | "fail";
+
+/**
+ * Payload da ação `fail`.
+ *
+ * O contrato do backend (`ActionRequest` em driver_api.py) é `failure_reason`.
+ * Versões anteriores do app enfileiravam `{ reason }` — itens já persistidos no
+ * dispositivo continuam sendo normalizados aqui para não cair em `OTHER` nem
+ * mandar campo desconhecido.
+ */
+export function failureActionBody(payload: Record<string, unknown>): Record<string, unknown> {
+  const { reason, ...rest } = payload;
+  return { ...rest, failure_reason: rest.failure_reason ?? reason ?? "OTHER" };
+}
 
 /** Envia uma ação da fila. Lança em falha — o OfflineQueue decide o backoff. */
 export async function postDeliveryAction(
@@ -203,13 +249,16 @@ export async function postDeliveryAction(
       ? `${clean}/driver/deliveries/${deliveryId}/accept`
       : action === "start"
         ? `${clean}/driver/deliveries/${deliveryId}/start`
-        : action === "complete"
-          ? `${clean}/driver/deliveries/${deliveryId}/complete`
-          : `${clean}/driver/deliveries/${deliveryId}/fail`;
+        : action === "arrive"
+          ? `${clean}/driver/deliveries/${deliveryId}/arrive`
+          : action === "complete"
+            ? `${clean}/driver/deliveries/${deliveryId}/complete`
+            : `${clean}/driver/deliveries/${deliveryId}/fail`;
+  const body = action === "fail" ? failureActionBody(payload) : payload;
   await requestJson<unknown>(fetchFn, path, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ client_action_id: clientActionId, ...payload }),
+    body: JSON.stringify({ ...body, idempotency_key: clientActionId }),
   });
 }
 

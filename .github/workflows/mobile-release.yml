@@ -1,0 +1,225 @@
+name: Mobile Release
+
+# Publica APK Android + manifesto estável. Só roda em tag `mobile-v*`; não
+# interfere no release do Desktop (`v*`).
+#
+# Antes de usar, um administrador precisa:
+#   1. cadastrar os secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
+#      ANDROID_KEY_ALIAS e ANDROID_KEY_PASSWORD (ver mobile/docs/RELEASE.md);
+#   2. habilitar GitHub Pages com source = "GitHub Actions";
+#   3. proteger a tag `mobile-v*` (environment `mobile-release`, se desejado).
+#
+# O workflow NÃO apaga Releases antigas e NÃO publica downgrade.
+on:
+  push:
+    tags:
+      - "mobile-v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  EXPECTED_SIGNER_SHA256: "4710073cb7b4ed72229d0705a49272ca78c3f90a984ad761e5e801bf0b6bd70c"
+  STABLE_MANIFEST_URL: "https://matheusvinicius1406-cpu.github.io/GasFlow/mobile/stable.json"
+
+jobs:
+  build:
+    name: Build + validar APK + gerar manifesto
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Versão e testes (gate)
+        run: |
+          npm run version:check
+          npm run typecheck
+          npm test
+
+      - name: Conferir tag × version.json
+        run: |
+          VERSION=$(node -p "require('./version.json').versionName")
+          if [ "$GITHUB_REF_NAME" != "mobile-v$VERSION" ]; then
+            echo "::error::tag $GITHUB_REF_NAME não corresponde a mobile-v$VERSION (version.json)"
+            exit 1
+          fi
+
+      - name: Conferir que não há downgrade vs manifesto publicado
+        run: |
+          VERSION_CODE=$(node -p "require('./version.json').versionCode")
+          PUBLISHED=0
+          if RAW=$(curl -fsSL --max-time 20 "$STABLE_MANIFEST_URL"); then
+            PUBLISHED=$(printf '%s' "$RAW" | node -e "
+              let data='';process.stdin.on('data',c=>data+=c).on('end',()=>{
+                try{console.log(Number(JSON.parse(data).version_code)||0)}catch{console.log(0)}
+              })")
+          fi
+          echo "versionCode novo=$VERSION_CODE publicado=$PUBLISHED"
+          if [ "$PUBLISHED" -ge "$VERSION_CODE" ]; then
+            echo "::error::versionCode $VERSION_CODE <= publicado $PUBLISHED — downgrade/republicação bloqueada"
+            exit 1
+          fi
+          echo "PUBLISHED_VERSION_CODE=$PUBLISHED" >> "$GITHUB_ENV"
+
+      - name: Build Release assinado
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          : "${ANDROID_KEYSTORE_BASE64:?secret ANDROID_KEYSTORE_BASE64 ausente}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?secret ANDROID_KEYSTORE_PASSWORD ausente}"
+          : "${ANDROID_KEY_ALIAS:?secret ANDROID_KEY_ALIAS ausente}"
+          : "${ANDROID_KEY_PASSWORD:?secret ANDROID_KEY_PASSWORD ausente}"
+
+          cleanup() {
+            rm -f android/app/release.keystore android/keystore.properties
+          }
+          trap cleanup EXIT
+
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/release.keystore
+          cat > android/keystore.properties <<EOF
+          storeFile=release.keystore
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          keyPassword=$ANDROID_KEY_PASSWORD
+          EOF
+
+          chmod +x android/gradlew
+          (cd android && ./gradlew assembleRelease --no-daemon --stacktrace)
+
+      - name: Validar APK (assinatura, app id, versão)
+        run: |
+          VERSION=$(node -p "require('./version.json').versionName")
+          VERSION_CODE=$(node -p "require('./version.json').versionCode")
+          APK="android/app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK"
+
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+
+          # 1. Assinatura
+          SIGNER=$("$BUILD_TOOLS/apksigner" verify --print-certs "$APK" \
+            | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr -d ':' | tr 'A-F' 'a-f')
+          if [ "$SIGNER" != "$EXPECTED_SIGNER_SHA256" ]; then
+            echo "::error::assinatura divergente: $SIGNER"
+            exit 1
+          fi
+
+          # 2. Application ID + versionCode/Name
+          BADGING=$("$BUILD_TOOLS/aapt" dump badging "$APK")
+          APP_ID=$(printf '%s\n' "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          VCODE=$(printf '%s\n' "$BADGING" | sed -n "s/^package:.*versionCode='\([^']*\)'.*/\1/p")
+          VNAME=$(printf '%s\n' "$BADGING" | sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p")
+          [ "$APP_ID" = "com.gasflowdriver" ] || { echo "::error::applicationId=$APP_ID"; exit 1; }
+          [ "$VCODE" = "$VERSION_CODE" ] || { echo "::error::versionCode=$VCODE != $VERSION_CODE"; exit 1; }
+          [ "$VNAME" = "$VERSION" ] || { echo "::error::versionName=$VNAME != $VERSION"; exit 1; }
+
+          echo "APK validado: $APP_ID $VNAME ($VCODE), assinatura $SIGNER"
+
+      - name: Gerar manifesto estável
+        run: |
+          VERSION=$(node -p "require('./version.json').versionName")
+          APK_URL="https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/GasFlowDriver-$VERSION.apk"
+          mkdir -p "$GITHUB_WORKSPACE/dist/mobile"
+          cp android/app/build/outputs/apk/release/app-release.apk \
+            "$GITHUB_WORKSPACE/dist/GasFlowDriver-$VERSION.apk"
+
+          NOTES="release-notes/$VERSION.md"
+          ARGS=(--apk "$GITHUB_WORKSPACE/dist/GasFlowDriver-$VERSION.apk" --apk-url "$APK_URL"
+                --out "$GITHUB_WORKSPACE/dist/mobile/stable.json")
+          if [ -f "$NOTES" ]; then
+            ARGS+=(--changelog-file "$NOTES")
+          fi
+          node scripts/generate-manifest.mjs "${ARGS[@]}"
+
+          node scripts/validate-manifest.mjs "$GITHUB_WORKSPACE/dist/mobile/stable.json" \
+            --current-version-code "${PUBLISHED_VERSION_CODE:-0}"
+
+      - name: Publicar artefatos da run
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-release
+          path: dist/
+          retention-days: 14
+
+  release:
+    name: Publicar GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: mobile-release
+          path: dist
+      - name: Criar Release (sem sobrescrever)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(node -p "require('./mobile/version.json').versionName")
+          TAG="mobile-v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::release $TAG já existe — versões não são republicadas"
+            exit 1
+          fi
+          NOTES="mobile/release-notes/$VERSION.md"
+          if [ -f "$NOTES" ]; then
+            gh release create "$TAG" \
+              "dist/GasFlowDriver-$VERSION.apk" "dist/mobile/stable.json" \
+              --title "GasFlow Mobile $VERSION" --notes-file "$NOTES"
+          else
+            gh release create "$TAG" \
+              "dist/GasFlowDriver-$VERSION.apk" "dist/mobile/stable.json" \
+              --title "GasFlow Mobile $VERSION" --generate-notes
+          fi
+
+  pages:
+    name: Publicar manifesto estável (GitHub Pages)
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mobile-release
+          path: dist
+      # O site do projeto é servido em /GasFlow/; para o app encontrar
+      # /GasFlow/mobile/stable.json o artefato precisa ter mobile/stable.json.
+      # NUNCA publicamos uma run sem o job `release` verde.
+      - name: Montar artefato do Pages
+        run: |
+          mkdir -p pages/mobile
+          cp dist/mobile/stable.json pages/mobile/stable.json
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: pages
+      - id: deployment
+        uses: actions/deploy-pages@v4

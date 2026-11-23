@@ -2,8 +2,11 @@
 
 - Chave do bucket: hash do Bearer token (nunca token cru em chave de Redis
   nem em log).
-- X-Forwarded-For só é honrado com RATE_LIMIT_TRUST_PROXY=1 (default OFF —
-  fora de proxy, o cliente escreveria o próprio IP e escolheria o bucket).
+- IP vem de `app.core.client_ip`: header de IP só é aceito quando o peer é
+  um proxy autorizado. `X-Forwarded-For` NÃO é lido em nenhuma hipótese —
+  aceitar cadeia vinda de fora é entregar o bucket ao cliente.
+- Chave com namespace (ambiente + política + grupo): `/auth/me` não consome
+  o orçamento de `/auth/login`.
 - Swagger/ReDoc/OpenAPI: ligados fora de produção, desligados com
   ENVIRONMENT=production, e DOCS_ENABLED é autoridade em ambos os lados.
 """
@@ -13,7 +16,14 @@ import os
 from starlette.requests import Request
 
 from app.core.config import env_flag, settings
-from app.core.rate_limit import _client_id
+import app.core.rate_limit as rate_limit
+from app.core.rate_limit import (
+    FAIL_CLOSED_POLICIES,
+    _bucket_key,
+    _client_id,
+    _consume,
+    _resolve_policy,
+)
 
 
 def _req(headers=None, client=("10.0.0.1", 40000)) -> Request:
@@ -57,14 +67,84 @@ class TestChaveDoBucket:
         assert settings.rate_limit_trust_proxy is False
         assert _client_id(req) == "10.0.0.1"
 
-    def test_xff_honrado_quando_confia_no_proxy(self, monkeypatch):
+    def test_xff_nunca_e_lido_mesmo_com_a_flag_antiga(self, monkeypatch):
+        # A flag RATE_LIMIT_TRUST_PROXY não existe mais como caminho de IP:
+        # quem decide é o CIDR do peer, não um booleano que confia em todos.
         monkeypatch.setattr(settings, "rate_limit_trust_proxy", True, raising=False)
         req = _req({"X-Forwarded-For": "9.9.9.9, 8.8.8.8"})
-        assert _client_id(req) == "xff:9.9.9.9"
+        assert _client_id(req) == "10.0.0.1"
 
-    def test_xff_vazio_cai_no_ip(self, monkeypatch):
-        monkeypatch.setattr(settings, "rate_limit_trust_proxy", True, raising=False)
-        assert _client_id(_req()) == "10.0.0.1"
+    def test_header_proprio_honrado_so_com_proxy_autorizado(self, monkeypatch):
+        monkeypatch.setenv("CLIENT_IP_TRUSTED_PROXIES", "10.0.0.1/32")
+        req = _req({"X-GasFlow-Client-IP": "9.9.9.9"})
+        assert _client_id(req) == "9.9.9.9"
+
+    def test_header_proprio_ignorado_de_peer_fora_do_cidr(self, monkeypatch):
+        monkeypatch.setenv("CLIENT_IP_TRUSTED_PROXIES", "172.21.0.0/16")
+        req = _req({"X-GasFlow-Client-IP": "9.9.9.9"})
+        assert _client_id(req) == "10.0.0.1"
+
+
+class TestPoliticaEGrupo:
+    """Sem grupo, endpoints da mesma família dividem o mesmo balde."""
+
+    def test_login_tem_orcamento_proprio(self):
+        nome, grupo, limite, janela = _resolve_policy("/auth/login")
+        assert (nome, grupo, limite, janela) == ("login", "auth/login", 5, 300)
+
+    def test_me_nao_consome_o_bucket_de_login(self):
+        nome, grupo, _, _ = _resolve_policy("/auth/me")
+        assert nome == "read"
+        assert grupo != "auth/login"
+        assert _bucket_key(*_resolve_policy("/auth/me")[:2], "10.0.0.1") != _bucket_key(
+            *_resolve_policy("/auth/login")[:2], "10.0.0.1"
+        )
+
+    def test_chave_tem_namespace_de_ambiente_politica_e_grupo(self):
+        chave = _bucket_key("login", "auth/login", "10.0.0.1")
+        assert chave == f"gasflow:{settings.environment}:login:auth/login:10.0.0.1"
+
+    def test_login_falha_fechado(self):
+        # Indisponibilidade do contador não pode virar login sem limite.
+        assert "login" in FAIL_CLOSED_POLICIES
+
+
+class TestFalhaDoLimiter:
+    """Falha de infraestrutura não pode virar desproteção silenciosa."""
+
+    def test_login_cai_para_o_limiter_local(self, monkeypatch):
+        def _boom(*_a, **_k):
+            raise RuntimeError("redis down")
+
+        monkeypatch.setattr(rate_limit._limiter, "check", _boom)
+
+        resultado = _consume("k", "login", 5, 300)
+        assert resultado is not None
+        assert resultado[0] is True  # o balde local respondeu
+
+    def test_login_nega_quando_nem_o_local_responde(self, monkeypatch):
+        def _boom(*_a, **_k):
+            raise RuntimeError("sem contador")
+
+        monkeypatch.setattr(rate_limit._limiter, "check", _boom)
+        monkeypatch.setattr(rate_limit._fallback_limiter, "check", _boom)
+
+        assert _consume("k", "login", 5, 300) is None  # chamador responde 503
+
+    def test_politica_nao_sensivel_nao_derruba_a_api(self, monkeypatch):
+        def _boom(*_a, **_k):
+            raise RuntimeError("redis down")
+
+        monkeypatch.setattr(rate_limit._limiter, "check", _boom)
+
+        assert _consume("k", "read", 120, 60) == (True, {})
+
+    def test_cgnat_clientes_diferentes_buckets_diferentes(self):
+        # Mesmo IP público, identidades distintas: o balde de um não é o do outro
+        # quando há token (o caso do app, que manda Bearer).
+        a = _client_id(_req({"Authorization": "Bearer driver-a"}))
+        b = _client_id(_req({"Authorization": "Bearer driver-b"}))
+        assert a != b
 
 
 class TestEnvFlag:

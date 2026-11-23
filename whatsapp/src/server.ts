@@ -1,6 +1,5 @@
 import 'dotenv/config';
 import express from 'express';
-import { CONNECT_PAGE_HTML } from './connect-page.js';
 import { closeDb, countLists, insertList } from './db.js';
 import { providerManager } from './provider/provider-manager.js';
 import { router } from './routes.js';
@@ -8,7 +7,14 @@ import { startWorker, stopWorker } from './broadcast.js';
 import { forwardIncomingMessage, type RawIncomingMessage } from './incoming.js';
 import { logger } from './log.js';
 import { requireAuth } from './auth.js';
-import { renderMetrics, METRICS_CONTENT_TYPE } from './metrics.js';
+import { registerInfrastructureRoutes } from './infrastructure-routes.js';
+import {
+  installBodyParsers,
+  originGuard,
+  rateLimit,
+  securityHeaders,
+} from './http-security.js';
+import { configuredAccountIds, warnMissingCredentials } from './service-credentials.js';
 
 const PORT = Number(process.env.PORT ?? 3000);
 
@@ -33,48 +39,29 @@ function seedDefaultListsIfEmpty(): void {
 async function main(): Promise<void> {
   const startedAt = Date.now();
   const app = express();
-  // 30mb: a rota de mídia aceita 25MB base64 (+overhead JSON) — o default
-  // de 100KB rejeitava a maioria das mídias com 413 antes de chegar à rota.
-  app.use(express.json({ limit: '30mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '30mb' }));
 
-  // ── Liveness: process is alive ──────────────────────────
-  app.get('/api/health', (_req, res) => {
-    const mem = process.memoryUsage();
-    const accounts = providerManager.getAllAccounts();
-    res.json({
-      ok: true,
-      uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
-      memory: { rssMb: Math.round(mem.rss / 1024 / 1024), heapUsedMb: Math.round(mem.heapUsed / 1024 / 1024) },
-      whatsapp: { accounts, total: accounts.length },
-    });
-  });
+  // Atrás do Caddy/nginx, `req.ip` é o IP do proxy até isto ser ligado. Sem
+  // TRUST_PROXY o rate limit fica mais grosso (um balde por proxy), nunca
+  // ausente — por isso o default é seguro e o operador liga quando faz sentido.
+  if (process.env.TRUST_PROXY) {
+    const value = Number(process.env.TRUST_PROXY);
+    app.set('trust proxy', Number.isNaN(value) ? process.env.TRUST_PROXY : value);
+  }
 
-  // ── Readiness: provider manager initialized ─────────────
-  app.get('/api/ready', (_req, res) => {
-    const accountIds = providerManager.getAccountIds();
-    const ready = accountIds.length > 0;
-    res.status(ready ? 200 : 503).json({
-      ready,
-      accounts: accountIds,
-      total: accountIds.length,
-    });
-  });
+  // P0 §4.5: cabeçalhos de segurança e política de origem antes de qualquer
+  // coisa que produza resposta — inclusive antes de health/ready.
+  app.use(securityHeaders);
+  app.use(originGuard);
+  app.use(rateLimit);
 
-  // Backward compat
-  app.get('/connect', (_req, res) => {
-    res.type('html').send(CONNECT_PAGE_HTML);
-  });
+  // Limite de corpo POR ROTA: 256 KB por padrão; 30 MB só na rota de mídia
+  // (que legitimamente aceita 25 MB de base64).
+  installBodyParsers(app);
 
-  // ── Prometheus metrics ─────────────────────────────────
-  app.get('/metrics', async (_req, res) => {
-    try {
-      res.set('Content-Type', METRICS_CONTENT_TYPE);
-      res.send(await renderMetrics());
-    } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'metrics error' });
-    }
-  });
+  // ── Rotas de infraestrutura (health/ready/connect/metrics) ──
+  // SEC-02: extraídas para src/infrastructure-routes.ts (testabilidade e
+  // política de exposição centralizada — ver cabeçalho do módulo).
+  registerInfrastructureRoutes(app, startedAt);
 
   app.use('/api', router);
 
@@ -101,6 +88,12 @@ async function main(): Promise<void> {
     });
   }
   logger.info('incoming.bridge.wired', { accounts: providerManager.getAccountIds() });
+
+  // P0 multiempresa: sem credencial própria, a conta não consegue falar com o
+  // backend (401 em incoming e crm-sync). Avisa no boot quais contas estão sem
+  // credencial — só os IDs, nunca as chaves.
+  warnMissingCredentials(providerManager.getAccountIds());
+  logger.info('service-credentials.loaded', { accounts: configuredAccountIds() });
 
   seedDefaultListsIfEmpty();
   startWorker();
