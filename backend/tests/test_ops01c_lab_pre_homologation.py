@@ -13,8 +13,8 @@ Complementa `test_ops01b_homeserver_profile.py` cobrindo o que o plano
   container (nunca no host, nunca em SQLite do cwd);
 - nenhum bind mount de dado operacional (`C:\\gf`, `gasflow.db`, sessão);
 - `data/prototype-contacts/app.db`: só metadados de esquema são lidos aqui,
-  nunca registros (PII) — e o arquivo precisa continuar rastreado para o
-  dono decidir a limpeza (P1-1);
+  nunca registros (PII) — e o arquivo não pode voltar a ser rastreado
+  (higienizado em 2026-11-23);
 - documentação das fases LAB-01..LAB-06 com pré-requisitos, comandos,
   critérios, abort e limpeza.
 
@@ -29,7 +29,6 @@ import json
 import os
 import re
 import shutil
-import sqlite3
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -306,9 +305,13 @@ def test_lab_env_file_stays_out_of_git_and_real_file_is_optional() -> None:
 # ── P1-1: metadados do banco de protótipo (sem registros) ───────
 
 
-def test_prototype_contacts_db_is_tracked_and_pii_columns_are_known() -> None:
-    """Só esquema/contagens: nenhum registro (PII) é lido ou impresso."""
-    assert APP_DB.exists(), "data/prototype-contacts/app.db ausente"
+def test_prototype_contacts_db_is_untracked_and_ignored() -> None:
+    """P1-1 fechado: o banco do protótipo não pode voltar ao Git.
+
+    O histórico foi higienizado em 2026-11-23 (``data/prototype-contacts/``
+    removido de todas as refs). Uma cópia local, se existir, é operacional e
+    precisa permanecer ignorada; nada do conteúdo é lido aqui.
+    """
     tracked = subprocess.run(
         ["git", "ls-files", "--error-unmatch", "data/prototype-contacts/app.db"],
         cwd=str(REPO_ROOT),
@@ -316,19 +319,16 @@ def test_prototype_contacts_db_is_tracked_and_pii_columns_are_known() -> None:
         text=True,
         timeout=60,
     )
-    assert tracked.returncode == 0, "app.db deixou de ser rastreado sem decisão do dono (P1-1)"
+    assert tracked.returncode != 0, "app.db voltou a ser rastreado (vazaria PII)"
 
-    uri = APP_DB.resolve().as_uri() + "?mode=ro"
-    connection = sqlite3.connect(uri, uri=True)
-    try:
-        tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        assert "contacts" in tables, "tabela contacts ausente (metadado esperado)"
-        columns = {row[1] for row in connection.execute("PRAGMA table_info(contacts)")}
-        assert {"phone", "jid", "name"} <= columns, "colunas de PII esperadas ausentes"
-        count = connection.execute("SELECT count(*) FROM contacts").fetchone()[0]
-        assert count > 0, "contagem inesperada: arquivo vazio não é o caso documentado"
-    finally:
-        connection.close()
+    ignored = subprocess.run(
+        ["git", "check-ignore", "-q", str(APP_DB.relative_to(REPO_ROOT))],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert ignored.returncode == 0, "data/prototype-contacts/ não está no .gitignore"
 
 
 # ── Documentação das fases do laboratório ───────────────────────
