@@ -100,3 +100,19 @@ deploy/home-server/.env.lab
 # exportada para instalar no Android ficam fora do Git.
 deploy/home-server/.env.homeserver
 deploy/home-server/certs/
+
+# --- Higiene do repositorio (2026-11-23) -------------------------------
+# Dado operacional (bancos, listas de contatos, exports) e credencial local
+# nunca voltam ao Git. Leia docs/security/repository-hygiene.md antes de
+# remover qualquer regra abaixo: elas foram adicionadas na higienizacao do
+# historico e a remocao reabre o risco de recontaminacao.
+/data/prototype-contacts/
+/data/export-broadcast/
+/data/pendentes-renomeacao-*.json
+/data/renomeador-ia-*.json
+/_legado_raiz/gasflow.db
+/_legado_raiz/_pend_part*.txt
+/deploy/home-server/*.identity
+/deploy/home-server/.env.lab*
+!/deploy/home-server/.env.lab.example
+/.env.lab.*
