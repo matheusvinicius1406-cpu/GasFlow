@@ -123,3 +123,19 @@ Não foram apagados.
 
 Ver `docs/reports/audits/2026-11-27-test-run.md` (execução na árvore de
 `origin/main`, não na campanha obsoleta).
+
+## 7. Resolução aplicada em 27/11 (segunda etapa)
+
+- `main` local alinhada à remota (`54ad4ac`), com o SHA antigo preservado em
+  `archive/main-local-pre-sync-20261127` -> `656d2de` (também enviada ao
+  remoto). `main` não era usada por nenhuma worktree no momento da troca.
+- Worktree `GasFlow-d2-qr-implementation`: provado que os 236 arquivos em
+  disco eram idênticos byte a byte aos blobs de `599e2d3` (0 arquivos
+  exclusivos, 0 divergentes). Backup em
+  `GasFlow-backups/GasFlow-d2-qr-implementation-20261127/`, checkout íntegro
+  recriado no mesmo caminho e branch reanexada.
+- Worktrees aninhadas `GasFlow-integration/GasFlow-d2-qr-binding` e
+  `.../mobile-worktree`: mesmo defeito (índice ausente, 0 arquivos exclusivos).
+  Backups em `GasFlow-backups/integration-*-20261127/` e registros removidos.
+- Resultado: **7 worktrees, todas com `git status` vazio**. O volume fantasma
+  de 1.391 entradas caiu para 0. Nenhuma branch foi apagada.
