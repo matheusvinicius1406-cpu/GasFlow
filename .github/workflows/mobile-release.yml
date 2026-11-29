@@ -218,7 +218,7 @@ jobs:
           mkdir -p pages/mobile
           cp dist/mobile/stable.json pages/mobile/stable.json
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: pages
       - id: deployment
