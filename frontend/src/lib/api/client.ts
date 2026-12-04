@@ -396,7 +396,5 @@ export const api = {
     test: (prompt: string) => apiClient.post('/ai/test', { prompt }),
     settings: () => apiClient.get('/ai/settings'),
     updateSettings: (data: { enabled?: boolean }) => apiClient.patch('/ai/settings', data),
-    downloadModel: () => apiClient.post('/ai/model/download'),
-    downloadProgress: () => apiClient.get('/ai/model/download-progress'),
   },
 }

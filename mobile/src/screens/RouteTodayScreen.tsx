@@ -57,6 +57,8 @@ interface Props {
   deliveries: RouteDelivery[];
   onStartRoute: () => void;
   onOpenDelivery: (deliveryId: string) => void;
+  /** Abre o assistente de IA (backend central). */
+  onOpenAssistant?: () => void;
   /** Fase 7.5: km percorridos hoje (vem do /driver/me). */
   todayDistanceKm?: number;
   /** Estado confirmado pelo servidor (nunca inferido da conexão). */
@@ -106,6 +108,7 @@ export default function RouteTodayScreen({
   deliveries,
   onStartRoute,
   onOpenDelivery,
+  onOpenAssistant,
   todayDistanceKm,
   availability = "AVAILABLE",
   onToggleAvailability,
@@ -258,6 +261,15 @@ export default function RouteTodayScreen({
                   testID="start-route"
                   accessibilityLabel="Iniciar rota do dia e ativar o rastreamento"
                 />
+                {onOpenAssistant ? (
+                  <Button
+                    title="Assistente"
+                    variant="ghost"
+                    onPress={onOpenAssistant}
+                    testID="open-assistant"
+                    accessibilityLabel="Abrir assistente de IA"
+                  />
+                ) : null}
               </View>
             </GlassCard>
 
@@ -446,7 +458,7 @@ const styles = StyleSheet.create({
   availabilityButtonText: { color: colors.brand, fontSize: typography.label, fontWeight: "800" },
   alertRow: { flexDirection: "row", gap: spacing.sm, alignItems: "flex-start", marginTop: spacing.md },
   alertText: { flex: 1, color: colors.warning, fontSize: typography.caption, lineHeight: 17 },
-  heroAction: { marginTop: spacing.lg },
+  heroAction: { marginTop: spacing.lg, gap: spacing.sm },
   metricsGrid: {
     flexDirection: "row",
     flexWrap: "wrap",

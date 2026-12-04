@@ -1,0 +1,813 @@
+"""Handlers reais das ferramentas do GasFlow AI (Fase 2).
+
+Cada handler funciona com o ``ToolRuntime``: abre a própria sessão, escopa pelo
+tenant autenticado e devolve um dicionário serializável. Nenhum handler aceita
+SQL, caminho de arquivo, comando de sistema ou nome de função arbitrário.
+
+Regra de ouro: ferramentas de preparação devolvem RASCUNHOS. Elas nunca gravam
+nem enviam nada — a confirmação humana é o único caminho para uma operação.
+"""
+
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Optional
+
+from app.application.ai.tool_runtime import ToolExecutionError, ToolRuntime
+
+
+# ── helpers ────────────────────────────────────────────────
+
+
+def _iso(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return str(value)
+
+
+def _enum(value: Any) -> Any:
+    return value.value if hasattr(value, "value") else value
+
+
+def _client_payload(client) -> Dict[str, Any]:
+    return {
+        "codigo": client.codigo,
+        "nome": client.nome,
+        "telefone": client.telefone,
+        "email": getattr(client, "email", None),
+        "tipo": getattr(client, "tipo", None),
+        "bairro": getattr(client, "bairro", None),
+        "ativo": getattr(client, "ativo", True),
+    }
+
+
+def _order_payload(order) -> Dict[str, Any]:
+    return {
+        "codigo": order.codigo,
+        "client_codigo": order.client_codigo,
+        "status": _enum(order.status),
+        "total": float(order.total or 0),
+        "payment_status": _enum(getattr(order, "payment_status", None)),
+        "created_at": _iso(getattr(order, "created_at", None)),
+    }
+
+
+def _ensure(value: Any, field: str) -> Any:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        raise ToolExecutionError("MISSING_ARGUMENT", f"'{field}' é obrigatório")
+    return value
+
+
+# ── Clientes ───────────────────────────────────────────────
+
+
+def search_customers(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.infrastructure.repositories.client_repository import SQLAlchemyClientRepository
+
+    with rt.session() as db:
+        repo = SQLAlchemyClientRepository(db, rt.tenant_id)
+        clients, total = repo.buscar(
+            query=(args.get("query") or "").strip(),
+            ativo=True,
+            page=1,
+            page_size=int(args.get("limit", 10)),
+        )
+        return {"total": total, "items": [_client_payload(c) for c in clients]}
+
+
+def get_customer_profile(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.application.client.use_cases import Customer360UseCase
+    from app.infrastructure.repositories.client_repository import SQLAlchemyClientRepository
+    from app.infrastructure.repositories.financial_repositories import SQLAlchemyReceivableRepository
+    from app.infrastructure.repositories.order_repository import SQLAlchemyOrderRepository
+
+    codigo = _ensure(args.get("customer_codigo"), "customer_codigo")
+    with rt.session() as db:
+        repo = SQLAlchemyClientRepository(db, rt.tenant_id)
+        client = repo.buscar_por_codigo(codigo)
+        if not client:
+            raise ToolExecutionError("CUSTOMER_NOT_FOUND", "Cliente não encontrado")
+        uc = Customer360UseCase(
+            repo,
+            SQLAlchemyOrderRepository(db, rt.tenant_id),
+            receivable_repository=SQLAlchemyReceivableRepository(db, rt.tenant_id),
+        )
+        profile = uc.execute(codigo) or {}
+        profile.setdefault("customer", _client_payload(client))
+        return profile
+
+
+def get_customer_history(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.infrastructure.repositories.client_repository import SQLAlchemyClientRepository
+    from app.infrastructure.repositories.order_repository import SQLAlchemyOrderRepository
+
+    codigo = _ensure(args.get("customer_codigo"), "customer_codigo")
+    limit = int(args.get("limit", 20))
+    with rt.session() as db:
+        client = SQLAlchemyClientRepository(db, rt.tenant_id).buscar_por_codigo(codigo)
+        if not client:
+            raise ToolExecutionError("CUSTOMER_NOT_FOUND", "Cliente não encontrado")
+        orders = SQLAlchemyOrderRepository(db, rt.tenant_id).get_customer_orders(codigo)
+        interactions = _customer_interactions(db, rt.tenant_id, codigo, client.telefone)
+        return {
+            "customer_codigo": codigo,
+            "orders": [_order_payload(o) for o in orders[:limit]],
+            "interactions": interactions,
+            "total_orders": len(orders),
+        }
+
+
+def get_customer_orders(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.infrastructure.repositories.order_repository import SQLAlchemyOrderRepository
+
+    codigo = _ensure(args.get("customer_codigo"), "customer_codigo")
+    with rt.session() as db:
+        orders = SQLAlchemyOrderRepository(db, rt.tenant_id).get_customer_orders(codigo)
+        return {
+            "customer_codigo": codigo,
+            "count": len(orders),
+            "items": [_order_payload(o) for o in orders[: int(args.get("limit", 20))]],
+        }
+
+
+def _customer_interactions(db, tenant_id: str, codigo: str, telefone: str) -> List[Dict[str, Any]]:
+    """Metadados de conversa — sem copiar o conteúdo das mensagens para a IA."""
+    from sqlalchemy import func
+
+    from app.infrastructure.repositories.whatsapp_model import (
+        WhatsAppConversationModel,
+        WhatsAppMessageModel,
+    )
+
+    q = db.query(WhatsAppConversationModel).filter(WhatsAppConversationModel.tenant_id == tenant_id)
+    q = q.filter(
+        (WhatsAppConversationModel.client_codigo == codigo) | (WhatsAppConversationModel.phone_number == telefone)
+    )
+    conversations = q.order_by(WhatsAppConversationModel.updated_at.desc()).limit(10).all()
+    result = []
+    for conv in conversations:
+        count = (
+            db.query(func.count(WhatsAppMessageModel.id))
+            .filter(WhatsAppMessageModel.conversation_id == conv.id)
+            .scalar()
+            or 0
+        )
+        result.append(
+            {
+                "conversation_id": conv.id,
+                "status": conv.status,
+                "channel": conv.account_id,
+                "messages": int(count),
+                "last_message_at": _iso(conv.last_message_at),
+            }
+        )
+    return result
+
+
+def get_customer_interactions(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.infrastructure.repositories.client_repository import SQLAlchemyClientRepository
+
+    codigo = _ensure(args.get("customer_codigo"), "customer_codigo")
+    with rt.session() as db:
+        client = SQLAlchemyClientRepository(db, rt.tenant_id).buscar_por_codigo(codigo)
+        if not client:
+            raise ToolExecutionError("CUSTOMER_NOT_FOUND", "Cliente não encontrado")
+        interactions = _customer_interactions(db, rt.tenant_id, codigo, client.telefone)
+        return {"customer_codigo": codigo, "count": len(interactions), "items": interactions}
+
+
+# ── Pedidos ────────────────────────────────────────────────
+
+
+def search_orders(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.domain.order.entity import OrderStatus
+    from app.infrastructure.repositories.order_repository import SQLAlchemyOrderRepository
+
+    status = None
+    if args.get("status"):
+        try:
+            status = OrderStatus(str(args["status"]).upper())
+        except ValueError as exc:
+            raise ToolExecutionError("INVALID_STATUS", f"status inválido: {args['status']}") from exc
+
+    with rt.session() as db:
+        orders = SQLAlchemyOrderRepository(db, rt.tenant_id).listar_todos(status=status)
+        client = args.get("client_codigo")
+        if client:
+            orders = [o for o in orders if o.client_codigo == client]
+        limit = int(args.get("limit", 20))
+        return {"count": len(orders), "items": [_order_payload(o) for o in orders[:limit]]}
+
+
+def get_order_status(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.infrastructure.repositories.order_repository import SQLAlchemyOrderRepository
+
+    codigo = _ensure(args.get("order_codigo"), "order_codigo")
+    with rt.session() as db:
+        order = SQLAlchemyOrderRepository(db, rt.tenant_id).buscar_por_codigo(codigo)
+        if not order:
+            raise ToolExecutionError("ORDER_NOT_FOUND", "Pedido não encontrado")
+        return _order_payload(order)
+
+
+def get_order_details(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.infrastructure.repositories.order_item_repository import SQLAlchemyOrderItemRepository
+    from app.infrastructure.repositories.order_repository import SQLAlchemyOrderRepository
+
+    codigo = _ensure(args.get("order_codigo"), "order_codigo")
+    with rt.session() as db:
+        order = SQLAlchemyOrderRepository(db, rt.tenant_id).buscar_por_codigo(codigo)
+        if not order:
+            raise ToolExecutionError("ORDER_NOT_FOUND", "Pedido não encontrado")
+        items = SQLAlchemyOrderItemRepository(db, rt.tenant_id).listar_por_pedido(codigo)
+        payload = _order_payload(order)
+        payload["items"] = [
+            {
+                "product": i.product_nome,
+                "quantity": i.quantity,
+                "unit_price": float(i.unit_price),
+            }
+            for i in items
+        ]
+        return payload
+
+
+# ── Entregas e motoristas ──────────────────────────────────
+
+
+def get_delivery_status(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.infrastructure.repositories.delivery_persistence_repository import (
+        SQLAlchemyDeliveryPersistenceRepository,
+    )
+
+    delivery_id = _ensure(args.get("delivery_id"), "delivery_id")
+    with rt.session() as db:
+        repo = SQLAlchemyDeliveryPersistenceRepository(db, rt.tenant_id)
+        record = repo.get_delivery(delivery_id)
+        if not record:
+            raise ToolExecutionError("DELIVERY_NOT_FOUND", "Entrega não encontrada")
+        return {
+            "delivery_id": record.delivery_id,
+            "order_id": record.order_id,
+            "status": record.status,
+            "driver_id": record.driver_id,
+            "customer_codigo": record.customer_codigo,
+            "city": record.address_city,
+            "neighborhood": record.address_neighborhood,
+            "created_at": _iso(record.created_at),
+            "updated_at": _iso(getattr(record, "updated_at", None)),
+        }
+
+
+def get_delivery_history(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.infrastructure.repositories.delivery_persistence_repository import (
+        SQLAlchemyDeliveryPersistenceRepository,
+    )
+
+    with rt.session() as db:
+        repo = SQLAlchemyDeliveryPersistenceRepository(db, rt.tenant_id)
+        records = repo.list_deliveries(
+            status=args.get("status"),
+            driver_id=args.get("driver_id"),
+            limit=int(args.get("limit", 20)),
+        )
+        return {
+            "count": len(records),
+            "items": [
+                {
+                    "delivery_id": r.delivery_id,
+                    "order_id": r.order_id,
+                    "status": r.status,
+                    "driver_id": r.driver_id,
+                    "created_at": _iso(r.created_at),
+                }
+                for r in records
+            ],
+        }
+
+
+def get_driver_status(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.infrastructure.repositories.delivery_persistence_repository import (
+        SQLAlchemyDeliveryPersistenceRepository,
+    )
+    from app.infrastructure.repositories.delivery_repository import SQLAlchemyDeliveryDriverRepository
+
+    with rt.session() as db:
+        drivers = SQLAlchemyDeliveryDriverRepository(db, rt.tenant_id).listar_todos()
+        wanted = args.get("driver_id")
+        if wanted:
+            drivers = [d for d in drivers if d.codigo == wanted]
+        delivery_repo = SQLAlchemyDeliveryPersistenceRepository(db, rt.tenant_id)
+        payload = []
+        for driver in drivers:
+            records = delivery_repo.list_by_driver(driver.codigo)
+            by_status: Dict[str, int] = {}
+            for record in records:
+                by_status[record.status] = by_status.get(record.status, 0) + 1
+            payload.append(
+                {
+                    "codigo": driver.codigo,
+                    "nome": driver.nome,
+                    "ativo": getattr(driver, "ativo", True),
+                    "entregas_por_status": by_status,
+                }
+            )
+        return {"count": len(payload), "items": payload}
+
+
+def get_route_summary(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.infrastructure.repositories.route_repository import SQLAlchemyRouteRepository
+
+    with rt.session() as db:
+        routes = SQLAlchemyRouteRepository(db).list_by_tenant(
+            rt.tenant_id,
+            status=args.get("status"),
+            driver_id=args.get("driver_id"),
+        )
+        if args.get("route_id"):
+            routes = [r for r in routes if r.id == args["route_id"]]
+        return {
+            "count": len(routes),
+            "items": [
+                {
+                    "route_id": r.id,
+                    "status": r.status,
+                    "driver_id": r.driver_id,
+                    "created_at": _iso(r.created_at),
+                    "stops": len(r.stops) if hasattr(r, "stops") else None,
+                }
+                for r in routes[: int(args.get("limit", 20))]
+            ],
+        }
+
+
+# ── Comercial e catálogo ───────────────────────────────────
+
+
+def get_sales_summary(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.infrastructure.repositories.order_repository import SQLAlchemyOrderRepository
+
+    days = int(args.get("days", 30))
+    cutoff = datetime.utcnow() - timedelta(days=days)
+    with rt.session() as db:
+        orders = SQLAlchemyOrderRepository(db, rt.tenant_id).listar_todos()
+        in_period = [o for o in orders if getattr(o, "created_at", None) and o.created_at >= cutoff]
+        paid = sum(float(o.total or 0) for o in in_period if _enum(o.payment_status) == "PAID")
+        return {
+            "period_days": days,
+            "orders": len(in_period),
+            "sales_value": round(sum(float(o.total or 0) for o in in_period), 2),
+            "paid_value": round(paid, 2),
+            "average_ticket": round(
+                (sum(float(o.total or 0) for o in in_period) / len(in_period)) if in_period else 0,
+                2,
+            ),
+        }
+
+
+def get_product_information(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.infrastructure.repositories.product_repository import SQLAlchemyProductRepository
+
+    with rt.session() as db:
+        repo = SQLAlchemyProductRepository(db, rt.tenant_id)
+        codigo = args.get("product_codigo")
+        if codigo:
+            product = repo.buscar_por_codigo(codigo)
+            if not product:
+                raise ToolExecutionError("PRODUCT_NOT_FOUND", "Produto não encontrado")
+            products = [product]
+        else:
+            query = (args.get("query") or "").lower()
+            products = repo.listar_todos()
+            if query:
+                products = [p for p in products if query in p.nome.lower() or query in p.codigo.lower()]
+        return {
+            "count": len(products),
+            "items": [
+                {
+                    "codigo": p.codigo,
+                    "nome": p.nome,
+                    "tipo": getattr(p, "tipo", None),
+                    "ativo": getattr(p, "ativo", True),
+                }
+                for p in products[: int(args.get("limit", 20))]
+            ],
+        }
+
+
+def get_product_prices(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.infrastructure.repositories.product_repository import SQLAlchemyProductRepository
+
+    with rt.session() as db:
+        repo = SQLAlchemyProductRepository(db, rt.tenant_id)
+        codigo = args.get("product_codigo")
+        products = [repo.buscar_por_codigo(codigo)] if codigo else repo.listar_todos()
+        products = [p for p in products if p]
+        if codigo and not products:
+            raise ToolExecutionError("PRODUCT_NOT_FOUND", "Produto não encontrado")
+        return {
+            "count": len(products),
+            "items": [
+                {
+                    "codigo": p.codigo,
+                    "nome": p.nome,
+                    "preco": float(p.preco),
+                    "preco_cartao_1x": float(p.preco_cartao_1x) if getattr(p, "preco_cartao_1x", None) else None,
+                    "preco_cartao_2x": float(p.preco_cartao_2x) if getattr(p, "preco_cartao_2x", None) else None,
+                }
+                for p in products
+            ],
+        }
+
+
+# ── Financeiro e estoque ───────────────────────────────────
+
+
+def get_financial_summary(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.infrastructure.repositories.financial_repositories import (
+        SQLAlchemyCashMovementRepository,
+        SQLAlchemyExpenseRepository,
+        SQLAlchemyPaymentRepository,
+        SQLAlchemyReceivableRepository,
+    )
+
+    days = int(args.get("days", 30))
+    end = datetime.utcnow()
+    start = end - timedelta(days=days)
+    with rt.session() as db:
+        payments = SQLAlchemyPaymentRepository(db, rt.tenant_id)
+        expenses = SQLAlchemyExpenseRepository(db, rt.tenant_id)
+        receivables = SQLAlchemyReceivableRepository(db, rt.tenant_id)
+        cash = SQLAlchemyCashMovementRepository(db, rt.tenant_id)
+        open_items = receivables.list_open_all()
+        return {
+            "period_days": days,
+            "received_by_method": {k: float(v) for k, v in payments.totals_by_method(start, end).items()},
+            "expenses": float(expenses.total_by_period(start, end)),
+            "cash_balance": float(cash.current_balance()),
+            "receivables_open": len(open_items),
+            "receivables_outstanding": round(sum(float(r.original_amount - r.paid_amount) for r in open_items), 2),
+        }
+
+
+def get_cash_summary(rt: ToolRuntime, _args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.domain.financial.cash_movement import CashMovementType
+    from app.infrastructure.repositories.financial_repositories import (
+        SQLAlchemyCashMovementRepository,
+        SQLAlchemyCashSessionRepository,
+    )
+
+    end = datetime.utcnow()
+    start = end.replace(hour=0, minute=0, second=0, microsecond=0)
+    with rt.session() as db:
+        movements = SQLAlchemyCashMovementRepository(db, rt.tenant_id)
+        session_repo = SQLAlchemyCashSessionRepository(db, rt.tenant_id)
+        open_session = session_repo.get_open()
+        return {
+            "balance": float(movements.current_balance()),
+            "receipts_today": float(movements.total_by_type_and_period(CashMovementType.RECEIPT, start, end)),
+            "open_session": bool(open_session),
+            "opened_at": _iso(open_session.opened_at) if open_session else None,
+        }
+
+
+def get_receivables_summary(rt: ToolRuntime, _args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.infrastructure.repositories.financial_repositories import SQLAlchemyReceivableRepository
+
+    with rt.session() as db:
+        repo = SQLAlchemyReceivableRepository(db, rt.tenant_id)
+        open_items = repo.list_open_all()
+        overdue, _ = repo.list_overdue(page=1, page_size=1)
+        return {
+            "open_count": len(open_items),
+            "outstanding": round(sum(float(r.original_amount - r.paid_amount) for r in open_items), 2),
+            "overdue_count": len(overdue),
+        }
+
+
+def get_stock_summary(rt: ToolRuntime, _args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.infrastructure.repositories.inventory_repository import SQLAlchemyInventoryRepository
+
+    with rt.session() as db:
+        items = SQLAlchemyInventoryRepository(db, rt.tenant_id).list_all()
+        low = [i for i in items if _enum(i.stock_status) == "LOW_STOCK"]
+        out = [i for i in items if _enum(i.stock_status) == "OUT_OF_STOCK"]
+        return {
+            "total_products": len(items),
+            "low_stock": len(low),
+            "out_of_stock": len(out),
+            "low_stock_items": [
+                {
+                    "product_codigo": i.product_codigo,
+                    "quantity": i.quantity,
+                    "minimum": i.minimum_quantity,
+                }
+                for i in low[:20]
+            ],
+        }
+
+
+def get_stock_movements(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.infrastructure.repositories.inventory_repository import SQLAlchemyInventoryRepository
+
+    product = _ensure(args.get("product_codigo"), "product_codigo")
+    with rt.session() as db:
+        movements, total = SQLAlchemyInventoryRepository(db, rt.tenant_id).get_movements(
+            product, page=1, page_size=int(args.get("limit", 20))
+        )
+        return {
+            "product_codigo": product,
+            "total": total,
+            "items": [
+                {
+                    "type": getattr(m, "movement_type", None) or getattr(m, "type", None),
+                    "quantity": getattr(m, "quantity", None),
+                    "reason": getattr(m, "reason", None),
+                    "created_at": _iso(getattr(m, "created_at", None)),
+                }
+                for m in movements
+            ],
+        }
+
+
+def get_business_metrics(rt: ToolRuntime, _args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.infrastructure.repositories.client_repository import SQLAlchemyClientRepository
+    from app.infrastructure.repositories.delivery_persistence_repository import (
+        SQLAlchemyDeliveryPersistenceRepository,
+    )
+    from app.infrastructure.repositories.inventory_repository import SQLAlchemyInventoryRepository
+    from app.infrastructure.repositories.order_repository import SQLAlchemyOrderRepository
+
+    with rt.session() as db:
+        clients = SQLAlchemyClientRepository(db, rt.tenant_id).listar_todos()
+        orders = SQLAlchemyOrderRepository(db, rt.tenant_id).listar_todos()
+        deliveries = SQLAlchemyDeliveryPersistenceRepository(db, rt.tenant_id).count_by_status()
+        inventory = SQLAlchemyInventoryRepository(db, rt.tenant_id).list_all()
+        low = sum(1 for i in inventory if _enum(i.stock_status) in ("LOW_STOCK", "OUT_OF_STOCK"))
+        return {
+            "active_customers": len(clients),
+            "orders": len(orders),
+            "orders_value": round(sum(float(o.total or 0) for o in orders), 2),
+            "deliveries_by_status": deliveries,
+            "low_stock_products": low,
+        }
+
+
+# ── Preparação (nível 1) — sempre rascunho ─────────────────
+
+
+_TONE_PREFIX = {
+    "direto": "Olá!",
+    "cordial": "Olá, tudo bem?",
+    "comercial": "Olá! Temos uma condição especial para você.",
+    "formal": "Prezado(a) cliente,",
+    "reclamacao": "Olá! Pedimos desculpas pelo transtorno.",
+    "empresarial": "Olá! Segue o retorno da sua solicitação.",
+}
+
+
+def draft_customer_message(_rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    tone = str(args.get("tone") or "cordial")
+    purpose = _ensure(args.get("purpose"), "purpose")
+    prefix = _TONE_PREFIX.get(tone, _TONE_PREFIX["cordial"])
+    body = f"{prefix} {{cliente}}, {purpose}"
+    return {
+        "status": "draft",
+        "tone": tone,
+        "message": body,
+        "placeholders": ["cliente"],
+        "requires_human_send": True,
+    }
+
+
+def draft_whatsapp_reply(_rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    tone = str(args.get("tone") or "cordial")
+    summary = _ensure(args.get("intent_summary"), "intent_summary")
+    prefix = _TONE_PREFIX.get(tone, _TONE_PREFIX["cordial"])
+    return {
+        "status": "draft",
+        "tone": tone,
+        "message": f"{prefix} {{cliente}}, {summary}",
+        "placeholders": ["cliente"],
+        "requires_human_send": True,
+        "warning": "Não enviar automaticamente; revisar e confirmar.",
+    }
+
+
+def prepare_customer_followup(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.infrastructure.repositories.client_repository import SQLAlchemyClientRepository
+    from app.infrastructure.repositories.order_repository import SQLAlchemyOrderRepository
+
+    days = int(args.get("days_without_order", 15))
+    with rt.session() as db:
+        clients = SQLAlchemyClientRepository(db, rt.tenant_id).listar_todos()
+        orders = SQLAlchemyOrderRepository(db, rt.tenant_id)
+        cutoff = datetime.utcnow() - timedelta(days=days)
+        candidates = []
+        for client in clients:
+            recent = [o for o in orders.get_customer_orders(client.codigo) if o.created_at and o.created_at >= cutoff]
+            if not recent:
+                candidates.append(client.codigo)
+        return {
+            "status": "proposal",
+            "criteria": {"days_without_order": days},
+            "count": len(candidates),
+            "customer_codigos": candidates[:50],
+            "requires_human_send": True,
+        }
+
+
+def prepare_order(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.infrastructure.repositories.client_repository import SQLAlchemyClientRepository
+    from app.infrastructure.repositories.inventory_repository import SQLAlchemyInventoryRepository
+    from app.infrastructure.repositories.product_repository import SQLAlchemyProductRepository
+
+    codigo = _ensure(args.get("customer_codigo"), "customer_codigo")
+    raw_items = args.get("items") or []
+    if not raw_items:
+        raise ToolExecutionError("MISSING_ARGUMENT", "items é obrigatório")
+    with rt.session() as db:
+        client = SQLAlchemyClientRepository(db, rt.tenant_id).buscar_por_codigo(codigo)
+        if not client:
+            raise ToolExecutionError("CUSTOMER_NOT_FOUND", "Cliente não encontrado")
+        products = SQLAlchemyProductRepository(db, rt.tenant_id)
+        inventory = SQLAlchemyInventoryRepository(db, rt.tenant_id)
+        lines = []
+        total = 0.0
+        for item in raw_items:
+            product_codigo = _ensure(item.get("product_codigo"), "items.product_codigo")
+            quantity = int(item.get("quantity") or 0)
+            if quantity <= 0:
+                raise ToolExecutionError("INVALID_ARGUMENT", "quantity deve ser > 0")
+            product = products.buscar_por_codigo(product_codigo)
+            if not product:
+                raise ToolExecutionError("PRODUCT_NOT_FOUND", f"Produto {product_codigo} não encontrado")
+            stock = inventory.get_by_product(product_codigo)
+            available = stock.quantity if stock else 0
+            line_total = float(product.preco) * quantity
+            total += line_total
+            lines.append(
+                {
+                    "product_codigo": product.codigo,
+                    "product_name": product.nome,
+                    "quantity": quantity,
+                    "unit_price": float(product.preco),
+                    "line_total": round(line_total, 2),
+                    "stock_available": available,
+                    "stock_ok": available >= quantity,
+                }
+            )
+        return {
+            "status": "draft",
+            "customer_codigo": codigo,
+            "items": lines,
+            "total": round(total, 2),
+            "requires_confirmation": True,
+            "warning": "Nenhum pedido foi gravado. Confirme antes de registrar.",
+        }
+
+
+def prepare_delivery_schedule(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.infrastructure.repositories.delivery_persistence_repository import (
+        SQLAlchemyDeliveryPersistenceRepository,
+    )
+
+    with rt.session() as db:
+        records = SQLAlchemyDeliveryPersistenceRepository(db, rt.tenant_id).list_deliveries(
+            status=args.get("status") or "PENDING",
+            limit=int(args.get("limit", 50)),
+        )
+        by_day: Dict[str, int] = {}
+        for record in records:
+            key = record.created_at.date().isoformat() if record.created_at else "unknown"
+            by_day[key] = by_day.get(key, 0) + 1
+        return {
+            "status": "proposal",
+            "count": len(records),
+            "by_day": by_day,
+            "delivery_ids": [r.delivery_id for r in records[:50]],
+            "requires_confirmation": True,
+        }
+
+
+def prepare_route_plan(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.infrastructure.repositories.delivery_persistence_repository import (
+        SQLAlchemyDeliveryPersistenceRepository,
+    )
+    from app.infrastructure.repositories.delivery_repository import SQLAlchemyDeliveryDriverRepository
+
+    with rt.session() as db:
+        deliveries = SQLAlchemyDeliveryPersistenceRepository(db, rt.tenant_id).list_deliveries(
+            status="PENDING", limit=int(args.get("limit", 50))
+        )
+        drivers = SQLAlchemyDeliveryDriverRepository(db, rt.tenant_id).listar_todos()
+        regions: Dict[str, int] = {}
+        for record in deliveries:
+            key = record.address_neighborhood or record.address_city or "sem_regiao"
+            regions[key] = regions.get(key, 0) + 1
+        return {
+            "status": "proposal",
+            "pending_deliveries": len(deliveries),
+            "by_region": regions,
+            "available_drivers": [d.codigo for d in drivers if getattr(d, "ativo", True)],
+            "note": "A sequência ótima é calculada pelo otimizador de rotas, não pelo modelo.",
+            "requires_confirmation": True,
+        }
+
+
+def prepare_report(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    sales = get_sales_summary(rt, {"days": args.get("days", 30)})
+    stock = get_stock_summary(rt, {})
+    financial = get_financial_summary(rt, {"days": args.get("days", 30)})
+    return {
+        "status": "proposal",
+        "period_days": int(args.get("days", 30)),
+        "sections": {"sales": sales, "stock": stock, "financial": financial},
+        "limitations": ["Valores calculados no backend; nenhuma projeção é certeza."],
+    }
+
+
+def prepare_campaign(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.infrastructure.repositories.client_repository import SQLAlchemyClientRepository
+    from app.infrastructure.repositories.order_repository import SQLAlchemyOrderRepository
+
+    days = int(args.get("days_without_order", 30))
+    with rt.session() as db:
+        clients = SQLAlchemyClientRepository(db, rt.tenant_id).listar_todos()
+        orders = SQLAlchemyOrderRepository(db, rt.tenant_id)
+        cutoff = datetime.utcnow() - timedelta(days=days)
+        audience = []
+        for client in clients:
+            last = [o for o in orders.get_customer_orders(client.codigo) if o.created_at]
+            if not last or (last[0].created_at and last[0].created_at < cutoff):
+                audience.append(client.codigo)
+        return {
+            "status": "proposal",
+            "criteria": {"days_without_order": days},
+            "audience_count": len(audience),
+            "audience_codigos": audience[:100],
+            "requires_consent": True,
+            "requires_approval": True,
+            "warning": "Campanha não é enviada pela IA. Exige consentimento e aprovação.",
+        }
+
+
+def prepare_inventory_replenishment(rt: ToolRuntime, _args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.infrastructure.repositories.inventory_repository import SQLAlchemyInventoryRepository
+
+    with rt.session() as db:
+        items = SQLAlchemyInventoryRepository(db, rt.tenant_id).list_all()
+        suggestions = []
+        for item in items:
+            status = _enum(item.stock_status)
+            if status in ("LOW_STOCK", "OUT_OF_STOCK"):
+                target = max(item.minimum_quantity * 2, item.minimum_quantity + 1)
+                suggestions.append(
+                    {
+                        "product_codigo": item.product_codigo,
+                        "quantity": item.quantity,
+                        "minimum": item.minimum_quantity,
+                        "suggested_purchase": max(0, target - item.quantity),
+                        "status": status,
+                    }
+                )
+        return {
+            "status": "proposal",
+            "count": len(suggestions),
+            "items": suggestions,
+            "requires_confirmation": True,
+        }
+
+
+HANDLERS = {
+    "search_customers": search_customers,
+    "get_customer_profile": get_customer_profile,
+    "get_customer_history": get_customer_history,
+    "get_customer_orders": get_customer_orders,
+    "get_customer_interactions": get_customer_interactions,
+    "search_orders": search_orders,
+    "get_order_status": get_order_status,
+    "get_order_details": get_order_details,
+    "get_delivery_status": get_delivery_status,
+    "get_delivery_history": get_delivery_history,
+    "get_driver_status": get_driver_status,
+    "get_route_summary": get_route_summary,
+    "get_sales_summary": get_sales_summary,
+    "get_product_information": get_product_information,
+    "get_product_prices": get_product_prices,
+    "get_financial_summary": get_financial_summary,
+    "get_cash_summary": get_cash_summary,
+    "get_receivables_summary": get_receivables_summary,
+    "get_stock_summary": get_stock_summary,
+    "get_stock_movements": get_stock_movements,
+    "get_business_metrics": get_business_metrics,
+    "draft_customer_message": draft_customer_message,
+    "draft_whatsapp_reply": draft_whatsapp_reply,
+    "prepare_customer_followup": prepare_customer_followup,
+    "prepare_order": prepare_order,
+    "prepare_delivery_schedule": prepare_delivery_schedule,
+    "prepare_route_plan": prepare_route_plan,
+    "prepare_report": prepare_report,
+    "prepare_campaign": prepare_campaign,
+    "prepare_inventory_replenishment": prepare_inventory_replenishment,
+}

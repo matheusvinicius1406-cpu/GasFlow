@@ -1,34 +1,27 @@
-"""Testes Item 3 — Provider factory com toggle admin + endpoints de IA.
+"""Testes do provider factory + endpoints de IA (sem Ollama).
 
-Cobre (prompt Item 3, seção 3.5, adaptado ao cenário B da Fase 4.2):
-1. Factory prefere Ollama quando saudável
-2. Factory degrada para NullProvider quando Ollama cai (cenário B — sem fallback externo)
-3. Factory retorna NullProvider quando IA desligada (toggle admin)
-4. Health check cacheado (não bate no Ollama a cada request)
-5. PATCH /ai/settings grava audit com before/after
-6. POST /ai/test retorna provider usado + grava audit
-7. Endpoint /ai/status respeita o toggle admin
-8. RBAC: ai.configure exigido em /ai/settings (operador levou 403)
-9. Toggle desligado zera o cache de health (próximo request re-checa)
+Cobre:
+1. Valor legado AI_PROVIDER=ollama degrada para NullProvider (Ollama removido)
+2. IA desligada retorna NullProvider (toggle admin)
+3. PATCH /ai/settings grava audit com before/after
+4. POST /ai/test retorna provider usado + grava audit
+5. Endpoint /ai/status respeita o toggle admin
+6. RBAC: ai.configure exigido em /ai/settings (operador levou 403)
+7. Painel /ai/providers lista os sete provedores sem segredos
 
-Estratégia: factory testado direto (monkeypatch em OllamaProvider.health_check
-via ProviderForTests) + endpoints via TestClient (mesmo caminho de produção).
+Nenhum teste faz chamada real de inferência.
 """
 
 from __future__ import annotations
 
 import time
-from typing import Any, Dict, List
-from unittest.mock import patch
-
+from typing import Any, List
 import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
 from app.application.ai import provider_factory
-from app.domain.ai.provider import LLMMessage, LLMResponse
 from app.infrastructure.ai.null_provider import NullProvider
-from app.infrastructure.ai.ollama_provider import OllamaProvider
 
 
 @pytest.fixture(scope="module")
@@ -46,77 +39,30 @@ def admin_headers(client):
 
 @pytest.fixture(autouse=True)
 def _reset_factory_state():
-    """Isola estado global do factory (health cache) entre testes."""
-    provider_factory.reset_health_cache()
+    """Isola o orquestrador multi cacheado entre testes."""
+    provider_factory._cached_multi_provider.cache_clear()
     yield
-    provider_factory.reset_health_cache()
+    provider_factory._cached_multi_provider.cache_clear()
 
 
-class _StubProvider:
-    """Stub mínimo que satisfaz o duck-typing usado nos testes do factory."""
-
-    def __init__(self, name: str, healthy: bool = True) -> None:
-        self._name = name
-        self._healthy = healthy
-        self.health_calls = 0
-
-    @property
-    def model_name(self) -> str:
-        return self._name
-
-    def health_check(self) -> bool:
-        self.health_calls += 1
-        return self._healthy
-
-    def generate(self, messages: List[LLMMessage], temperature: float = 0.3, max_tokens: int = 2048) -> LLMResponse:
-        return LLMResponse(content="ok")
-
-    def generate_structured(
-        self, messages: List[LLMMessage], schema: Dict[str, Any], temperature: float = 0.1, max_tokens: int = 1024
-    ) -> LLMResponse:
-        return self.generate(messages, temperature, max_tokens)
-
-
-# ═══════════════════════════════════════════════════════════
-# 1. Factory prefere Ollama quando saudável
-# ═══════════════════════════════════════════════════════════
-
-
-def test_factory_prefers_ollama_when_healthy(monkeypatch):
+def test_factory_legacy_ollama_value_returns_null(monkeypatch):
+    """Ollama foi removido: valor legado em AI_PROVIDER degrada em NullProvider."""
     monkeypatch.setattr(provider_factory, "_ai_enabled", lambda: True)
     monkeypatch.setattr(provider_factory.settings, "ai_provider", "ollama")
-    stub = _StubProvider("ollama", healthy=True)
-    monkeypatch.setattr(provider_factory, "OllamaProvider", lambda **_kw: stub)
-
-    provider = provider_factory.get_llm_provider()
-
-    assert provider is stub
-    assert stub.health_calls == 1
-
-
-# ═══════════════════════════════════════════════════════════
-# 2. Ollama cai → NullProvider (cenário B: sem fallback externo)
-# ═══════════════════════════════════════════════════════════
-
-
-def test_factory_falls_back_to_null_when_ollama_down(monkeypatch):
-    monkeypatch.setattr(provider_factory, "_ai_enabled", lambda: True)
-    monkeypatch.setattr(provider_factory.settings, "ai_provider", "ollama")
-    stub = _StubProvider("ollama", healthy=False)
-    monkeypatch.setattr(provider_factory, "OllamaProvider", lambda **_kw: stub)
 
     provider = provider_factory.get_llm_provider()
 
     assert isinstance(provider, NullProvider)
-    assert provider.model_name == "none"
-    response = provider.generate(
-        [LLMMessage(role=__import__("app.domain.ai.provider", fromlist=["LLMRole"]).LLMRole.USER, content="oi")]
-    )
-    assert response.error == "AI_DISABLED"
+
+
+def test_factory_has_no_ollama_health_probe():
+    """Não existe mais health check/pull de Ollama no factory."""
+    assert not hasattr(provider_factory, "is_ollama_healthy")
+    assert not hasattr(provider_factory, "reset_health_cache")
 
 
 # ═══════════════════════════════════════════════════════════
-# 3. IA desligada → NullProvider
+# 2. IA desligada → NullProvider
 # ═══════════════════════════════════════════════════════════
 
 
@@ -127,27 +73,6 @@ def test_factory_returns_null_when_ai_disabled(monkeypatch):
 
     assert isinstance(provider, NullProvider)
     assert provider.health_check() is False
-
-
-# ═══════════════════════════════════════════════════════════
-# 4. Health check cacheado por 30s
-# ═══════════════════════════════════════════════════════════
-
-
-def test_health_check_cached(monkeypatch):
-    monkeypatch.setattr(provider_factory.settings, "ai_provider", "ollama")
-    stub = _StubProvider("ollama", healthy=True)
-    monkeypatch.setattr(provider_factory, "OllamaProvider", lambda **_kw: stub)
-
-    assert provider_factory.is_ollama_healthy() is True
-    assert provider_factory.is_ollama_healthy() is True
-    assert provider_factory.is_ollama_healthy() is True
-    assert stub.health_calls == 1  # cache — uma única chamada real
-
-    # TTL expirado → re-checa
-    provider_factory._health_cache["at"] -= provider_factory.HEALTH_CACHE_TTL_SECONDS + 1
-    assert provider_factory.is_ollama_healthy() is True
-    assert stub.health_calls == 2
 
 
 # ═══════════════════════════════════════════════════════════
@@ -209,12 +134,10 @@ def test_settings_patch_audits_before_after(client, admin_headers):
 def test_test_endpoint_returns_provider_used(client, admin_headers, monkeypatch):
     db = _db()
     try:
-        # Garante IA ligada, mas provider local indisponível → resposta controlada.
-        # (Força AI_PROVIDER=ollama — o default do ambiente de teste é mock.)
+        # IA ligada, mas sem provedor disponível → resposta controlada, sem rede.
         client.patch("/ai/settings", headers=admin_headers, json={"enabled": True})
-        monkeypatch.setattr(provider_factory.settings, "ai_provider", "ollama")
-        with patch.object(OllamaProvider, "health_check", return_value=False):
-            res = client.post("/ai/test", headers=admin_headers, json={"prompt": "Olá, responda OK"})
+        monkeypatch.setattr("app.presentation.api.ai.get_llm_provider", lambda: NullProvider())
+        res = client.post("/ai/test", headers=admin_headers, json={"prompt": "Olá, responda OK"})
         assert res.status_code == 200, res.text
         body = res.json()
         assert body["provider"] == "none"
@@ -234,11 +157,12 @@ def _json_keys(d: Any) -> List[str]:
     return list(d.keys()) if isinstance(d, dict) else []
 
 
-def test_test_endpoint_uses_local_provider_with_mock(client, admin_headers):
-    """Com AI_PROVIDER=mock (default dos testes), o provider ativo é o mock."""
+def test_test_endpoint_uses_local_provider_with_mock(client, admin_headers, monkeypatch):
+    """Com AI_PROVIDER=mock explícito, o provider ativo é o mock."""
     db = _db()
     try:
         client.patch("/ai/settings", headers=admin_headers, json={"enabled": True})
+        monkeypatch.setattr(provider_factory.settings, "ai_provider", "mock")
         res = client.post("/ai/test", headers=admin_headers, json={"prompt": "Olá, responda OK"})
         assert res.status_code == 200, res.text
         body = res.json()
@@ -279,3 +203,80 @@ def test_ai_configure_permission_required(client, admin_headers):
     # ai.use permite status e teste
     assert client.get("/ai/status", headers=op_headers).status_code == 200
     assert client.post("/ai/test", headers=op_headers, json={"prompt": "ping"}).status_code == 200
+
+
+# ═══════════════════════════════════════════════════════════
+#  Fase 2 — catálogo de ferramentas, contexto e ações
+# ═══════════════════════════════════════════════════════════
+
+
+def test_tools_catalog_exposes_risk_and_roles(client, admin_headers):
+    res = client.get("/ai/tools", headers=admin_headers)
+    assert res.status_code == 200, res.text
+    tools = {t["name"]: t for t in res.json()}
+    assert "search_customers" in tools
+    assert "prepare_order" in tools
+    assert tools["search_customers"]["risk_level"] == 0
+    assert tools["prepare_order"]["risk_level"] == 1
+    assert tools["search_customers"]["allowed_roles"]
+    # Sem base de conhecimento real, a ferramenta não é anunciada.
+    assert "search_knowledge_base" not in tools
+
+
+def test_tool_execute_unknown_is_refused(client, admin_headers):
+    res = client.post(
+        "/ai/tools/drop_all_tables/execute",
+        headers=admin_headers,
+        json={"arguments": {}},
+    )
+    assert res.status_code == 403
+    assert "TOOL_NOT_FOUND" in res.text
+
+
+def test_tool_execute_real_query_returns_controlled_result(client, admin_headers):
+    res = client.post(
+        "/ai/tools/search_orders/execute",
+        headers=admin_headers,
+        json={"arguments": {"limit": 5}},
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["tool"] == "search_orders"
+    assert body["success"] is True
+    assert body["risk_level"] == 0
+
+
+def test_context_rejects_unsupported_module(client, admin_headers):
+    res = client.post(
+        "/ai/context",
+        headers=admin_headers,
+        json={"module": "root_shell"},
+    )
+    assert res.status_code == 403
+
+
+def test_actions_list_requires_ai_use(client, admin_headers):
+    assert client.get("/ai/actions").status_code == 401
+    res = client.get("/ai/actions", headers=admin_headers)
+    assert res.status_code == 200, res.text
+    assert isinstance(res.json(), list)
+
+
+def test_providers_panel_lists_seven_without_secrets(client, admin_headers):
+    res = client.get("/ai/providers", headers=admin_headers)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    names = {p["provider"] for p in body["providers"]}
+    assert names == {
+        "openrouter",
+        "gemini",
+        "cloudflare",
+        "sambanova",
+        "groq",
+        "zai",
+        "cohere",
+    }
+    assert body["zero_cost_only"] is True
+    text = str(body).lower()
+    assert "api_key" not in text
+    assert "bearer " not in text

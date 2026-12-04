@@ -92,20 +92,28 @@ services:
       # sem auth se METRICS_PUBLIC=true — em produção deve ficar false e o
       # Prometheus autentica via Bearer/MARCOS_GAS_API_KEY (ver secrets).
       - METRICS_PUBLIC=${METRICS_PUBLIC:-false}
-      # ── IA (LLM) ──────────────────────────────────────────────
-      # Sem estas linhas o `--env-file` alimenta só a interpolação do
-      # Compose: o container nunca recebe AI_PROVIDER/OLLAMA_* e o backend
-      # cai no default mock — a IA fica desligada em produção sem aviso.
-      # Política de custo US$ 0,00: apenas mock/ollama (locais e gratuitos).
-      # Credenciais de provedores pagos NÃO são propagadas de propósito.
-      - AI_PROVIDER=${AI_PROVIDER:-mock}
+      # ── GasFlow AI multi-provedor (orçamento US$ 0,00) ──────────────
+      # Repassadas do --env-file do Home Server. Vazio = provedor sem
+      # credencial. Configurar chave NÃO habilita o provedor: *_ENABLED e
+      # *_FREE_VERIFIED seguem false até homologação explícita.
+      - AI_PROVIDER=${AI_PROVIDER:-multi}
       - AI_ENABLED=${AI_ENABLED:-true}
       - AI_TIMEOUT_SECONDS=${AI_TIMEOUT_SECONDS:-60}
       - AI_MAX_TOKENS=${AI_MAX_TOKENS:-2048}
       - AI_TEMPERATURE=${AI_TEMPERATURE:-0.3}
-      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
-      - OLLAMA_MODEL=${OLLAMA_MODEL:-llama3.2}
-      - OLLAMA_THINK=${OLLAMA_THINK:-false}
+      - AI_ZERO_COST_ONLY=${AI_ZERO_COST_ONLY:-true}
+      - AI_ALLOW_PAID_MODELS=${AI_ALLOW_PAID_MODELS:-false}
+      - AI_PROVIDER_PRIORITY=${AI_PROVIDER_PRIORITY:-openrouter,groq,zai,gemini,sambanova,cohere}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - CLOUDFLARE_API_TOKEN=${CLOUDFLARE_API_TOKEN:-}
+      - CLOUDFLARE_ACCOUNT_ID=${CLOUDFLARE_ACCOUNT_ID:-}
+      - CLOUDFLARE_AI_WORKER_URL=${CLOUDFLARE_AI_WORKER_URL:-}
+      - SAMBANOVA_API_KEY=${SAMBANOVA_API_KEY:-}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - COHERE_API_KEY=${COHERE_API_KEY:-}
+      - ZAI_API_KEY=${ZAI_API_KEY:-}
+      - ZAI_MODEL=${ZAI_MODEL:-}
     # Migrations são executadas pelo pg_deploy_gate.py somente após backup
     # verificado em filesystem off-host. O boot da API nunca migra implicitamente.
     command: >

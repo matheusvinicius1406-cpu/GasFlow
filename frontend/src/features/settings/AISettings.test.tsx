@@ -2,12 +2,11 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 
-const { mockStatus, mockSettings, mockUpdate, mockTest, mockDownload } = vi.hoisted(() => ({
+const { mockStatus, mockSettings, mockUpdate, mockTest } = vi.hoisted(() => ({
   mockStatus: vi.fn<() => Promise<{ data: unknown }>>(),
   mockSettings: vi.fn<() => Promise<{ data: unknown }>>(),
   mockUpdate: vi.fn<(data: unknown) => Promise<{ data: unknown }>>(),
   mockTest: vi.fn<(prompt: string) => Promise<{ data: unknown }>>(),
-  mockDownload: vi.fn<() => Promise<{ data: unknown }>>(),
 }))
 
 vi.mock('@/lib/api/client', () => ({
@@ -17,7 +16,6 @@ vi.mock('@/lib/api/client', () => ({
       settings: mockSettings,
       updateSettings: mockUpdate,
       test: mockTest,
-      downloadModel: mockDownload,
     },
   },
 }))
@@ -34,8 +32,8 @@ function renderPage() {
 
 const SETTINGS = {
   enabled: true,
-  provider: 'ollama',
-  model: 'qwen3:0.6b',
+  provider: 'multi',
+  model: 'baidu/ernie-5.5-flash-preview:free',
   timeout_seconds: 60,
   last_health_check: null,
 }
@@ -86,8 +84,8 @@ describe('AISettingsPage', () => {
     // Nenhum switch além do "Ativar Inteligência"
     const switches = screen.getAllByRole('switch')
     expect(switches).toHaveLength(1)
-    // Aviso de privacidade: nada sai da máquina
-    expect(screen.getByText(/Nenhuma informação sai da sua máquina/)).toBeInTheDocument()
+    // Aviso de privacidade: dados sanitizados antes do envio
+    expect(screen.getByText(/sanitizados antes do envio/)).toBeInTheDocument()
   })
 
   it('5. teste rápido mostra resposta e marca provider local', async () => {
@@ -99,7 +97,7 @@ describe('AISettingsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /testar/i }))
     const result = await screen.findByTestId('ai-test-result')
     expect(result).toHaveTextContent('Resposta de teste da IA.')
-    expect(result).toHaveTextContent('Respondido pela IA local.')
+    expect(result).toHaveTextContent('Respondido pela IA.')
     expect(mockTest).toHaveBeenCalledWith('Olá, responda OK')
   })
 })

@@ -7,9 +7,10 @@ Hierarquia (decisão de privacidade + desempenho):
    porque a IA disse (quando o determinístico já achou endereço).
 2. A IA só é consultada para os contatos marcados por :func:`precisa_ia` — os
    que o parser não conseguiu separar (sem endereço/número/complemento/entre).
-3. Camada padrão: **Ollama local** (nada sai do PC). A Hugging Face (``hf``)
-   existe como opção opt-in e passa por :func:`anonimizar` antes de qualquer
-   chamada externa — telefone/jid saem do payload.
+3. Camada opcional: Hugging Face (``hf``), opt-in, que passa por
+   :func:`anonimizar` antes de qualquer chamada externa — telefone/jid saem
+   do payload. Ollama local foi removido; sem ``hf`` a IA fica desligada e o
+   parser determinístico segue sozinho.
 4. :func:`validar` aplica o princípio "nada é inventado": todo dígito citado
    pela IA precisa existir no nome bruto. Se a saída não passar, devolvemos
    ``None`` e o chamador fica com o resultado determinístico.

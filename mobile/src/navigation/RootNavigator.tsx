@@ -31,6 +31,7 @@ import {
   HistoryScreenWired,
   ProfileScreenWired,
   ProofScreenWired,
+  AssistantScreenWired,
   RouteTodayScreenWiredProps,
   DeliveriesScreenWiredProps,
   DeliveryDetailScreenWiredProps,
@@ -66,6 +67,7 @@ export type RootStackParamList = {
   History: undefined;
   Profile: undefined;
   Proof: { deliveryId: string; status: string };
+  Assistant: undefined;
 };
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -160,6 +162,11 @@ export default function RootNavigator() {
             <Stack.Screen name="Proof" options={{ title: "Comprovante", animation: "slide_from_bottom" }}>
               {(props: ProofScreenWiredProps) => <ProofScreenWired {...props} />}
             </Stack.Screen>
+            <Stack.Screen
+              name="Assistant"
+              options={{ title: "Assistente", animation: "slide_from_right" }}
+              component={AssistantScreenWired}
+            />
           </>
         )}
       </Stack.Navigator>

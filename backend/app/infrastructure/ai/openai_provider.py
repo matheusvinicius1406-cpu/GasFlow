@@ -2,7 +2,7 @@
 
 O pacote `openai` é importado de forma lazy: só é necessário quando
 AI_PROVIDER=openai está configurado, evitando dependência pesada no
-default (mock/ollama). Se faltar a chave ou o pacote, as chamadas
+default (multi/mock). Se faltar a chave ou o pacote, as chamadas
 retornam LLMResponse com erro (nunca levantam para o chamador).
 """
 

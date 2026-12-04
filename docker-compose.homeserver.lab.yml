@@ -51,6 +51,14 @@ services:
       # Fixar o destino impede DATABASE_URL herdada do processo Compose de
       # apontar o backend do laboratório para um banco externo ou SQLite.
       DATABASE_URL: postgresql+psycopg2://gasflow_lab:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/gasflow_lab
+      # IA no laboratório: o `.env.lab` define AI_PROVIDER/AI_ENABLED, mas sem
+      # estas linhas o container não recebe nada e cai no default `multi`,
+      # tentando provedores de nuvem sem credencial. `mock` é fail-closed:
+      # nenhuma chamada externa de IA sai do laboratório.
+      AI_PROVIDER: ${AI_PROVIDER:-mock}
+      AI_ENABLED: ${AI_ENABLED:-true}
+      AI_TIMEOUT_SECONDS: ${AI_TIMEOUT_SECONDS:-60}
+      AI_ZERO_COST_ONLY: ${AI_ZERO_COST_ONLY:-true}
     restart: "no"
 
   frontend:

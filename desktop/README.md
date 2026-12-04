@@ -11,8 +11,7 @@ os serviços rodando localmente na máquina.
 │  carregado de                        │    (FastAPI + SQLite local)│
 │  http://127.0.0.1:8000               │  ─ WhatsAppBridge → Baileys│
 │                                      │  ─ AgentBridge → agente    │
-│                                      │  ─ AssistantEngine (IA)    │
-│                                      │  ─ AiService  → Ollama     │
+│                                      │  ─ (IA local removida)     │
 └───────────────────────────────────────────────────────────────────┘
          │                      │                        │
          ▼                      ▼                        ▼
@@ -20,7 +19,7 @@ os serviços rodando localmente na máquina.
    + frontend + APIs      porta 3101 (local)      sync site → GasFlow
          │
          ▼
-   Ollama (11434) — IA local
+   IA: backend multi-provedor (custo zero, sem Ollama local)
 ```
 
 ## Como funciona
@@ -32,8 +31,9 @@ os serviços rodando localmente na máquina.
   **SQLite** local em `%APPDATA%/gasflow-desktop/gasflow.db` — sem PostgreSQL.
 - A janela carrega `http://127.0.0.1:8000`: login `admin`, senha em
   `settings.json → backendAdminPassword` (gerada na primeira execução).
-- O **assistente IA** (auto-resposta de WhatsApp via Ollama) roda no main
-  process, controlado por `settings.json → waAutoReply`.
+- O **assistente IA local** (que dependia do Ollama) está **desativado**: não
+  é iniciado no boot. O WhatsApp e o backend sobem normalmente; a migração do
+  assistente para o backend multi-provedor está pendente.
 - Notificações nativas do Windows para sync e status do WhatsApp quando a
   janela está em segundo plano.
 
@@ -45,8 +45,8 @@ os serviços rodando localmente na máquina.
   release gera `gasflow-backend.exe` com PyInstaller e o Electron usa esse
   binário quando empacotado; builds locais sem esse artefato usam Python do
   sistema como fallback.
-- **Ollama** com modelo de texto (`ollama pull llama3.2`) — usado pelo
-  assistente e pelo pipeline de IA do backend (`AI_PROVIDER=ollama`).
+- **Nenhum Ollama**: a IA roda no backend (`AI_PROVIDER=multi`, custo zero).
+  Não há instalação, download de modelo nem inferência local pelo Desktop.
 
 ## Desenvolvimento
 
@@ -79,12 +79,12 @@ Scripts:
 | `gasflowApiUrl` | `http://localhost:8000` | Porta do backend local (a janela usa essa) |
 | `gasflowToken` | — | Token de serviço (agente → backend, permissão `integration.write`) |
 | `backendAdminPassword` | gerada | Login admin do frontend (`admin` / senha) |
-| `ollamaBaseUrl` | `http://localhost:11434` | Ollama |
-| `ollamaTextModel` / `ollamaVisionModel` | `llama3.2` / `llama3.2-vision` | Modelos |
+| `ollamaBaseUrl` | `http://localhost:11434` | **Não usado** (Ollama removido; chave legada) |
+| `ollamaTextModel` / `ollamaVisionModel` | `llama3.2` / `llama3.2-vision` | **Não usados** (legado) |
 | `waPort` | `3101` | Porta do serviço WhatsApp local |
 | `waApiKey` | gerada | Chave local que protege a API do WhatsApp |
 | `waEnabled` | `true` | Se `false`, o serviço WhatsApp **não sobe** no boot (log `wa.bridge.skipped`) |
-| `waAutoReply` | `false` | Assistente IA responde novas mensagens sozinho |
+| `waAutoReply` | `false` | **Inerte**: assistente local desativado (Ollama removido) |
 
 ### Segurança e anti-ban do serviço WhatsApp (efeitos recentes)
 

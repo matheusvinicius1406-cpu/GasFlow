@@ -27,6 +27,7 @@ import DeliveryDetailScreen, {
 import HistoryScreen from "../screens/HistoryScreen";
 import ProfileScreen from "../screens/ProfileScreen";
 import ProofScreen from "../screens/ProofScreen";
+import AssistantScreen from "../screens/AssistantScreen";
 import Banner from "../components/ui/Banner";
 import { useSessionStore } from "../logic/session";
 import {
@@ -43,6 +44,7 @@ import {
   fetchDeliveryHistory,
   uploadDeliveryProof,
   ProofRejectedError,
+  askAssistant,
   type DeliveryDTO,
   type ProofKind,
 } from "../logic/api";
@@ -876,6 +878,7 @@ export function RouteTodayScreenWired({ navigation }: NativeStackScreenProps<Roo
         onOpenDeliveries={() => navigation.navigate("Deliveries")}
         onOpenHistory={() => navigation.navigate("History")}
         onOpenProfile={() => navigation.navigate("Profile")}
+        onOpenAssistant={() => navigation.navigate("Assistant")}
       />
     </View>
   );
@@ -1333,5 +1336,47 @@ export function ProofScreenWired({ route, navigation }: ProofScreenWiredProps) {
       onUpload={upload}
       onClose={() => navigation.goBack()}
     />
+  );
+}
+
+// ── Assistente de IA (wired) ────────────────────────────────
+
+/**
+ * Rota "Assistente": conversa com o backend central via `/ai/chat`.
+ *
+ * Sem token ou sem `baseUrl` a chamada nem sai — o assistente usa a MESMA
+ * sessão do app e não tem fallback local (responder sem dados reais seria
+ * pior que informar indisponibilidade).
+ */
+export function AssistantScreenWired() {
+  const token = useSessionStore((s) => s.accessToken);
+  const { connection } = useConnectionStore();
+
+  const send = useCallback(
+    async (message: string, conversationId: string | null) => {
+      if (!token || !connection.baseUrl) {
+        return {
+          message: "",
+          error: "Assistente indisponível sem conexão. Tente novamente quando estiver online.",
+          conversation_id: conversationId,
+        };
+      }
+      try {
+        return await askAssistant(fetch, connection.baseUrl, token, message, conversationId);
+      } catch {
+        return {
+          message: "",
+          error: "Não foi possível falar com o assistente agora.",
+          conversation_id: conversationId,
+        };
+      }
+    },
+    [token, connection.baseUrl],
+  );
+
+  return (
+    <View style={{ flex: 1 }}>
+      <AssistantScreen onSend={send} offline={connection.mode === "offline"} />
+    </View>
   );
 }

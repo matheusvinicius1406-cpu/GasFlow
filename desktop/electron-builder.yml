@@ -15,6 +15,12 @@ publish:
   releaseType: release
 files:
   - dist/**
+  # IA local (Ollama) removida da operação: nunca empacotar estes módulos,
+  # mesmo que um build futuro os recompile a partir de src/.
+  - "!dist/main/ai-service.js"
+  - "!dist/main/ai-service.js.map"
+  - "!dist/main/ai-setup.js"
+  - "!dist/main/ai-setup.js.map"
   - package.json
 # Módulos embutidos como recursos — rodam como subprocessos em produção:
 #   <resources>/agent/dist/index.js        (AgentBridge, ELECTRON_RUN_AS_NODE)

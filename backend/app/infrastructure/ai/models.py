@@ -36,6 +36,88 @@ class AIMessageModel(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
 
 
+class AIUsageEventModel(Base):
+    """Registro de consumo por chamada (Fase 1 — cotas e auditoria).
+
+    Guarda apenas metadados: modelo pedido/respondido, tokens, latência e
+    estado. Nunca o prompt ou a resposta (política de privacidade do Item 3).
+    """
+
+    __tablename__ = "ai_usage_events"
+
+    tenant_id: Mapped[Optional[str]] = mapped_column(String, default="default", index=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    module: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    task_kind: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
+    requested_model: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    response_model: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    provider: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    latency_ms: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="success", nullable=False, index=True)
+    error_code: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    redacted_kinds: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+
+class AIToolExecutionModel(Base):
+    """Registro de cada tentativa de ferramenta (Fase 2).
+
+    Guarda nome/categoria/risco/status e um resumo de resultado — nunca os
+    argumentos ou o payload completo (que podem conter dado pessoal).
+    """
+
+    __tablename__ = "ai_tool_executions"
+
+    tenant_id: Mapped[Optional[str]] = mapped_column(String, default="default", index=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    conversation_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    tool_name: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    category: Mapped[str] = mapped_column(String(30), nullable=False)
+    risk_level: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    arguments_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    result_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    error_code: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    latency_ms: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    idempotency_key: Mapped[Optional[str]] = mapped_column(String(120), nullable=True, unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+
+class AIActionModel(Base):
+    """Proposta de ação que exige aprovação humana (Fase 2).
+
+    `status`: DRAFT | PENDING_APPROVAL | APPROVED | REJECTED | EXECUTED |
+    FAILED | EXPIRED. A ação guarda os argumentos já sanitizados e o hash para
+    revalidar que o aprovado é exatamente o que será executado.
+    """
+
+    __tablename__ = "ai_actions"
+
+    tenant_id: Mapped[Optional[str]] = mapped_column(String, default="default", index=True)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    conversation_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    tool_name: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    risk_level: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    arguments_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    arguments_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    idempotency_key: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    result_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    error_code: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    approved_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    rejected_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    rejected_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    executed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
 class AIAuditLogModel(Base):
     __tablename__ = "ai_audit_log"
 

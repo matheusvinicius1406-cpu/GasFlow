@@ -424,6 +424,46 @@ export async function setDriverAvailability(
   );
 }
 
+// ── Assistente de IA (API central do GasFlow) ────────────────
+//
+// O app NUNCA fala com provedor de IA: envia a mensagem ao backend, que aplica
+// autenticação, cota, custo zero, privacidade e ferramentas. Sem token não há
+// chamada; o backend responde 401/403 normalmente.
+
+export interface AssistantReply {
+  message: string;
+  error: string | null;
+  conversation_id: string | null;
+}
+
+export async function askAssistant(
+  fetchFn: typeof fetch,
+  baseUrl: string,
+  token: string,
+  message: string,
+  conversationId?: string | null,
+): Promise<AssistantReply> {
+  // Sem token a chamada nem sai: o backend responderia 401 e o app não deve
+  // tentar adivinhar permissão. A sessão é a mesma auth principal.
+  if (!token) throw new Error("Not authenticated");
+  const body: Record<string, unknown> = { message, module: "mobile.assistant" };
+  if (conversationId) body.conversation_id = conversationId;
+  const data = await requestJson<{
+    message?: string;
+    error?: string | null;
+    conversation_id?: string | null;
+  }>(fetchFn, `${baseUrlClean(baseUrl)}/ai/chat`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return {
+    message: data.message ?? "",
+    error: data.error ?? null,
+    conversation_id: data.conversation_id ?? null,
+  };
+}
+
 /** URL do WebSocket de realtime para o canal `driver:{driver_id}`. */
 export function driverWsUrl(baseUrl: string, token: string): string {
   const clean = baseUrlClean(baseUrl).replace(/^http/, "ws");
