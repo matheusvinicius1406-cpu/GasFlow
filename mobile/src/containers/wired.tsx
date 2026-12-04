@@ -19,6 +19,7 @@ import { consumeQrChallenge } from "../logic/qrPairing";
 import { getInstallationId } from "../logic/installationId";
 import ChangePasswordScreen from "../screens/ChangePasswordScreen";
 import RouteTodayScreen, { type RouteDelivery } from "../screens/RouteTodayScreen";
+import AssistantScreen from "../screens/AssistantScreen";
 import DeliveryDetailScreen, {
   DeliveryLoading,
   type DeliveryDetail,
@@ -35,6 +36,7 @@ import {
   postDeliveryAction,
   postDriverLocation,
   postDriverLocationRelay,
+  askAssistant,
   type DeliveryDTO,
 } from "../logic/api";
 import { attachDriverSocket, reconnectDelay } from "../logic/realtime";
@@ -748,7 +750,50 @@ export function RouteTodayScreenWired({ navigation }: NativeStackScreenProps<Roo
           getTrackingController().setOverride(true);
         }}
         onOpenDelivery={(deliveryId) => navigation.navigate("DeliveryDetail", { deliveryId })}
+        onOpenAssistant={() => navigation.navigate("Assistant")}
       />
+    </View>
+  );
+}
+
+// ── Assistente de IA (wired) ────────────────────────────────
+
+export function AssistantScreenWired({ navigation }: NativeStackScreenProps<RootStackParamList, "Assistant">) {
+  const token = useSessionStore((s) => s.accessToken);
+  const { connection } = useConnectionStore();
+
+  const send = useCallback(
+    async (message: string, conversationId: string | null) => {
+      // Sem token/baseUrl: o backend responderia 401 e não há fallback local.
+      if (!token || !connection.baseUrl) {
+        return {
+          message: "",
+          error: "Assistente indisponível sem conexão. Tente novamente quando estiver online.",
+          conversation_id: conversationId,
+        };
+      }
+      try {
+        return await askAssistant(
+          fetch,
+          connection.baseUrl,
+          token,
+          message,
+          conversationId,
+        );
+      } catch {
+        return {
+          message: "",
+          error: "Não foi possível falar com o assistente agora.",
+          conversation_id: conversationId,
+        };
+      }
+    },
+    [token, connection.baseUrl],
+  );
+
+  return (
+    <View style={{ flex: 1 }}>
+      <AssistantScreen onSend={send} offline={connection.mode === "offline"} />
     </View>
   );
 }

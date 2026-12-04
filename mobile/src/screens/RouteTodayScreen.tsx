@@ -32,6 +32,8 @@ interface Props {
   deliveries: RouteDelivery[];
   onStartRoute: () => void;
   onOpenDelivery: (deliveryId: string) => void;
+  /** Abre o assistente de IA (backend central). */
+  onOpenAssistant?: () => void;
   /** Fase 7.5: km percorridos hoje (vem do /driver/me). */
   todayDistanceKm?: number;
   /** Estado confirmado pelo servidor (nunca inferido da conexão). */
@@ -44,6 +46,7 @@ export default function RouteTodayScreen({
   deliveries,
   onStartRoute,
   onOpenDelivery,
+  onOpenAssistant,
   todayDistanceKm,
   availability = "AVAILABLE",
   onToggleAvailability,
@@ -118,6 +121,17 @@ export default function RouteTodayScreen({
                   testID="start-route"
                   accessibilityLabel="Iniciar rota do dia"
                 />
+                {onOpenAssistant ? (
+                  <View style={styles.assistantAction}>
+                    <Button
+                      title="Assistente"
+                      variant="ghost"
+                      onPress={onOpenAssistant}
+                      testID="open-assistant"
+                      accessibilityLabel="Abrir assistente de IA"
+                    />
+                  </View>
+                ) : null}
               </View>
             </Card>
 
@@ -229,7 +243,7 @@ const styles = StyleSheet.create({
   kmDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.info },
   kmText: { color: colors.mutedForeground, fontSize: typography.label },
   kmValue: { color: colors.foreground, fontWeight: "700" },
-  heroAction: { marginTop: spacing.lg },
+  heroAction: { marginTop: spacing.lg, gap: spacing.sm },
   sectionTitle: {
     color: colors.foreground,
     fontSize: typography.h3,

@@ -5,7 +5,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
  * AssistantEngine — assistente WhatsApp do GasFlow Desktop.
  *
  * Loop: backend (/whatsapp/conversations) → novas mensagens INCOMING →
- * Ollama (classifica intenção + gera resposta) → WhatsAppBridge.sendMessage.
+ * backend multi-provedor (gera resposta) → WhatsAppBridge.sendMessage.
  *
  * O backend também tem pipeline de IA em /whatsapp/incoming — por isso o
  * auto-reply é opt-in (settings.waAutoReply) e só responde a mensagem cuja
@@ -81,7 +81,8 @@ class AssistantEngine {
         }
     }
     async handleNewMessage(detail, msg) {
-        const intent = await this.classify(msg.content);
+        // Classificação local: uma única inferência (resposta) por mensagem.
+        const intent = this.classifyHeuristic(msg.content);
         logger_1.logger.info("assistant", `mensagem de ${detail.customer_phone}: intenção=${intent.intent} (${intent.reason})`);
         const reply = await this.deps.chat(msg.content, {
             system: `${REPLY_PROMPT}\nIntenção detectada: ${intent.intent}.`,
@@ -98,7 +99,7 @@ class AssistantEngine {
             logger_1.logger.error("assistant", `falha ao enviar resposta: ${sent.error}`);
         }
     }
-    /** Classifica a intenção via Ollama, com fallback heurístico se IA falhar. */
+    /** Classifica a intenção localmente (sem inferência extra) com fallback heurístico. */
     async classify(text) {
         const heuristic = this.classifyHeuristic(text);
         const result = await this.deps.chat(text, { system: CLASSIFY_PROMPT });

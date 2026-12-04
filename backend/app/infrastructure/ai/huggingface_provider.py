@@ -8,8 +8,8 @@ Decisões de segurança:
 - O token só vive nesta instância; nunca entra em log, mensagem de erro ou
   repr (``__repr__`` mascarado) — o histórico de erro devolve apenas o código
   HTTP, nunca cabeçalhos.
-- É o provider OPT-IN: o caminho padrão do renomeador é o Ollama local, para
-  que dados de cliente não saiam do PC.
+- É o provider OPT-IN: o renomeador só usa IA se ``RENOMEADOR_IA_PROVIDER=hf``
+  e o operador confirmar; sem isso, nada sai do PC. Ollama foi removido.
 - Sem chave → erro estruturado (nunca exceção), para o chamador cair no
   caminho determinístico.
 """

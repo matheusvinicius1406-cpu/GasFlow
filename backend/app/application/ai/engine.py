@@ -90,6 +90,7 @@ class AIEngine:
         conversation_id: Optional[str] = None,
         permission_level: str = "OPERATOR",
         request_id: Optional[str] = None,
+        system_context: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Process a user message through the AI pipeline."""
         start_time = time.time()
@@ -102,9 +103,8 @@ class AIEngine:
             return {
                 "message": (
                     "Desculpe, o serviço de IA está temporariamente indisponível.\n\n"
-                    "Se você estiver usando Ollama local, verifique:\n"
-                    "• O Ollama está instalado e rodando? (ollama.com)\n"
-                    "• O modelo está baixado? (ex.: ollama pull qwen3:0.6b)"
+                    "Nenhum provedor gratuito está elegível neste momento. "
+                    "O restante do sistema continua funcionando."
                 ),
                 "intent": None,
                 "requires_confirmation": False,
@@ -117,13 +117,11 @@ class AIEngine:
         # 3. Classify intent — degrada com mensagem clara se o LLM cair
         # entre o health check e a chamada.
         try:
-            intent = self._classify_intent(message, conv_messages)
+            intent = self._classify_intent(message, conv_messages, system_context=system_context)
         except LLMUnavailableError as exc:
             return {
                 "message": (
-                    "Não consegui consultar o modelo de IA agora.\n\n"
-                    "Verifique se o Ollama está rodando e o modelo baixado "
-                    "(ollama list). O restante do sistema continua funcionando."
+                    "Não consegui consultar o modelo de IA agora.\n\nO restante do sistema continua funcionando."
                 ),
                 "intent": None,
                 "requires_confirmation": False,
@@ -142,13 +140,17 @@ class AIEngine:
                     "error": "AI_TOOL_NOT_ALLOWED",
                 }
 
-        # 5. Execute tool if needed
+        # 5. Execute tool if needed. Escrita NUNCA é executada aqui: o modelo
+        # apenas propõe; a execução exige aprovação humana registrada
+        # (AIToolExecutor/AIActionApprovalService). Antes, um intent de escrita
+        # cria pedido/estoque sem confirmação, apesar de
+        # `requires_confirmation=True`.
         tool_result = None
-        if intent.tool_name:
+        if intent.tool_name and not intent.requires_confirmation:
             tool_result = self._execute_tool(intent, permission_level=permission_level)
 
         # 6. Build response
-        response = self._build_response(message, intent, tool_result, conv_messages)
+        response = self._build_response(message, intent, tool_result, conv_messages, system_context=system_context)
 
         # 7. Audit log
         latency_ms = (time.time() - start_time) * 1000
@@ -159,12 +161,19 @@ class AIEngine:
 
         return response
 
-    def _classify_intent(self, message: str, _conversation_history: Optional[List[Dict]] = None) -> Intent:
+    def _classify_intent(
+        self,
+        message: str,
+        _conversation_history: Optional[List[Dict]] = None,
+        system_context: Optional[str] = None,
+    ) -> Intent:
         """Classify user message into an intent using LLM."""
         from app.domain.ai.intent import IntentType
 
         intent_list = "\n".join(f"- {i.value}" for i in IntentType)
         prompt = INTENT_CLASSIFICATION_PROMPT.format(intents=intent_list, message=message)
+        if system_context:
+            prompt = f"{system_context}\n\n{prompt}"
 
         messages = [
             LLMMessage(role=LLMRole.SYSTEM, content="You are an intent classifier. Respond only with valid JSON."),
@@ -241,8 +250,23 @@ class AIEngine:
         intent: Intent,
         tool_result: Optional[ToolResult],
         conversation_history: Optional[List[Dict]] = None,
+        system_context: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Build final response for the user."""
+        # Escrita exige confirmação ANTES de qualquer resposta direta: um
+        # intent de alta confiança com create_order não pode ser respondido
+        # como se fosse consulta e nunca pode executar aqui.
+        if intent.requires_confirmation:
+            return {
+                "message": (
+                    f"Entendi que você quer {intent.type.value}. "
+                    "Preciso de confirmação para prosseguir. Deseja continuar?"
+                ),
+                "intent": intent.type.value,
+                "requires_confirmation": True,
+                "entities": intent.entities,
+            }
+
         # If no tool needed and HIGH confidence, generate direct response
         if not tool_result and intent.confidence == Confidence.HIGH:
             context = self.context_builder.build(
@@ -250,7 +274,11 @@ class AIEngine:
             )
             messages = [
                 LLMMessage(role=LLMRole.SYSTEM, content=SYSTEM_PROMPT),
-                LLMMessage(role=LLMRole.USER, content=f"Contexto:\n{context}\n\nPergunta: {user_message}"),
+                LLMMessage(
+                    role=LLMRole.USER,
+                    content=(f"{system_context}\n\n" if system_context else "")
+                    + f"Contexto:\n{context}\n\nPergunta: {user_message}",
+                ),
             ]
             response = self.llm.generate(messages, temperature=0.3)
             if response.error or not response.content.strip():
@@ -296,7 +324,8 @@ class AIEngine:
                     LLMMessage(role=LLMRole.SYSTEM, content=SYSTEM_PROMPT),
                     LLMMessage(
                         role=LLMRole.USER,
-                        content=RESPONSE_FORMATTING_PROMPT.format(
+                        content=(f"{system_context}\n\n" if system_context else "")
+                        + RESPONSE_FORMATTING_PROMPT.format(
                             user_message=user_message,
                             tool_name=intent.tool_name,
                             tool_result=json.dumps(tool_result.data, default=str, ensure_ascii=False)[:2000],
@@ -327,15 +356,6 @@ class AIEngine:
                     "requires_confirmation": False,
                     "error": "AI_EXECUTION_FAILED",
                 }
-
-        # Write operation requiring confirmation
-        if intent.requires_confirmation:
-            return {
-                "message": f"Entendi que você quer {intent.type.value}. Preciso de confirmação para prosseguir. Deseja continuar?",
-                "intent": intent.type.value,
-                "requires_confirmation": True,
-                "entities": intent.entities,
-            }
 
         # Fallback
         return {

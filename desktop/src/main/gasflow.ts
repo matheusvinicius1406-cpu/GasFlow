@@ -18,9 +18,9 @@ class GasFlowClient {
         this.timeoutMs = opts.timeoutMs ?? 20_000;
         this.fetchFn = opts.fetchFn ?? fetch;
     }
-    async request(reqPath, init) {
+    async request(reqPath, init, timeoutMs = this.timeoutMs) {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
         try {
             const res = await this.fetchFn(`${this.baseUrl}${reqPath}`, {
                 ...init,
@@ -81,6 +81,18 @@ class GasFlowClient {
     async replyConversation(id, text) {
         const res = await this.request(`/api/v1/whatsapp/conversations/${id}/reply`, { method: "POST", body: JSON.stringify({ text }) });
         return { outbound_to: res.outbound?.recipient_phone, text: res.outbound?.text };
+    }
+    /**
+     * Inferência pelo orquestrador central do backend (multi-provedor, custo
+     * zero). Não existe IA local no Desktop. O token precisa ser um JWT válido
+     * com permissão de uso da IA; sem ele a chamada falha de forma controlada.
+     */
+    async aiChat(message, opts = {}) {
+        const res = await this.request("/api/v1/ai/chat", {
+            method: "POST",
+            body: JSON.stringify({ message, module: opts.module ?? "whatsapp" }),
+        }, opts.timeoutMs ?? 65_000);
+        return { content: res.message ?? "", error: res.error ?? null, intent: res.intent ?? null };
     }
 }
 exports.GasFlowClient = GasFlowClient;

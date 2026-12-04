@@ -11,7 +11,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
  *   3. abre uma janela carregando http://127.0.0.1:<porta> — a mesma
  *      experiência do navegador, com tudo rodando local.
  *
- * O assistente IA (auto-resposta de WhatsApp via Ollama) continua no main
+ * O assistente IA (auto-resposta via backend multi-provedor) continua no main
  * process, controlado por settings.waAutoReply (settings.json).
  */
 var __createBinding = (this && this.__createBinding) || (Object.create ? (function (o, m, k, k2) {
@@ -66,8 +66,6 @@ const backend_bridge_1 = require("./backend-bridge");
 const config_1 = require("./config");
 const gasflow_1 = require("./gasflow");
 const logger_1 = require("./logger");
-const ai_service_1 = require("./ai-service");
-const ai_setup_1 = require("./ai-setup");
 const relay_client_1 = require("./relay-client");
 const wa_bridge_1 = require("./wa-bridge");
 // Protótipo WhatsApp Web (pairing/status apenas — envio segue no Baileys).
@@ -80,12 +78,10 @@ const app_helpers_1 = require("./app-helpers");
 const ipc_permissions_1 = require("./ipc-permissions");
 let mainWindow = null;
 let settings = (0, config_1.loadSettings)();
-let ai;
 let backend;
 let bridge;
 let waBridge;
 let assistant = null;
-let aiSetup = null;
 let relayClient = null;
 const relay_ingest_1 = require("./relay-ingest");
 let waWebPanel = null;
@@ -197,9 +193,8 @@ function ensureBackend() {
             // Tenant registrado nas credenciais de serviço — configuração do
             // servidor (coerente com relayTenant do modo local).
             SERVICE_CREDENTIAL_TENANT: settings.relayTenant || "default",
-            AI_PROVIDER: "ollama",
-            OLLAMA_BASE_URL: settings.ollamaBaseUrl,
-            OLLAMA_MODEL: settings.ollamaTextModel,
+            // IA sem Ollama: o backend local usa o orquestrador de custo zero.
+            AI_PROVIDER: "multi",
             ENVIRONMENT: "production",
         },
     }, (level, scope, message) => logger_1.logger[level](scope, message));
@@ -604,6 +599,8 @@ function registerSettingsIpc() {
         return { ok: result.ok, error: result.error, printerName };
     });
 }
+// Assistente WhatsApp: usa o orquestrador central do backend (custo zero).
+// Sem token válido o assistente não inicia — nunca há inferência local.
 function ensureAssistant() {
     if (assistant)
         return assistant;
@@ -611,40 +608,10 @@ function ensureAssistant() {
     assistant = new assistant_1.AssistantEngine({
         client,
         bridge: ensureWaBridge(),
-        chat: (prompt, opts) => ai.chat(prompt, { system: opts?.system, temperature: 0.4, numPredict: 512 }),
+        chat: (prompt) => client.aiChat(prompt, { module: "whatsapp" }),
         autoReply: () => settings.waAutoReply,
     });
     return assistant;
-}
-// ── IA no boot (Item 3) ─────────────────────────────────────────────
-// Fire-and-forget: detecção/instalação/download do modelo rodam em
-// background — NUNCA bloqueiam a janela. Cenário B da Fase 4.2: não existe
-// serviço externo; sem Ollama local a IA degrada com mensagem controlada.
-function ensureAiSetup() {
-    if (aiSetup)
-        return aiSetup;
-    aiSetup = new ai_setup_1.AiSetupRunner({
-        baseUrl: settings.ollamaBaseUrl,
-        modelName: settings.ollamaTextModel,
-        notifyOwner: async (opts) => {
-            const { dialog } = await Promise.resolve().then(() => __importStar(require("electron")));
-            const { response } = await dialog.showMessageBox(mainWindow, opts);
-            return response === 0; // botão "Baixar agora"
-        },
-        onProgress: (p) => {
-            if (mainWindow && !mainWindow.isDestroyed())
-                mainWindow.webContents.send("ai:download-progress", p);
-        },
-        onStatusChanged: (s) => {
-            if (mainWindow && !mainWindow.isDestroyed())
-                mainWindow.webContents.send("ai:status-changed", s);
-        },
-        saveState: (s) => {
-            settings = (0, ai_setup_1.mergeAiState)(settings, s);
-            (0, config_1.saveSettings)(settings);
-        },
-    });
-    return aiSetup;
 }
 // ── Janela ───────────────────────────────────────────────────────────
 function createWindow() {
@@ -758,11 +725,7 @@ else {
         // handlers registrados sempre (respondem disabled com flag off);
         // o painel só nasce quando a flag liga.
         registerWaWebPanelIpc();
-        ai = new ai_service_1.AiService({
-            baseUrl: settings.ollamaBaseUrl,
-            textModel: settings.ollamaTextModel,
-            visionModel: settings.ollamaVisionModel,
-        });
+        // AiService local (Ollama) não é instanciado — IA local removida.
         try {
             if (server.runLocalServices) {
                 // F10.3: backend sob orquestração — falha no boot não mata o app;
@@ -792,8 +755,13 @@ else {
         // de um não trava o outro. waEnabled=false pula o WhatsApp.
         if (plan.whatsapp) {
             void startOrchestrated("whatsapp").then(() => {
-                if (plan.assistant)
-                    ensureAssistant().start();
+                if (!plan.assistant)
+                    return;
+                if (!settings.gasflowToken) {
+                    logger_1.logger.warn("ai.assistant", "sem gasflowToken — assistente não inicia (nenhuma inferência local)");
+                    return;
+                }
+                ensureAssistant().start();
             });
         }
         else {
@@ -825,11 +793,10 @@ else {
         else {
             logger_1.logger.info("wa-web-panel", "flag desligada — painel não instanciado");
         }
-        // Item 3: IA em background — detecção/consentimento/download nunca
-        // bloqueiam o boot (a janela já está aberta aqui).
-        void ensureAiSetup()
-            .run()
-            .catch((e) => logger_1.logger.warn("ai.setup", `boot: ${e.message}`));
+        // Ollama removido da operação: NÃO há mais detecção, instalação ou
+        // download automático no boot. Nenhuma inferência local é disparada
+        // sem uma ação explícita do operador.
+        logger_1.logger.info("ai.setup", "auto-provisionamento local desativado (Ollama removido)");
         // App do Entregador (Fase 1): relay outbound p/ localização em tempo
         // real. Desligado por padrão (relayEnabled=false no settings.json).
         // A decisão (flag E url) vem do plano de serviços, a mesma testada em

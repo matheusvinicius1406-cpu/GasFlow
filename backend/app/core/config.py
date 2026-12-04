@@ -117,37 +117,131 @@ class Settings(BaseModel):
     whatsapp_service_key: str = os.getenv("WHATSAPP_SERVICE_KEY", os.getenv("MARCOS_GAS_API_KEY", ""))
 
     # ── AI (LLM) ────────────────────────────────────────────
-    # Provider ativo: mock | ollama | openai. Mock é o default seguro
-    # (dev/testes); produção define ollama (ou openai via API key).
-    ai_provider: str = os.getenv("AI_PROVIDER", "mock")
+    # Provider ativo: multi | openrouter | openai | hf | mock.
+    # O default é o orquestrador multi-provedor de custo zero. Ollama foi
+    # removido da operação: não há inferência local no computador do usuário.
+    ai_provider: str = os.getenv("AI_PROVIDER", "multi")
     # Kill switch de emergência via env (o toggle do admin vive no quadro de
     # configurações — system_settings chave ai.enabled, default True). O env
     # só é consultado quando o quadro não está disponível.
     ai_enabled: bool = os.getenv("AI_ENABLED", "true").strip().lower() in ("1", "true", "yes")
-    ollama_base_url: str = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
-    ollama_model: str = os.getenv("OLLAMA_MODEL", "llama3.2")
-    # Modo thinking (qwen3): false desliga (recomendado — sem isso o budget de
-    # tokens é queimado no campo `thinking` e o `content` volta vazio);
-    # true liga; "auto" omite o campo (server default, p/ modelos sem thinking).
-    _ollama_think_raw: str = os.getenv("OLLAMA_THINK", "false").strip().lower()
-    ollama_think: bool | None = None if _ollama_think_raw == "auto" else _ollama_think_raw in ("1", "true", "yes")
     openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
     openai_model: str = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
     ai_timeout_seconds: int = int(os.getenv("AI_TIMEOUT_SECONDS", "60"))
     ai_max_tokens: int = int(os.getenv("AI_MAX_TOKENS", "2048"))
     ai_temperature: float = float(os.getenv("AI_TEMPERATURE", "0.3"))
 
+    # ── GasFlow AI — OpenRouter (orçamento US$ 0) ───────────
+    # Só modelos gratuitos da allowlist: preço é validado na OpenRouter antes
+    # da primeira chamada e o provider recusa qualquer modelo fora da lista.
+    openrouter_base_url: str = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
+    openrouter_api_key: str = os.getenv("OPENROUTER_API_KEY", "").strip()
+    openrouter_primary_model: str = os.getenv("OPENROUTER_PRIMARY_MODEL", "baidu/ernie-5.5-flash-preview:free")
+    openrouter_advanced_model: str = os.getenv("OPENROUTER_ADVANCED_MODEL", "nvidia/nemotron-3.5-super-vl:free")
+    openrouter_referer: str = os.getenv("OPENROUTER_REFERER", "https://gasflow.local")
+    openrouter_app_title: str = os.getenv("OPENROUTER_APP_TITLE", "GasFlow AI")
+    # Garantia técnica de custo zero: allowlist + preço 0 + sem fallback pago.
+    ai_zero_cost_only: bool = os.getenv("AI_ZERO_COST_ONLY", "true").strip().lower() in ("1", "true", "yes")
+    ai_allow_paid_models: bool = os.getenv("AI_ALLOW_PAID_MODELS", "false").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    openrouter_free_fallback_models: List[str] = [
+        m.strip() for m in os.getenv("OPENROUTER_FREE_FALLBACK_MODELS", "").split(",") if m.strip()
+    ]
+    ai_global_daily_limit: int = int(os.getenv("AI_GLOBAL_DAILY_LIMIT", "40"))
+    ai_user_daily_limit: int = int(os.getenv("AI_USER_DAILY_LIMIT", "10"))
+    ai_global_rpm_limit: int = int(os.getenv("AI_GLOBAL_RPM_LIMIT", "5"))
+    ai_max_concurrent_requests: int = int(os.getenv("AI_MAX_CONCURRENT_REQUESTS", "2"))
+    ai_max_output_tokens: int = int(os.getenv("AI_MAX_OUTPUT_TOKENS", "800"))
+    ai_max_tool_rounds: int = int(os.getenv("AI_MAX_TOOL_ROUNDS", "2"))
+    ai_max_tools_per_request: int = int(os.getenv("AI_MAX_TOOLS_PER_REQUEST", "5"))
+    ai_cross_model_review: bool = os.getenv("AI_CROSS_MODEL_REVIEW", "false").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    ai_history_retention_days: int = int(os.getenv("AI_HISTORY_RETENTION_DAYS", "30"))
+    # Cooldown do circuit breaker após falhas consecutivas do provedor.
+    ai_circuit_failure_threshold: int = int(os.getenv("AI_CIRCUIT_FAILURE_THRESHOLD", "3"))
+    ai_circuit_cooldown_seconds: int = int(os.getenv("AI_CIRCUIT_COOLDOWN_SECONDS", "120"))
+
+    # ── GasFlow AI — multi-provedor (orçamento US$ 0) ────────
+    # Ordem de preferência. Só provedores elegíveis (ver Cost Guard) entram.
+    ai_provider_priority: List[str] = [
+        p.strip().lower()
+        for p in os.getenv(
+            "AI_PROVIDER_PRIORITY",
+            "openrouter,groq,zai,gemini,sambanova,cohere",
+        ).split(",")
+        if p.strip()
+    ]
+    # Google Gemini. Default DESLIGADO e NÃO VERIFICADO: o operador precisa
+    # conferir o plano/conta e marcar GEMINI_FREE_VERIFIED=true.
+    gemini_enabled: bool = env_flag("GEMINI_ENABLED", False)
+    gemini_free_verified: bool = env_flag("GEMINI_FREE_VERIFIED", False)
+    gemini_api_key: str = os.getenv("GEMINI_API_KEY", "").strip()
+    gemini_model: str = os.getenv("GEMINI_MODEL", "").strip()
+    gemini_base_url: str = os.getenv("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com").rstrip("/")
+    gemini_daily_limit: int = int(os.getenv("GEMINI_DAILY_LIMIT", "20"))
+    gemini_supports_vision: bool = env_flag("GEMINI_SUPPORTS_VISION", True)
+
+    # Cloudflare Workers AI. Reutiliza o Worker já configurado quando
+    # CLOUDFLARE_AI_WORKER_URL existir; senão usa a API REST da conta.
+    cloudflare_enabled: bool = env_flag("CLOUDFLARE_ENABLED", False)
+    cloudflare_free_verified: bool = env_flag("CLOUDFLARE_FREE_VERIFIED", False)
+    cloudflare_api_token: str = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
+    cloudflare_account_id: str = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
+    cloudflare_ai_model: str = os.getenv("CLOUDFLARE_AI_MODEL", "").strip()
+    cloudflare_ai_worker_url: str = os.getenv("CLOUDFLARE_AI_WORKER_URL", "").strip()
+    cloudflare_daily_limit: int = int(os.getenv("CLOUDFLARE_DAILY_LIMIT", "20"))
+
+    # SambaNova Cloud (OpenAI-compatible).
+    sambanova_enabled: bool = env_flag("SAMBANOVA_ENABLED", False)
+    sambanova_free_verified: bool = env_flag("SAMBANOVA_FREE_VERIFIED", False)
+    sambanova_api_key: str = os.getenv("SAMBANOVA_API_KEY", "").strip()
+    sambanova_model: str = os.getenv("SAMBANOVA_MODEL", "").strip()
+    sambanova_base_url: str = os.getenv("SAMBANOVA_BASE_URL", "https://api.sambanova.ai/v1").rstrip("/")
+    sambanova_daily_limit: int = int(os.getenv("SAMBANOVA_DAILY_LIMIT", "20"))
+
+    # GroqCloud Free Plan (OpenAI-compatible).
+    groq_enabled: bool = env_flag("GROQ_ENABLED", False)
+    groq_free_verified: bool = env_flag("GROQ_FREE_VERIFIED", False)
+    groq_api_key: str = os.getenv("GROQ_API_KEY", "").strip()
+    groq_model: str = os.getenv("GROQ_MODEL", "").strip()
+    groq_base_url: str = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1").rstrip("/")
+    groq_daily_limit: int = int(os.getenv("GROQ_DAILY_LIMIT", "20"))
+    groq_rpm_limit: int = int(os.getenv("GROQ_RPM_LIMIT", "5"))
+
+    # Z.AI (OpenAI-compatible). Só modelos GLM declarados gratuitos na
+    # allowlist de domínio podem ser configurados. Default DESLIGADO e NÃO
+    # VERIFICADO: exige ZAI_FREE_VERIFIED=true após conferir a conta no Z.AI.
+    zai_enabled: bool = env_flag("ZAI_ENABLED", False)
+    zai_free_verified: bool = env_flag("ZAI_FREE_VERIFIED", False)
+    zai_api_key: str = os.getenv("ZAI_API_KEY", "").strip()
+    zai_model: str = os.getenv("ZAI_MODEL", "").strip()
+    zai_base_url: str = os.getenv("ZAI_BASE_URL", "https://api.z.ai/api/paas/v4").rstrip("/")
+    zai_daily_limit: int = int(os.getenv("ZAI_DAILY_LIMIT", "20"))
+
+    # Cohere Freedom Trial — classificado como TRIAL: exige validade explícita.
+    cohere_enabled: bool = env_flag("COHERE_ENABLED", False)
+    cohere_free_verified: bool = env_flag("COHERE_FREE_VERIFIED", False)
+    cohere_api_key: str = os.getenv("COHERE_API_KEY", "").strip()
+    cohere_model: str = os.getenv("COHERE_MODEL", "").strip()
+    cohere_base_url: str = os.getenv("COHERE_BASE_URL", "https://api.cohere.com/v2").rstrip("/")
+    cohere_daily_limit: int = int(os.getenv("COHERE_DAILY_LIMIT", "10"))
+    # ISO-8601. Vazio = trial sem validade conhecida = BLOQUEADO.
+    cohere_trial_expiration: str = os.getenv("COHERE_TRIAL_EXPIRATION", "").strip()
+
     # ── Renomeador de contatos com IA (híbrido) ─────────────
     # Camada OPCIONAL sobre o parser determinístico (que continua obrigatório
     # e é a fonte primária). Default off: sem IA o renomeador funciona igual.
     renomeador_ia: bool = os.getenv("RENOMEADOR_IA", "false").strip().lower() in ("1", "true", "yes", "on")
-    # ollama (local, padrão — nada sai do PC) | hf (Hugging Face, opt-in).
-    # A troca é só de env: a mesma função é usada nos dois casos.
-    renomeador_ia_provider: str = os.getenv("RENOMEADOR_IA_PROVIDER", "ollama").strip().lower()
-    # 1.7b é o melhor custo-benefício medido neste hardware (o 0.6b não segue
-    # o contrato de saída); 1,7b roda ~8s/contato — por isso é lote em background.
-    renomeador_ia_model: str = os.getenv("RENOMEADOR_IA_MODEL", "qwen3:1.7b")
-    renomeador_ia_timeout: int = int(os.getenv("RENOMEADOR_IA_TIMEOUT", "60"))
+    # hf (Hugging Face, opt-in) | vazio/qualquer outro = IA desligada.
+    # Ollama local foi removido: sem provider AI o renomeador usa apenas o
+    # parser determinístico (degradação graciosa, nunca exceção).
+    renomeador_ia_provider: str = os.getenv("RENOMEADOR_IA_PROVIDER", "").strip().lower()
     renomeador_ia_lote: int = int(os.getenv("RENOMEADOR_IA_LOTE", "8"))
     # Hugging Face (opt-in). O token vem do env HF_TOKEN e NUNCA é logado.
     hf_api_token: str = os.getenv("HF_TOKEN", "").strip()

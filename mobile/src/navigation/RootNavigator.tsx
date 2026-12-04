@@ -27,6 +27,7 @@ import {
   ChangePasswordScreenWired,
   RouteTodayScreenWired,
   DeliveryDetailScreenWired,
+  AssistantScreenWired,
   RouteTodayScreenWiredProps,
   DeliveryDetailScreenWiredProps,
 } from "../containers/wired";
@@ -54,6 +55,7 @@ export type RootStackParamList = {
   Consent: undefined;
   RouteToday: undefined;
   DeliveryDetail: { deliveryId: string };
+  Assistant: undefined;
 };
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -123,6 +125,9 @@ export default function RootNavigator() {
             </Stack.Screen>
             <Stack.Screen name="DeliveryDetail" options={{ title: "Entrega", animation: "slide_from_bottom" }}>
               {(props: DeliveryDetailScreenWiredProps) => <DeliveryDetailScreenWired {...props} />}
+            </Stack.Screen>
+            <Stack.Screen name="Assistant" options={{ title: "Assistente" }}>
+              {(props) => <AssistantScreenWired {...props} />}
             </Stack.Screen>
           </>
         )}

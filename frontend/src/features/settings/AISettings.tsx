@@ -31,7 +31,7 @@ interface AiSettings {
 const STATUS_STYLES: Record<AiStatus['state'], { badge: 'success' | 'warning' | 'secondary'; label: string }> = {
   ready: { badge: 'success', label: 'IA pronta' },
   preparing: { badge: 'warning', label: 'Preparando IA…' },
-  unavailable: { badge: 'secondary', label: 'IA local indisponível' },
+  unavailable: { badge: 'secondary', label: 'IA indisponível' },
   disabled: { badge: 'secondary', label: 'IA desativada' },
 }
 
@@ -162,7 +162,8 @@ export function AISettingsPage() {
             />
           </label>
           <p className="rounded-md bg-muted p-3 text-xs text-muted-foreground">
-            A IA roda inteiramente neste computador. Nenhuma informação sai da sua máquina.
+            A IA usa provedores gratuitos configurados no servidor, com dados pessoais
+            sanitizados antes do envio. Nenhum modelo pago é utilizado.
           </p>
         </CardContent>
       </Card>
@@ -186,10 +187,6 @@ export function AISettingsPage() {
         </CardHeader>
         {showAdvanced && (
           <CardContent className="space-y-2 text-sm text-muted-foreground">
-            <div className="flex justify-between gap-4">
-              <span>Serviço local</span>
-              <span className="font-mono text-foreground">localhost:11434</span>
-            </div>
             <div className="flex justify-between gap-4">
               <span>Modelo</span>
               <span className="font-mono text-foreground">{settings.model}</span>
@@ -234,7 +231,7 @@ export function AISettingsPage() {
                 <p className="whitespace-pre-wrap">{testResult.response}</p>
               )}
               <p className="mt-2 text-xs text-muted-foreground">
-                {testResult.provider === 'local' ? 'Respondido pela IA local.' : 'IA indisponível.'}
+                {testResult.provider === 'local' ? 'Respondido pela IA.' : 'IA indisponível.'}
               </p>
             </div>
           )}

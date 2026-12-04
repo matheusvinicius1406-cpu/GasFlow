@@ -45,6 +45,9 @@ from app.infrastructure.ai.models import (  # noqa: F401
     ConversationModel,
     AIMessageModel,
     AIAuditLogModel,
+    AIUsageEventModel,
+    AIToolExecutionModel,
+    AIActionModel,
 )
 from app.infrastructure.repositories.delivery_persistence_model import (  # noqa: F401
     DeliveryRecord,
@@ -395,16 +398,11 @@ def _seed_service_credentials_if_needed() -> None:
 
             with engine.begin() as conn:
                 existing_columns = {
-                    row[1]
-                    for row in conn.execute(text('PRAGMA table_info("service_credentials")')).fetchall()
+                    row[1] for row in conn.execute(text('PRAGMA table_info("service_credentials")')).fetchall()
                 }
                 for column_name in ("previous_key_hash", "previous_key_expires_at"):
                     if column_name not in existing_columns:
-                        conn.execute(
-                            text(
-                                f'ALTER TABLE "service_credentials" ADD COLUMN "{column_name}" TEXT'
-                            )
-                        )
+                        conn.execute(text(f'ALTER TABLE "service_credentials" ADD COLUMN "{column_name}" TEXT'))
         repo = SQLAlchemyServiceCredentialRepository(SessionLocal())
         for name, key, scopes in configured:
             existing = repo.find_by_name(name)
@@ -424,8 +422,7 @@ def _seed_service_credentials_if_needed() -> None:
                     )
                 if not existing.is_active:
                     log.warning(
-                        "service_credentials.seed.revoked name=%s tenant=%s (credencial revogada; "
-                        "o seed NÃO reativa)",
+                        "service_credentials.seed.revoked name=%s tenant=%s (credencial revogada; o seed NÃO reativa)",
                         name,
                         existing.tenant_id,
                     )

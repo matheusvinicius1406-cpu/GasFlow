@@ -12,17 +12,13 @@ GET   /ai/status                   — status p/ o dono (ai.use)
 POST  /ai/test                     — prompt de teste (ai.use)
 GET   /ai/settings                 — config completa (ai.configure)
 PATCH /ai/settings                 — atualiza toggle/modelo/timeout (ai.configure)
-POST  /ai/model/download           — dispara pull no Ollama (ai.configure)
-GET   /ai/model/download-progress  — progresso do pull (polling JSON)
-
-Cenário B da Fase 4.2: NÃO há provider externo de fallback — quando o
-Ollama local não responde, a IA degrada com mensagem controlada.
+Não há download/pull de modelo local: o Ollama foi removido da
+operação. Quando nenhum provedor gratuito está elegível, a IA responde
+``AI_NO_FREE_PROVIDER`` sem tentar um provedor pago.
 """
 
 import hashlib
-import json
 import logging
-import threading
 import time
 import uuid
 from datetime import datetime
@@ -35,10 +31,17 @@ from typing import Optional, List, Dict, Any
 from sqlalchemy.orm import Session
 from app.infrastructure.database.dependencies import get_db
 from app.core.config import settings
-from app.infrastructure.ai.factory import get_llm_provider, is_ollama_healthy, reset_health_cache
+from app.infrastructure.ai.factory import get_llm_provider
+from app.application.ai.provider_factory import is_openrouter_healthy
+from app.application.ai.request_context import bind_request_context
 from app.infrastructure.ai.repositories import SQLAlchemyConversationRepository, SQLAlchemyMessageRepository
 from app.application.ai.engine import AIEngine
 from app.application.ai.tools_impl import AIToolsFactory
+from app.application.ai.action_service import AIActionApprovalService, ActionError
+from app.application.ai.context_builder import AIContextBuilder, ContextDeniedError
+from app.application.ai.tool_executor import AIToolExecutor
+from app.application.ai.tool_registry import AIToolRegistry
+from app.application.ai.tool_runtime import ToolIdentity
 from app.domain.ai.tools import ToolRegistry, ToolDefinition, ToolType, ToolPermission
 
 logger = logging.getLogger("gasflow.ai.api")
@@ -51,6 +54,12 @@ router = APIRouter(prefix="/ai", tags=["ai"])
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=2000)
     conversation_id: Optional[str] = None
+    # Contexto de tela (Fase 2). Só é aceito se o registro passar pelas
+    # permissões do usuário; o cliente não escolhe o que entra no prompt.
+    module: Optional[str] = Field(default=None, max_length=40)
+    screen: Optional[str] = Field(default=None, max_length=40)
+    record_type: Optional[str] = Field(default=None, max_length=40)
+    record_id: Optional[str] = Field(default=None, max_length=80)
     # DEPRECATED: aceito por compatibilidade de contrato mas IGNORADO.
     # O nível de permissão é derivado do papel autenticado no servidor —
     # o cliente não escolhe o próprio nível (controle de acesso quebrado).
@@ -75,6 +84,51 @@ class ToolInfo(BaseModel):
     tool_type: str
     permission: str
     requires_confirmation: bool
+    category: Optional[str] = None
+    risk_level: Optional[int] = None
+    allowed_roles: Optional[List[str]] = None
+    input_schema: Optional[Dict[str, Any]] = None
+
+
+class ToolExecuteRequest(BaseModel):
+    arguments: Dict[str, Any] = Field(default_factory=dict)
+    conversation_id: Optional[str] = None
+    approval_id: Optional[str] = None
+    idempotency_key: Optional[str] = Field(default=None, max_length=120)
+
+
+class ToolExecuteResponse(BaseModel):
+    success: bool
+    tool: str
+    status: str
+    risk_level: int
+    data: Optional[Dict[str, Any]] = None
+    error: Optional[str] = None
+    message: Optional[str] = None
+    approval_id: Optional[str] = None
+    duplicate: bool = False
+    latency_ms: Optional[int] = None
+    execution_id: Optional[int] = None
+
+
+class ContextRequest(BaseModel):
+    module: str = Field(max_length=40)
+    screen: Optional[str] = Field(default=None, max_length=40)
+    record_type: Optional[str] = Field(default=None, max_length=40)
+    record_id: Optional[str] = Field(default=None, max_length=80)
+    conversation_id: Optional[str] = None
+
+
+class ActionInfo(BaseModel):
+    id: str
+    tool_name: str
+    risk_level: int
+    status: str
+    user_id: str
+    created_at: Optional[str] = None
+    expires_at: Optional[str] = None
+    approved_by: Optional[str] = None
+    result_summary: Optional[str] = None
 
 
 class ConversationInfo(BaseModel):
@@ -402,6 +456,33 @@ def _get_tools():
     return _tool_registry
 
 
+# ── Fase 2: registry/executor de ferramentas ──────────────
+_ai_tool_registry: Optional[AIToolRegistry] = None
+_ai_tool_executor: Optional[AIToolExecutor] = None
+
+
+def _get_ai_tooling():
+    global _ai_tool_registry, _ai_tool_executor
+    if _ai_tool_executor is None:
+        _ai_tool_registry = AIToolRegistry()
+        _ai_tool_executor = AIToolExecutor(registry=_ai_tool_registry)
+    return _ai_tool_registry, _ai_tool_executor
+
+
+def _tool_identity(
+    ctx: TenantContext, *, module: Optional[str] = None, conversation_id: Optional[str] = None
+) -> ToolIdentity:
+    """Identidade derivada do token — nunca do corpo da requisição/modelo."""
+    return ToolIdentity(
+        user_id=ctx.user_id,
+        tenant_id=ctx.tenant_id,
+        role=ctx.role.value if hasattr(ctx.role, "value") else str(ctx.role),
+        permissions=frozenset(getattr(ctx, "permissions", set()) or set()),
+        module=module,
+        conversation_id=conversation_id,
+    )
+
+
 # ── Endpoints ─────────────────────────────────────────
 
 
@@ -416,7 +497,37 @@ def chat(request: ChatRequest, db: Session = Depends(get_db), ctx: TenantContext
     nível.
     """
     try:
+        # Kill switch do admin: o provider é cacheado por processo, então o
+        # toggle precisa ser conferido a cada requisição. Sem isto, desligar a
+        # IA na UI não interrompia o chat já inicializado.
+        if not _ai_enabled_from_db(db):
+            return ChatResponse(
+                message="Inteligência desativada nas configurações.",
+                error="AI_DISABLED",
+                conversation_id=request.conversation_id,
+            )
+
         permission_level = _role_to_permission_level(ctx)
+        # Identidade autenticada para cotas/auditoria — nunca vem do cliente.
+        bind_request_context(user_id=ctx.user_id, tenant_id=ctx.tenant_id, module="ai.chat")
+
+        system_context = None
+        if request.module:
+            _registry, executor = _get_ai_tooling()
+            builder = AIContextBuilder(executor)
+            try:
+                screen_context = builder.build(
+                    _tool_identity(ctx, module=request.module, conversation_id=request.conversation_id),
+                    module=request.module,
+                    screen=request.screen,
+                    record_type=request.record_type,
+                    record_id=request.record_id,
+                )
+            except ContextDeniedError as exc:
+                raise HTTPException(status_code=403, detail=exc.message) from exc
+            if screen_context.record_type or screen_context.facts:
+                system_context = screen_context.to_prompt()
+
         engine = _get_engine()
         engine.conversation_repo = SQLAlchemyConversationRepository(db, ctx.tenant_id)
         engine.message_repo = SQLAlchemyMessageRepository(db)
@@ -434,6 +545,7 @@ def chat(request: ChatRequest, db: Session = Depends(get_db), ctx: TenantContext
             message=request.message,
             conversation_id=conv_id,
             permission_level=permission_level,
+            system_context=system_context,
         )
 
         return ChatResponse(
@@ -445,28 +557,179 @@ def chat(request: ChatRequest, db: Session = Depends(get_db), ctx: TenantContext
             error=result.get("error"),
             conversation_id=conv_id,
         )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"AI processing error: {str(e)}") from e
+    except Exception:  # noqa: BLE001 — não vaza detalhe interno para o cliente
+        logger.exception("ai.chat_failed user=%s tenant=%s", ctx.user_id, ctx.tenant_id)
+        raise HTTPException(status_code=500, detail="AI processing error") from None
 
 
 @router.get("/tools", response_model=List[ToolInfo])
-def list_tools(_ctx: TenantContext = Depends(get_tenant_context)):
-    """List available AI tools.
+def list_tools(ctx: TenantContext = Depends(get_tenant_context)):
+    """Catálogo de ferramentas da Fase 2, com risco e papéis permitidos.
 
-    Exige sessão desde a matriz de rotas (2026-10-09) — era a única rota de
-    /ai sem autenticação e devolve o catálogo de ferramentas com escopo.
+    Exige sessão: o catálogo revela a superfície de consulta disponível.
     """
-    registry = _get_tools()
-    return [
-        ToolInfo(
-            name=t.name,
-            description=t.description,
-            tool_type=t.tool_type.value,
-            permission=t.permission.value,
-            requires_confirmation=t.requires_confirmation,
+    from app.domain.ai.tool_policy import has_permission
+
+    registry, _executor = _get_ai_tooling()
+    result: List[ToolInfo] = []
+    role = str(getattr(ctx.role, "value", ctx.role))
+    for spec in registry.list_specs():
+        if not has_permission(set(getattr(ctx, "permissions", set())), role, spec.permission):
+            continue
+        if role.upper() not in {r.upper() for r in spec.allowed_roles}:
+            continue
+        result.append(
+            ToolInfo(
+                name=spec.name,
+                description=spec.description,
+                tool_type="READ" if spec.is_write is False else "WRITE",
+                permission=spec.permission,
+                requires_confirmation=spec.requires_confirmation,
+                category=spec.category.value,
+                risk_level=int(spec.risk_level),
+                allowed_roles=list(spec.allowed_roles),
+                input_schema=spec.input_schema,
+            )
         )
-        for t in registry.list_tools()
-    ]
+    return result
+
+
+@router.post("/tools/{tool_name}/execute", response_model=ToolExecuteResponse)
+def execute_tool(
+    tool_name: str,
+    body: ToolExecuteRequest,
+    ctx: TenantContext = Depends(require_permission("ai.use")),
+):
+    """Executa uma ferramenta registrada, com permissões e aprovação.
+
+    Nenhuma ferramenta fora da allowlist pode ser chamada. Operações de risco
+    >= 2 não executam: devolvem uma proposta (`status=pending_approval`).
+    """
+    _registry, executor = _get_ai_tooling()
+    identity = _tool_identity(ctx, conversation_id=body.conversation_id)
+    result = executor.execute(
+        identity,
+        tool_name,
+        body.arguments,
+        conversation_id=body.conversation_id,
+        approval_id=body.approval_id,
+        idempotency_key=body.idempotency_key,
+    )
+    if result.status == "denied":
+        detail = f"{result.error}: {result.message}" if result.error else result.message
+        raise HTTPException(status_code=403, detail=detail)
+    return ToolExecuteResponse(**result.to_dict())
+
+
+@router.post("/context")
+def build_context(
+    body: ContextRequest,
+    ctx: TenantContext = Depends(require_permission("ai.use")),
+):
+    """Contexto autorizado de uma tela — recorte, não banco inteiro."""
+    _registry, executor = _get_ai_tooling()
+    builder = AIContextBuilder(executor)
+    identity = _tool_identity(ctx, module=body.module, conversation_id=body.conversation_id)
+    try:
+        context = builder.build(
+            identity,
+            module=body.module,
+            screen=body.screen,
+            record_type=body.record_type,
+            record_id=body.record_id,
+        )
+    except ContextDeniedError as exc:
+        raise HTTPException(status_code=403, detail=exc.message) from exc
+    return context.to_dict()
+
+
+@router.get("/actions", response_model=List[ActionInfo])
+def list_actions(
+    status: Optional[str] = None,
+    limit: int = 50,
+    ctx: TenantContext = Depends(require_permission("ai.use")),
+):
+    """Propostas de ação — admin vê o tenant, operador vê as próprias."""
+    is_admin = _role_to_permission_level(ctx) == "ADMIN"
+    service = _action_service()
+    actions = service.list(
+        tenant_id=ctx.tenant_id,
+        user_id=None if is_admin else ctx.user_id,
+        status=status,
+        limit=limit,
+    )
+    return [ActionInfo(**_action_payload(a)) for a in actions]
+
+
+@router.get("/actions/{action_id}", response_model=ActionInfo)
+def get_action(action_id: str, ctx: TenantContext = Depends(require_permission("ai.use"))):
+    service = _action_service()
+    try:
+        action = service.get(action_id, ctx.tenant_id)
+    except ActionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    if _role_to_permission_level(ctx) != "ADMIN" and action.user_id != ctx.user_id:
+        raise HTTPException(status_code=403, detail="Ação pertence a outro usuário")
+    return ActionInfo(**_action_payload(action))
+
+
+@router.post("/actions/{action_id}/approve", response_model=ActionInfo)
+def approve_action(action_id: str, ctx: TenantContext = Depends(require_permission("ai.use"))):
+    """Aprovação humana explícita. O modelo não tem caminho para aprovar."""
+    if _role_to_permission_level(ctx) not in ("ADMIN", "OPERATOR"):
+        raise HTTPException(status_code=403, detail="Aprovação exige ADMIN ou OPERATOR")
+    service = _action_service()
+    try:
+        action = service.approve(action_id, approver=_tool_identity(ctx))
+    except ActionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    audit_db = next(get_db())
+    try:
+        _ai_audit(db=audit_db, ctx=ctx, action="ai.action.approved", resource_id=action_id)
+    finally:
+        audit_db.close()
+    return ActionInfo(**_action_payload(action))
+
+
+@router.post("/actions/{action_id}/reject", response_model=ActionInfo)
+def reject_action(
+    action_id: str,
+    reason: str = "",
+    ctx: TenantContext = Depends(require_permission("ai.use")),
+):
+    if _role_to_permission_level(ctx) not in ("ADMIN", "OPERATOR"):
+        raise HTTPException(status_code=403, detail="Rejeição exige ADMIN ou OPERATOR")
+    service = _action_service()
+    try:
+        action = service.reject(action_id, rejecter=_tool_identity(ctx), reason=reason)
+    except ActionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return ActionInfo(**_action_payload(action))
+
+
+def _action_payload(action) -> Dict[str, Any]:
+    return {
+        "id": action.id,
+        "tool_name": action.tool_name,
+        "risk_level": action.risk_level,
+        "status": action.status,
+        "user_id": action.user_id,
+        "created_at": action.created_at,
+        "expires_at": action.expires_at,
+        "approved_by": action.approved_by,
+        "result_summary": action.result_summary,
+    }
+
+
+def _tool_session_factory():
+    from app.infrastructure.database.connection import SessionLocal
+
+    return SessionLocal()
+
+
+def _action_service() -> AIActionApprovalService:
+    registry, _executor = _get_ai_tooling()
+    return AIActionApprovalService(_tool_session_factory, registry=registry)
 
 
 @router.get("/conversations", response_model=List[ConversationInfo])
@@ -541,11 +804,11 @@ def _ai_audit(
 
 
 class AiStatus(BaseModel):
-    # Texto pronto para a UI — sem "Ollama", sem "qwen3" (guard 3.6).
+    # Texto pronto para a UI — sem nome de provedor/modelo (guard 3.6).
     state: str = Field(description="ready | preparing | unavailable | disabled")
     message: str
     progress: Optional[int] = None
-    provider: str = Field(description="local | none — nunca exposto na UI principal")
+    provider: str = Field(description="online | none — nunca exposto na UI principal")
 
 
 class AiTestRequest(BaseModel):
@@ -570,6 +833,12 @@ class AiSettingsOut(BaseModel):
     model: str
     timeout_seconds: int
     last_health_check: Optional[str] = None
+    # GasFlow AI / OpenRouter — garantia de custo zero visível ao admin.
+    zero_cost_only: bool = True
+    primary_model: Optional[str] = None
+    advanced_model: Optional[str] = None
+    global_daily_limit: Optional[int] = None
+    user_daily_limit: Optional[int] = None
 
 
 def _ai_enabled_from_db(db: Session) -> bool:
@@ -582,13 +851,38 @@ def _ai_settings_from_db(db: Session) -> AiSettingsOut:
     from app.application.settings.settings_service import SettingsService
 
     svc = SettingsService(db)
+    is_openrouter = settings.ai_provider in ("openrouter", "multi")
     return AiSettingsOut(
         enabled=bool(svc.get_value("ai.enabled", True)),
         provider=settings.ai_provider,
-        model=settings.ollama_model,
+        model=settings.openrouter_primary_model if is_openrouter else "",
         timeout_seconds=settings.ai_timeout_seconds,
         last_health_check=None,
+        zero_cost_only=bool(settings.ai_zero_cost_only and not settings.ai_allow_paid_models),
+        primary_model=settings.openrouter_primary_model,
+        advanced_model=settings.openrouter_advanced_model,
+        global_daily_limit=settings.ai_global_daily_limit,
+        user_daily_limit=settings.ai_user_daily_limit,
     )
+
+
+@router.get("/providers")
+def ai_providers(_ctx: TenantContext = Depends(require_permission("ai.use"))):
+    """Painel administrativo dos provedores — nunca expõe chaves.
+
+    Cada item traz classificação da franquia, se a gratuidade foi verificada,
+    limites, modelos, validade de trial, circuit breaker e o motivo exato de
+    qualquer bloqueio. É somente leitura: habilitar/desabilitar provedor exige
+    alterar o ambiente do Home Server (proteção de custo não é um toggle de UI).
+    """
+    from app.application.ai.provider_factory import get_multi_provider_status
+
+    return {
+        "zero_cost_only": bool(settings.ai_zero_cost_only and not settings.ai_allow_paid_models),
+        "priority": list(settings.ai_provider_priority),
+        "active_provider_mode": settings.ai_provider,
+        "providers": get_multi_provider_status(),
+    }
 
 
 @router.get("/status", response_model=AiStatus)
@@ -598,8 +892,9 @@ def ai_status(
 ):
     """Status da IA para o dono do depósito — sem termos técnicos.
 
-    Estado derivado: disabled (toggle off) → ready (Ollama respondeu) →
-    unavailable (Ollama não respondeu).    "preparing" é emitido pelo desktop durante o download do modelo via IPC (não vem daqui).
+    Estado derivado: disabled (toggle off) → ready (provedor elegível
+    respondeu) → unavailable (nenhum provedor saudável). "preparing" é
+    emitido pelo desktop apenas durante a inicialização local (não vem daqui).
     """
     if not _ai_enabled_from_db(db):
         return AiStatus(state="disabled", message="Inteligência desativada nas configurações.", provider="none")
@@ -607,9 +902,48 @@ def ai_status(
     if settings.ai_provider == "mock":
         return AiStatus(state="ready", message="IA pronta (modo demonstração).", provider="local")
 
-    if is_ollama_healthy():
-        return AiStatus(state="ready", message="IA pronta.", provider="local")
+    if settings.ai_provider == "multi":
+        from app.application.ai.provider_factory import get_multi_provider
+
+        provider = get_multi_provider()
+        if provider.__class__.__name__ == "NullProvider":
+            return AiStatus(
+                state="unavailable",
+                message="Inteligência desativada: proteção de custo zero violada.",
+                provider="none",
+            )
+        if provider.health_check():
+            return AiStatus(state="ready", message="IA pronta.", provider="online")
+        return AiStatus(state="unavailable", message="IA temporariamente indisponível.", provider="none")
+
+    if settings.ai_provider == "openrouter":
+        if not settings.openrouter_api_key:
+            return AiStatus(
+                state="unavailable",
+                message="Inteligência sem chave configurada no servidor.",
+                provider="none",
+            )
+        if is_openrouter_healthy():
+            return AiStatus(state="ready", message="IA pronta.", provider="online")
+        return AiStatus(state="unavailable", message="IA temporariamente indisponível.", provider="none")
+
     return AiStatus(state="unavailable", message="IA temporariamente indisponível.", provider="none")
+
+
+@router.get("/usage")
+def ai_usage(ctx: TenantContext = Depends(require_permission("ai.use"))):
+    """Consumo de IA do dia — sem conteúdo de prompt/resposta.
+
+    ADMIN/MANAGER veem o total do tenant; OPERATOR/DRIVER veem apenas o
+    próprio consumo. É a base do painel administrativo da Fase 9.
+    """
+    from app.application.ai.quota_service import AIQuotaService
+
+    is_admin = _role_to_permission_level(ctx) == "ADMIN"
+    quota = AIQuotaService()
+    if is_admin:
+        return quota.snapshot(tenant_id=ctx.tenant_id)
+    return quota.snapshot(tenant_id=ctx.tenant_id, user_id=ctx.user_id)
 
 
 @router.post("/test", response_model=AiTestResponse)
@@ -625,12 +959,27 @@ def ai_test(
     """
     start = time.monotonic()
     enabled = _ai_enabled_from_db(db)
+    # Não chama nenhum provedor com a IA desligada: o teste também consome
+    # franquia gratuita e não pode furar o kill switch.
+    if not enabled:
+        return AiTestResponse(
+            response="",
+            provider="none",
+            error="Inteligência desativada nas configurações.",
+        )
+
+    bind_request_context(user_id=ctx.user_id, tenant_id=ctx.tenant_id, module="ai.test")
     provider = get_llm_provider()
     from app.domain.ai.provider import LLMMessage, LLMRole
 
     result = provider.generate([LLMMessage(role=LLMRole.USER, content=body.prompt)])
     latency_ms = (time.monotonic() - start) * 1000
-    provider_label = "local" if provider.model_name != "none" else "none"
+    if provider.__class__.__name__ == "NullProvider":
+        provider_label = "none"
+    elif settings.ai_provider == "mock":
+        provider_label = "local"
+    else:
+        provider_label = "online"
 
     _ai_audit(
         db,
@@ -685,73 +1034,6 @@ def patch_ai_settings(
     svc = SettingsService(db)
     if body.enabled is not None:
         svc.update("ai.enabled", bool(body.enabled), updated_by=ctx.user_id)
-    reset_health_cache()
     after = _ai_settings_from_db(db).model_dump()
     _ai_audit(db, ctx, action="ai.settings.changed", before_json=before, after_json=after)
     return _ai_settings_from_db(db)
-
-
-# ── Download de modelo (pull) — polling simples, sem SSE ──
-
-_download_state: Dict[str, Any] = {"active": False, "percent": None, "error": None}
-_download_lock = threading.Lock()
-
-
-@router.post("/model/download", status_code=202)
-def download_model(
-    db: Session = Depends(get_db),
-    ctx: TenantContext = Depends(require_permission("ai.configure")),
-):
-    """Dispara `POST /api/pull` no Ollama em background (retorna 202).
-
-    Cenário B: o modelo só vem do Ollama local — não há download externo.
-    Progresso via GET /ai/model/download-progress (polling).
-    """
-    import httpx
-
-    if not _ai_enabled_from_db(db):
-        raise HTTPException(status_code=409, detail="IA desativada nas configurações.")
-    with _download_lock:
-        if _download_state["active"]:
-            return {"started": False, "detail": "Download já em andamento."}
-        _download_state.update({"active": True, "percent": 0, "error": None})
-
-    model = settings.ollama_model
-
-    def _pull() -> None:
-        try:
-            with httpx.Client(timeout=3600.0) as client:
-                with client.stream(
-                    "POST", f"{settings.ollama_base_url.rstrip('/')}/api/pull", json={"name": model}
-                ) as response:
-                    response.raise_for_status()
-                    for line in response.iter_lines():
-                        if not line:
-                            continue
-                        try:
-                            data = json.loads(line)
-                        except ValueError:
-                            continue
-                        total = data.get("total") or 0
-                        done = data.get("completed") or 0
-                        if total:
-                            _download_state["percent"] = min(99, int(done * 100 / total))
-                        if data.get("error"):
-                            _download_state["error"] = str(data["error"])[:200]
-            _download_state["percent"] = 100
-            reset_health_cache()
-        except Exception as exc:  # noqa: BLE001 — erro vira estado, não exceção
-            _download_state["error"] = f"Download falhou: {type(exc).__name__}"
-        finally:
-            with _download_lock:
-                _download_state["active"] = False
-
-    threading.Thread(target=_pull, daemon=True, name="ai-model-pull").start()
-    _ai_audit(db, ctx, action="ai.model.download", resource_id=model)
-    return {"started": True, "model": model}
-
-
-@router.get("/model/download-progress")
-def download_progress(_ctx: TenantContext = Depends(require_permission("ai.configure"))):
-    """Progresso do pull (polling JSON — simples e suficiente p/ Electron)."""
-    return dict(_download_state)
