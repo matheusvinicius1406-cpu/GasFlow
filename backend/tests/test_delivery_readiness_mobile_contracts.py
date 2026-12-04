@@ -67,6 +67,8 @@ EXPECTED_MOBILE_CALLS = {
     ("POST", "/driver/deliveries/{}/complete"),
     ("POST", "/driver/deliveries/{}/fail"),
     ("POST", "/driver/location"),
+    # Assistente: o app fala SÓ com o backend central; nenhum provedor direto.
+    ("POST", "/ai/chat"),
 }
 
 # Corpo mínimo válido para chegar na dependência de auth (e receber 401).
