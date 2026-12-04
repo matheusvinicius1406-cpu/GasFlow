@@ -156,6 +156,12 @@ class ActionRequest(BaseModel):
     failure_notes: Optional[str] = ""
     proof_type: Optional[str] = None
     notes: Optional[str] = None
+    # Comprovante georreferenciado (opcional). O app envia a última posição
+    # VÁLIDA conhecida; o backend valida a faixa e grava em `proof_data`.
+    # Sem par lat/lng não há coordenada no comprovante (nunca aproximada).
+    latitude: Optional[float] = Field(None, ge=-90, le=90)
+    longitude: Optional[float] = Field(None, ge=-180, le=180)
+    accuracy_m: Optional[float] = Field(None, ge=0, le=100000)
 
 
 class LocationUpdate(BaseModel):
@@ -726,6 +732,15 @@ async def handle_complete_delivery(ctx: Dict, delivery_id: str, req: ActionReque
                 "type": req.proof_type,
                 "driver_id": ctx["driver_id"],
             }
+            # Coordenada do registro: só quando o app enviou um par válido e
+            # com precisão declarada. `accuracy_m` ausente não invalida o par.
+            if req.latitude is not None and req.longitude is not None:
+                proof_data["coordinates"] = {
+                    "latitude": req.latitude,
+                    "longitude": req.longitude,
+                    "accuracy_m": req.accuracy_m,
+                    "recorded_at": req.client_timestamp or datetime.utcnow().isoformat(),
+                }
 
         record = repo.complete_delivery(
             delivery_id,

@@ -112,6 +112,7 @@ class SQLAlchemySessionRepository:
         expires_at: Optional[datetime] = None,
         ip_address: str = "",
         user_agent: str = "",
+        platform: str = "",
     ) -> AuthSessionModel:
         model = AuthSessionModel(
             id=session_id,
@@ -122,6 +123,9 @@ class SQLAlchemySessionRepository:
             expires_at=expires_at,
             ip_address=ip_address,
             user_agent=user_agent,
+            # B5/refresh: a plataforma da sessão precisa sobreviver à rotação
+            # do refresh; sem isso o token renovado voltava como `desktop`.
+            platform=platform or None,
         )
         self.db.add(model)
         self.db.commit()

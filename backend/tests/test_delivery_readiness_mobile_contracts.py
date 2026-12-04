@@ -56,8 +56,13 @@ DEMO_DOC = REPO_ROOT / "docs" / "delivery" / "ROTEIRO_DEMO.md"
 # única rota com prefixo `/api` (nginx encaminha sem strip) e `/ws` é o canal.
 EXPECTED_MOBILE_CALLS = {
     ("POST", "/auth/login"),
+    ("POST", "/auth/refresh"),
+    ("POST", "/auth/logout"),
     ("GET", "/auth/me"),
     ("POST", "/auth/change-password"),
+    # Histórico e comprovantes usam URL com expressão (encodeURIComponent/
+    # querystring) e por isso não entram no extrator de template; a cobertura
+    # de auth deles está em test_driver_history_proofs.py.
     ("GET", "/driver/deliveries"),
     ("GET", "/driver/me"),
     ("POST", "/driver/availability"),
@@ -72,6 +77,8 @@ EXPECTED_MOBILE_CALLS = {
 # Corpo mínimo válido para chegar na dependência de auth (e receber 401).
 MINIMAL_BODY = {
     "/auth/login": {"username": "x", "password": "y"},
+    # Refresh desconhecido tem de chegar na validação (401), não no schema (422).
+    "/auth/refresh": {"refresh_token": "readiness-invalid-refresh-token"},
     "/auth/change-password": {"current_password": "a", "new_password": "b"},
     "/driver/location": {"latitude": 0.0, "longitude": 0.0},
     "/driver/availability": {"status": "PAUSED"},
@@ -160,7 +167,15 @@ def test_mobile_routes_require_bearer_token(client: TestClient) -> None:
         if not path.startswith(("/driver/", "/auth/")) or path == "/auth/login":
             continue
         url = path.replace("{}", "readiness-does-not-exist")
-        kwargs: dict = {"json": MINIMAL_BODY.get(path, {})} if method == "POST" else {}
+        kwargs: dict = {}
+        if method == "POST" and path.endswith("/proof"):
+            # Multipart: corpo válido para chegar na dependência de auth.
+            kwargs = {
+                "data": {"kind": "PHOTO"},
+                "files": {"file": ("p.png", b"\x89PNG\r\n\x1a\n", "image/png")},
+            }
+        elif method == "POST":
+            kwargs = {"json": MINIMAL_BODY.get(path, {})}
         response = client.request(method, url, **kwargs)
         if response.status_code != 401:
             unauthenticated.append((method, url, response.status_code))

@@ -15,8 +15,10 @@ caminho antigo — ver `# LEGACY` lá. Não estenda aquele fluxo.
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 import logging
+import math
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session as DBSession
 
@@ -45,11 +47,36 @@ router = APIRouter(prefix="/driver", tags=["driver-self"])
 # Fase 4 — ingestão em lote de posições
 MAX_LOCATION_BATCH = 500
 
+# Fase 3 — histórico e comprovantes
+HISTORY_STATUSES = ("DELIVERED", "FAILED")
+TERMINAL_STATUSES = frozenset(HISTORY_STATUSES)
+MAX_PHOTOS_PER_DELIVERY = 3
+MAX_SIGNATURES_PER_DELIVERY = 1
+
 
 def _db() -> DBSession:
     from app.infrastructure.database.init_db import engine
 
     return DBSession(bind=engine)
+
+
+def _safe_coordinate_pair(lat: Any, lng: Any) -> tuple[Optional[float], Optional[float]]:
+    """Coordenada utilizável? Fora da faixa geográfica vira `None`.
+
+    O app usa `address.lat/lng` para navegar. Um valor corrompido no banco
+    (texto, NaN, 91°) não pode chegar ao celular como se fosse posição real:
+    o contrato devolve `null`, que a UI trata como "coordenada ausente".
+    """
+    try:
+        lat_f = float(lat)
+        lng_f = float(lng)
+    except (TypeError, ValueError):
+        return None, None
+    if not (math.isfinite(lat_f) and math.isfinite(lng_f)):
+        return None, None
+    if not (-90.0 <= lat_f <= 90.0 and -180.0 <= lng_f <= 180.0):
+        return None, None
+    return lat_f, lng_f
 
 
 def _customer_phones(db: DBSession, tenant_id: str, codigos) -> dict:
@@ -99,8 +126,83 @@ async def list_my_deliveries(
         for r in records:
             item = r.to_dict()
             item["phone"] = phones.get(r.customer_codigo or "")
+            address = item.get("address") or {}
+            lat, lng = _safe_coordinate_pair(address.get("lat"), address.get("lng"))
+            address["lat"] = lat
+            address["lng"] = lng
+            # Origem declarada da coordenada (nunca inventada): o snapshot do
+            # endereço da entrega. Sem par válido, origem é `None`.
+            address["coordinate_source"] = "DELIVERY_ADDRESS" if lat is not None else None
+            item["address"] = address
             deliveries.append(item)
         return {"deliveries": deliveries}
+    finally:
+        db.close()
+
+
+@router.get("/history")
+async def get_my_history(
+    status: Optional[str] = Query(None),
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    ctx: TenantContext = Depends(require_driver),
+):
+    """Histórico de entregas concluídas/falhas do próprio entregador.
+
+    Só estados finais (`DELIVERED`/`FAILED`) entram no histórico: entrega em
+    andamento continua na rota do dia. Escopo duplo por construção
+    (`ctx.tenant_id` + `ctx.driver_id`); outro entregador nunca aparece.
+
+    `has_more` é calculado buscando `limit + 1` linhas — não faz `count(*)`
+    em toda a tabela a cada página.
+    """
+    if not ctx.driver_id:
+        raise HTTPException(status_code=403, detail="Driver not linked to a delivery_driver")
+
+    statuses = HISTORY_STATUSES
+    if status:
+        wanted = status.strip().upper()
+        if wanted not in HISTORY_STATUSES:
+            raise HTTPException(status_code=400, detail="HISTORY_STATUS_INVALID")
+        statuses = (wanted,)
+
+    from app.infrastructure.repositories.delivery_persistence_repository import (
+        SQLAlchemyDeliveryPersistenceRepository,
+    )
+
+    db = _db()
+    try:
+        repo = SQLAlchemyDeliveryPersistenceRepository(db, tenant_id=ctx.tenant_id)
+        records = repo.list_deliveries(
+            statuses=list(statuses),
+            driver_id=ctx.driver_id,
+            limit=limit + 1,
+            offset=offset,
+        )
+        has_more = len(records) > limit
+        records = records[:limit]
+        phones = _customer_phones(db, ctx.tenant_id, [r.customer_codigo for r in records])
+        items = []
+        for r in records:
+            item = r.to_dict()
+            item["phone"] = phones.get(r.customer_codigo or "")
+            address = item.get("address") or {}
+            lat, lng = _safe_coordinate_pair(address.get("lat"), address.get("lng"))
+            address["lat"] = lat
+            address["lng"] = lng
+            address["coordinate_source"] = "DELIVERY_ADDRESS" if lat is not None else None
+            item["address"] = address
+            media = (r.proof_data or {}).get("media") if isinstance(r.proof_data, dict) else None
+            item["proof"] = {
+                "type": r.proof_type,
+                "media_count": len(media) if isinstance(media, list) else 0,
+                "has_signature": bool(
+                    isinstance(media, list)
+                    and any(isinstance(m, dict) and m.get("kind") == "SIGNATURE" for m in media)
+                ),
+            }
+            items.append(item)
+        return {"deliveries": items, "has_more": has_more}
     finally:
         db.close()
 
@@ -318,6 +420,135 @@ async def update_my_location(
     (`POST /driver/locations`) segue sendo o preferido para o app offline.
     """
     return await handle_update_location(_shared_ctx(ctx), req)
+
+
+@router.post("/deliveries/{delivery_id}/proof")
+async def upload_my_delivery_proof(
+    delivery_id: str,
+    kind: str = Form(..., description="PHOTO ou SIGNATURE"),
+    file: UploadFile = File(...),
+    notes: str = Form(""),
+    ctx: TenantContext = Depends(require_driver),
+):
+    """Anexa foto ou assinatura à entrega do próprio entregador.
+
+    - autoria derivada do token (`ctx.driver_id`), nunca do corpo;
+    - só a entrega atribuída a ele, no próprio tenant (404 caso contrário);
+    - entrega já finalizada não aceita novo comprovante (409);
+    - imagem é decodificada/re-codificada (Pillow) e o SHA-256 fica no banco;
+    - limite de 3 fotos e 1 assinatura por entrega.
+    """
+    if not ctx.driver_id:
+        raise HTTPException(status_code=403, detail="Driver not linked to a delivery_driver")
+
+    from app.application.delivery.proof_storage import (
+        MAX_UPLOAD_BYTES,
+        ProofValidationError,
+        store_image,
+    )
+    from app.infrastructure.repositories.delivery_persistence_model import DeliveryRecord
+
+    normalized_kind = (kind or "").strip().upper()
+    if normalized_kind not in ("PHOTO", "SIGNATURE"):
+        raise HTTPException(status_code=400, detail="PROOF_KIND_INVALID")
+
+    raw = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="PROOF_TOO_LARGE")
+
+    db = _db()
+    try:
+        record = (
+            db.query(DeliveryRecord)
+            .filter(
+                DeliveryRecord.tenant_id == ctx.tenant_id,
+                DeliveryRecord.delivery_id == delivery_id,
+            )
+            .first()
+        )
+        if not record or record.driver_id != ctx.driver_id:
+            raise HTTPException(status_code=404, detail="DELIVERY_NOT_FOUND")
+        if record.status in TERMINAL_STATUSES:
+            raise HTTPException(status_code=409, detail="PROOF_LOCKED: delivery already finished")
+
+        data = dict(record.proof_data or {}) if isinstance(record.proof_data, dict) else {}
+        media = list(data.get("media") or [])
+        same_kind = [m for m in media if isinstance(m, dict) and m.get("kind") == normalized_kind]
+        limit = MAX_SIGNATURES_PER_DELIVERY if normalized_kind == "SIGNATURE" else MAX_PHOTOS_PER_DELIVERY
+        if len(same_kind) >= limit:
+            raise HTTPException(status_code=409, detail="PROOF_MEDIA_LIMIT")
+
+        try:
+            stored = store_image(
+                kind=normalized_kind,
+                tenant_id=ctx.tenant_id,
+                delivery_id=delivery_id,
+                raw=raw,
+            )
+        except ProofValidationError as exc:
+            raise HTTPException(status_code=400, detail=f"PROOF_INVALID: {exc}") from exc
+
+        if notes:
+            stored["notes"] = notes[:280]
+        stored["uploaded_by"] = ctx.driver_id
+        media.append(stored)
+        data["media"] = media
+        record.proof_data = data
+        if not record.proof_type:
+            record.proof_type = normalized_kind
+        db.add(record)
+        db.commit()
+        return {"success": True, "proof": stored}
+    finally:
+        db.close()
+
+
+@router.get("/deliveries/{delivery_id}/proof/{proof_id}")
+async def get_my_delivery_proof(
+    delivery_id: str,
+    proof_id: str,
+    ctx: TenantContext = Depends(require_driver),
+):
+    """Baixa o comprovante — somente o entregador atribuído à entrega."""
+    if not ctx.driver_id:
+        raise HTTPException(status_code=403, detail="Driver not linked to a delivery_driver")
+
+    from app.application.delivery.proof_storage import resolve_stored_path
+    from app.infrastructure.repositories.delivery_persistence_model import DeliveryRecord
+
+    db = _db()
+    try:
+        record = (
+            db.query(DeliveryRecord)
+            .filter(
+                DeliveryRecord.tenant_id == ctx.tenant_id,
+                DeliveryRecord.delivery_id == delivery_id,
+            )
+            .first()
+        )
+        if not record or record.driver_id != ctx.driver_id:
+            raise HTTPException(status_code=404, detail="DELIVERY_NOT_FOUND")
+        data = record.proof_data if isinstance(record.proof_data, dict) else {}
+        entry = next(
+            (
+                m
+                for m in (data.get("media") or [])
+                if isinstance(m, dict) and m.get("proof_id") == proof_id
+            ),
+            None,
+        )
+        if not entry:
+            raise HTTPException(status_code=404, detail="PROOF_NOT_FOUND")
+        path = resolve_stored_path(str(entry.get("stored_name") or ""))
+        if not path:
+            raise HTTPException(status_code=410, detail="PROOF_FILE_MISSING")
+        return FileResponse(
+            path,
+            media_type=str(entry.get("media_type") or "application/octet-stream"),
+            filename=f"{proof_id}.{path.suffix.lstrip('.')}",
+        )
+    finally:
+        db.close()
 
 
 @router.get("/locations/history")

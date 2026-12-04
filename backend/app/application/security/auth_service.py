@@ -405,7 +405,12 @@ class AuthService:
             user_agent=user_agent,
         )
 
-        self._persist_session(user, session, tenant_id, token, ip_address, user_agent)
+        effective_platform = (
+            platform if platform in operator_token.VALID_PLATFORMS else operator_token.PLATFORM_DESKTOP
+        )
+        self._persist_session(
+            user, session, tenant_id, token, ip_address, user_agent, platform=effective_platform
+        )
 
         # B5: emite o par access (JWT curto, preso ao `sid`) + refresh rotativo.
         # O token opaco continua sendo gravado na sessão: ele é o `sid` e segue
@@ -416,7 +421,7 @@ class AuthService:
             tenant_id=tenant_id,
             session_id=session.id,
             role=system_role.value,
-            platform=platform if platform in operator_token.VALID_PLATFORMS else operator_token.PLATFORM_DESKTOP,
+            platform=effective_platform,
         )
 
         self._audit(user.id, tenant_id, AuditAction.AUTH_SUCCESS.value, result="SUCCESS", ip=ip_address)
@@ -478,8 +483,13 @@ class AuthService:
         token: str,
         ip_address: str,
         user_agent: str,
+        platform: str = operator_token.PLATFORM_DESKTOP,
     ) -> None:
-        """Grava a sessão nova (DB ou memória) e zera as tentativas falhas."""
+        """Grava a sessão nova (DB ou memória) e zera as tentativas falhas.
+
+        `platform` fica na sessão porque o refresh precisa reemitir o access
+        com a mesma plataforma (mobile continua mobile após a rotação).
+        """
         if self._use_db:
             session_repo = self._get_session_repo()
             session_repo.enforce_max_sessions(user.id, self.MAX_SESSIONS_PER_USER)
@@ -491,6 +501,7 @@ class AuthService:
                 expires_at=session.expires_at,
                 ip_address=ip_address,
                 user_agent=user_agent,
+                platform=platform,
             )
             # Update user's failed attempts
             self._get_user_repo().update(
@@ -667,7 +678,11 @@ class AuthService:
             tenant_id=session_model.tenant_id,
             session_id=session_model.id,
             role=system_role.value,
-            platform=operator_token.PLATFORM_DESKTOP,
+            # Preserva a plataforma da sessão (mobile ⇒ mobile). Sessões
+            # antigas sem o campo continuam caindo no default desktop.
+            platform=session_model.platform
+            if session_model.platform in operator_token.VALID_PLATFORMS
+            else operator_token.PLATFORM_DESKTOP,
         )
         self._audit(
             user.id,

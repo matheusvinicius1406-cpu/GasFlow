@@ -1419,13 +1419,26 @@ async def list_driver_locations(ctx: TenantContext = Depends(get_tenant_context)
 
     db = DBSession(bind=engine)
     try:
+        from app.infrastructure.repositories.delivery_persistence_repository import (
+            SQLAlchemyDeliveryPersistenceRepository,
+        )
+
         loc_repo = SQLAlchemyDriverLocationRepository(db)
+        delivery_repo = SQLAlchemyDeliveryPersistenceRepository(db, ctx.tenant_id)
         locations = loc_repo.get_all_locations(ctx.tenant_id)
         # Fase 3.3: distância do dia lida do histórico append-only (antes, só 0).
+        # Fase 3 (Drive PRO): entrega em rota associada — derivada no servidor,
+        # nunca informada pelo app. Sem entrega ativa, os campos são `null`.
         for loc in locations:
             loc_driver = loc.get("driver_id")
             if loc_driver:
                 loc["today_distance_km"] = loc_repo.today_distance_km(ctx.tenant_id, loc_driver)
+                active = delivery_repo.find_active_delivery(loc_driver)
+                loc["delivery_id"] = active.delivery_id if active else None
+                loc["delivery_status"] = active.status if active else None
+            else:
+                loc["delivery_id"] = None
+                loc["delivery_status"] = None
         return {"locations": locations}
     finally:
         db.close()

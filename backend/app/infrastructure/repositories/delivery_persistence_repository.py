@@ -198,9 +198,12 @@ class SQLAlchemyDeliveryPersistenceRepository(TenantMixin):
         offset: int = 0,
         created_after: Optional[datetime] = None,
         created_before: Optional[datetime] = None,
+        statuses: Optional[List[str]] = None,
     ) -> List[DeliveryRecord]:
         q = self._filter_by_tenant(DeliveryRecord)
-        if status:
+        if statuses:
+            q = q.filter(DeliveryRecord.status.in_(statuses))
+        elif status:
             q = q.filter(DeliveryRecord.status == status)
         if driver_id:
             q = q.filter(DeliveryRecord.driver_id == driver_id)
