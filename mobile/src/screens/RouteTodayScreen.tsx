@@ -1,32 +1,57 @@
 /**
- * RouteTodayScreen — rota do dia ordenada, progresso do dia e botão
- * "Iniciar Rota" (ativa background location só dentro do horário —
- * src/logic/workHours.ts decide; o serviço nativo entra na Fase 2).
+ * RouteTodayScreen — centro operacional do entregador (Dashboard).
  *
- * Visual: hero com progresso + km do dia, lista em cards com chip de status.
+ * Hierarquia (uma mão, sol forte, tela pequena):
+ *   1. Quem sou eu + estado real da conexão/GPS.
+ *   2. Situação do dia: disponibilidade, progresso e contadores.
+ *   3. Próxima entrega em destaque (abrir/navegar).
+ *   4. Lista da rota.
+ *
+ * Regras de honestidade (inalteradas):
+ * - disponibilidade exibida é a confirmada pelo servidor;
+ * - GPS vem de `LocationState`; leitura velha NUNCA aparece como atual;
+ * - distância só quando o servidor calculou (`todayDistanceKm`) ou quando há as
+ *   duas coordenadas — e sempre rotulada como linha reta.
  */
 
 import React from "react";
-import { FlatList, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { FlatList, StyleSheet, Text, View } from "react-native";
 
+import AppNav from "../components/layout/AppNav";
+import type { TabKey } from "../components/layout/GlassTabBar";
 import Button from "../components/ui/Button";
-import Card from "../components/ui/Card";
+import ConnectionIndicator, { type ConnectionMode } from "../components/ui/ConnectionIndicator";
+import DeliveryCard from "../components/ui/DeliveryCard";
 import EmptyState from "../components/ui/EmptyState";
-import StatusChip from "../components/ui/StatusChip";
+import GlassCard from "../components/ui/GlassCard";
+import Glyph from "../components/ui/Glyph";
+import GpsIndicator from "../components/ui/GpsIndicator";
+import MetricCard from "../components/ui/MetricCard";
+import PressableScale from "../components/ui/PressableScale";
+import Screen from "../components/ui/Screen";
 import {
   type DriverAvailability,
   availabilityActionLabel,
   availabilityLabel,
   isPaused,
 } from "../logic/availability";
-import { colors, radius, spacing, typography } from "../theme";
+import { straightLineDistance } from "../logic/location/geo";
+import type { LocationState } from "../logic/location/provider";
+import { useResponsive } from "../hooks/useResponsive";
+import { colors, glass, radius, spacing, typography } from "../theme";
+import { gridItemWidth } from "../theme/responsive";
 
 export interface RouteDelivery {
   delivery_id: string;
   customer_name: string;
   address: string;
   status: string;
+  /** Coordenada do endereço quando o backend a possui (senão null). */
+  latitude?: number | null;
+  longitude?: number | null;
 }
+
+export type { ConnectionMode };
 
 interface Props {
   deliveries: RouteDelivery[];
@@ -38,6 +63,41 @@ interface Props {
   availability?: DriverAvailability;
   onToggleAvailability: () => void;
   availabilityBusy?: boolean;
+  /** Nome do entregador (vem do /driver/me) — usado na saudação. */
+  driverName?: string | null;
+  /** Conexão ativa resolvida no boot (LAN/nuvem/offline). */
+  connectionMode?: ConnectionMode;
+  /** Estado real da localização (cache de GPS nunca é mostrado como atual). */
+  locationState?: LocationState | null;
+  /** Abre a navegação para a entrega (Waze/Google Maps/mapa do aparelho). */
+  onNavigateDelivery?: (delivery: RouteDelivery) => void;
+  /** Abre o histórico de entregas finalizadas. */
+  onOpenHistory?: () => void;
+  /** Abre o perfil/configurações. */
+  onOpenProfile?: () => void;
+}
+
+const PENDING_STATUSES = ["PENDING", "ASSIGNED", "DISPATCHED"];
+const ACTIVE_STATUSES = ["EN_ROUTE", "ARRIVED"];
+
+function greeting(now: Date = new Date()): string {
+  const hour = now.getHours();
+  if (hour < 12) return "Bom dia";
+  if (hour < 18) return "Boa tarde";
+  return "Boa noite";
+}
+
+function firstName(name: string | null | undefined): string | null {
+  const trimmed = (name ?? "").trim();
+  if (!trimmed) return null;
+  return trimmed.split(/\s+/)[0];
+}
+
+function initials(name: string | null | undefined): string {
+  const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "GF";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
 export default function RouteTodayScreen({
@@ -48,27 +108,108 @@ export default function RouteTodayScreen({
   availability = "AVAILABLE",
   onToggleAvailability,
   availabilityBusy = false,
+  driverName,
+  connectionMode = "checking",
+  locationState = null,
+  onNavigateDelivery,
+  onOpenHistory,
+  onOpenProfile,
 }: Props) {
+  const responsive = useResponsive();
+
   const total = deliveries.length;
   const done = deliveries.filter((d) => d.status === "DELIVERED").length;
+  const failed = deliveries.filter((d) => d.status === "FAILED").length;
+  const active = deliveries.filter((d) => ACTIVE_STATUSES.includes(d.status)).length;
+  const waiting = deliveries.filter((d) => PENDING_STATUSES.includes(d.status)).length;
   const percent = total > 0 ? Math.round((done / total) * 100) : 0;
+  const next = deliveries.find((d) => !["DELIVERED", "FAILED"].includes(d.status)) ?? null;
+  const nextIndex = next ? deliveries.indexOf(next) + 1 : 0;
+
+  const currentFix =
+    locationState && (locationState.kind === "valid" || locationState.kind === "imprecise")
+      ? locationState.fix
+      : null;
+  const nextDistance = next
+    ? straightLineDistance(currentFix, {
+        latitude: next.latitude ?? undefined,
+        longitude: next.longitude ?? undefined,
+      })
+    : null;
+
+  const name = firstName(driverName);
+  const paused = isPaused(availability);
+
+  // Grade de métricas: 1 coluna em telas muito estreitas/fonte grande, 2 no
+  // celular e 4 no tablet — nunca 4 colunas espremidas em 320 dp.
+  const metricColumns = responsive.isTablet ? 4 : responsive.compact ? 1 : 2;
+  const contentWidth =
+    Math.min(
+      responsive.width - responsive.gutter * 2 - responsive.sidebarInset,
+      responsive.contentMaxWidth ?? Number.MAX_SAFE_INTEGER,
+    ) || responsive.width - responsive.gutter * 2;
+  const metricWidth = gridItemWidth(contentWidth, metricColumns, 0, spacing.sm);
+  const stackActions = responsive.compact || contentWidth < 340;
+
+  const goTab = (tab: TabKey) => {
+    if (tab === "history") onOpenHistory?.();
+    else if (tab === "profile") onOpenProfile?.();
+  };
 
   return (
-    <View style={styles.screen}>
+    <Screen
+      topInset
+      nav={
+        <AppNav
+          active="today"
+          onNavigate={goTab}
+          driverName={driverName}
+          connectionMode={connectionMode}
+          locationState={locationState}
+          availability={availability}
+        />
+      }
+    >
       <FlatList
         data={deliveries}
         keyExtractor={(d) => d.delivery_id}
-        contentContainerStyle={styles.list}
+        style={styles.list}
         showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.listContent}
         ListHeaderComponent={
-          <View style={styles.hero}>
-            <Card style={styles.heroCard}>
+          <View>
+            <View style={styles.header}>
+              <View style={styles.headerText}>
+                <Text style={styles.greeting} allowFontScaling maxFontSizeMultiplier={1.2}>
+                  {greeting()}
+                  {name ? `, ${name}` : ""}
+                </Text>
+                <Text style={styles.greetingSub}>Sua operação de hoje</Text>
+              </View>
+              <PressableScale
+                onPress={() => onOpenProfile?.()}
+                accessibilityLabel="Abrir perfil"
+                testID="open-profile"
+                style={styles.avatar}
+              >
+                <Text style={styles.avatarText} numberOfLines={1}>
+                  {initials(driverName)}
+                </Text>
+              </PressableScale>
+            </View>
+
+            <View style={styles.chipRow}>
+              <ConnectionIndicator mode={connectionMode} small />
+              <GpsIndicator state={locationState} small />
+            </View>
+
+            <GlassCard strong accent={!paused} tone={paused ? "muted" : "brand"} style={styles.hero}>
               <View style={styles.heroTop}>
                 <View style={styles.heroText}>
                   <Text style={styles.heroLabel}>Progresso de hoje</Text>
-                  <Text style={styles.heroValue}>
+                  <Text style={styles.heroValue} allowFontScaling maxFontSizeMultiplier={1.15}>
                     {done}
-                    <Text style={styles.heroTotal}> de {total} entregas</Text>
+                    <Text style={styles.heroTotal}> de {total}</Text>
                   </Text>
                 </View>
                 <View style={styles.percentBadge}>
@@ -81,32 +222,27 @@ export default function RouteTodayScreen({
               </View>
 
               <View style={styles.availabilityRow}>
-                <View
-                  style={[
-                    styles.availabilityDot,
-                    isPaused(availability) ? styles.availabilityDotPaused : styles.availabilityDotOnline,
-                  ]}
-                />
-                <Text style={styles.availabilityText}>{availabilityLabel(availability)}</Text>
-                <TouchableOpacity
+                <View style={[styles.availabilityDot, paused ? styles.dotPaused : styles.dotOnline]} />
+                <Text style={styles.availabilityText} numberOfLines={1}>
+                  {availabilityLabel(availability)}
+                </Text>
+                <PressableScale
                   onPress={onToggleAvailability}
                   disabled={availabilityBusy}
                   testID="toggle-availability"
-                  accessibilityRole="button"
                   accessibilityLabel={availabilityActionLabel(availability)}
-                  style={[styles.availabilityButton, availabilityBusy ? styles.availabilityButtonBusy : null]}
+                  accessibilityState={{ disabled: availabilityBusy }}
+                  style={[styles.availabilityButton, availabilityBusy && styles.busy]}
                 >
-                  <Text style={styles.availabilityButtonText}>
-                    {availabilityActionLabel(availability)}
-                  </Text>
-                </TouchableOpacity>
+                  <Text style={styles.availabilityButtonText}>{availabilityActionLabel(availability)}</Text>
+                </PressableScale>
               </View>
 
-              {typeof todayDistanceKm === "number" ? (
-                <View style={styles.kmRow}>
-                  <View style={styles.kmDot} />
-                  <Text style={styles.kmText}>
-                    Hoje: <Text style={styles.kmValue}>{todayDistanceKm.toFixed(1)} km</Text> percorridos
+              {failed > 0 ? (
+                <View style={styles.alertRow}>
+                  <Glyph name="alert" size={14} color={colors.warning} />
+                  <Text style={styles.alertText}>
+                    {failed} entrega{failed > 1 ? "s" : ""} com problema. Abra a entrega para ver o motivo.
                   </Text>
                 </View>
               ) : null}
@@ -116,67 +252,148 @@ export default function RouteTodayScreen({
                   title="Iniciar Rota"
                   onPress={onStartRoute}
                   testID="start-route"
-                  accessibilityLabel="Iniciar rota do dia"
+                  accessibilityLabel="Iniciar rota do dia e ativar o rastreamento"
                 />
               </View>
-            </Card>
+            </GlassCard>
 
-            <Text style={styles.sectionTitle}>
-              Entregas {total > 0 ? `(${total})` : ""}
-            </Text>
+            <View style={styles.metricsGrid}>
+              <MetricCard
+                label="A sair"
+                value={waiting}
+                glyph="route"
+                style={{ width: metricWidth }}
+              />
+              <MetricCard
+                label="Em rota"
+                value={active}
+                tone="brand"
+                glyph="pin"
+                style={{ width: metricWidth }}
+              />
+              <MetricCard
+                label="Concluídas"
+                value={done}
+                tone="success"
+                glyph="check"
+                style={{ width: metricWidth }}
+              />
+              <MetricCard
+                label="Falhas"
+                value={failed}
+                tone={failed > 0 ? "danger" : "default"}
+                glyph="alert"
+                style={{ width: metricWidth }}
+              />
+            </View>
+
+            {typeof todayDistanceKm === "number" ? (
+              <View style={styles.distanceRow}>
+                <Glyph name="pin" size={14} color={colors.info} />
+                <Text style={styles.distanceText}>
+                  Hoje: <Text style={styles.distanceValue}>{todayDistanceKm.toFixed(1)} km</Text>{" "}
+                  percorridos
+                </Text>
+              </View>
+            ) : null}
+
+            {next ? (
+              <GlassCard strong tone="brand" accent style={styles.nextCard}>
+                <Text style={styles.nextLabel}>
+                  Próxima entrega · parada {nextIndex} de {total}
+                </Text>
+                <Text style={styles.nextName} numberOfLines={2}>
+                  {next.customer_name}
+                </Text>
+                <View style={styles.nextAddressRow}>
+                  <Glyph name="pin" size={13} color={colors.mutedForeground} />
+                  <Text style={styles.nextAddress} numberOfLines={3}>
+                    {next.address}
+                  </Text>
+                </View>
+                {nextDistance ? <Text style={styles.nextDistance}>{nextDistance.label} do seu GPS</Text> : null}
+                <View style={[styles.nextActions, stackActions && styles.nextActionsStacked]}>
+                  <Button
+                    title="Abrir"
+                    onPress={() => onOpenDelivery(next.delivery_id)}
+                    variant="secondary"
+                    size="sm"
+                    style={styles.nextButton}
+                    accessibilityLabel={`Abrir entrega de ${next.customer_name}`}
+                  />
+                  {onNavigateDelivery ? (
+                    <Button
+                      title="Navegar"
+                      onPress={() => onNavigateDelivery(next)}
+                      size="sm"
+                      style={styles.nextButton}
+                      accessibilityLabel={`Navegar até ${next.customer_name}`}
+                    />
+                  ) : null}
+                </View>
+              </GlassCard>
+            ) : null}
+
+            <View style={styles.sectionRow}>
+              <Text style={styles.sectionTitle}>Entregas</Text>
+              {total > 0 ? <Text style={styles.sectionCount}>{total}</Text> : null}
+            </View>
           </View>
         }
         ListEmptyComponent={
           <EmptyState
-            glyph="✓"
+            glyph="route"
+            tone="brand"
             title="Nenhuma entrega por aqui"
             message="Quando a base atribuir entregas, elas aparecem nesta lista na ordem da rota."
           />
         }
         renderItem={({ item, index }) => (
-          <TouchableOpacity
-            style={styles.item}
-            onPress={() => onOpenDelivery(item.delivery_id)}
-            accessibilityRole="button"
-            accessibilityLabel={`Entrega para ${item.customer_name}`}
-            activeOpacity={0.7}
-          >
-            <View style={styles.itemIndex}>
-              <Text style={styles.itemIndexText}>{index + 1}</Text>
-            </View>
-            <View style={styles.itemBody}>
-              <Text style={styles.customer} numberOfLines={1}>
-                {item.customer_name}
-              </Text>
-              <Text style={styles.address} numberOfLines={2}>
-                {item.address}
-              </Text>
-              <StatusChip status={item.status} />
-            </View>
-            <Text style={styles.chevron}>›</Text>
-          </TouchableOpacity>
+          <View style={styles.cardGap}>
+            <DeliveryCard
+              delivery={item}
+              index={index + 1}
+              onPress={() => onOpenDelivery(item.delivery_id)}
+              onNavigate={onNavigateDelivery ? () => onNavigateDelivery(item) : undefined}
+              compact={responsive.compact}
+            />
+          </View>
         )}
-        ItemSeparatorComponent={() => <View style={styles.separator} />}
       />
-    </View>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.background },
-  list: { paddingHorizontal: spacing.lg, paddingBottom: spacing.xxxl },
-  hero: { paddingTop: spacing.lg, paddingBottom: spacing.sm },
-  heroCard: { padding: spacing.lg },
+  list: { flex: 1 },
+  listContent: { paddingBottom: spacing.xxl, flexGrow: 1 },
+  header: { flexDirection: "row", alignItems: "center", gap: spacing.md, marginBottom: spacing.md },
+  headerText: { flex: 1 },
+  greeting: { color: colors.foreground, fontSize: typography.h1, fontWeight: "800", letterSpacing: -0.5 },
+  greetingSub: { color: colors.mutedForeground, fontSize: typography.caption, marginTop: 2 },
+  avatar: {
+    width: 46,
+    height: 46,
+    borderRadius: radius.full,
+    borderWidth: 1,
+    borderColor: "rgba(249, 115, 22, 0.4)",
+    backgroundColor: colors.brandSoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarText: { color: colors.brand, fontSize: typography.label, fontWeight: "800", letterSpacing: 0.5 },
+  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginBottom: spacing.lg },
+  hero: { padding: spacing.lg },
   heroTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   heroText: { flex: 1 },
   heroLabel: {
     color: colors.mutedForeground,
-    fontSize: typography.caption,
-    fontWeight: "600",
+    fontSize: typography.micro,
+    fontWeight: "800",
     textTransform: "uppercase",
-    letterSpacing: 0.6,
+    letterSpacing: 0.9,
   },
-  heroValue: { color: colors.foreground, fontSize: 32, fontWeight: "800", marginTop: spacing.xs },
+  heroValue: { color: colors.foreground, fontSize: 34, fontWeight: "800", marginTop: spacing.xs },
   heroTotal: { color: colors.mutedForeground, fontSize: typography.h3, fontWeight: "600" },
   percentBadge: {
     backgroundColor: colors.brandSoft,
@@ -184,81 +401,78 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs + 2,
     borderWidth: 1,
-    borderColor: colors.brand,
+    borderColor: "rgba(249, 115, 22, 0.4)",
   },
   percentText: { color: colors.brand, fontSize: typography.label, fontWeight: "800" },
-  availabilityRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginTop: spacing.md,
-    paddingTop: spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-  },
-  availabilityDot: { width: 8, height: 8, borderRadius: 4, marginRight: spacing.sm },
-  availabilityDotOnline: { backgroundColor: colors.success },
-  availabilityDotPaused: { backgroundColor: colors.warning },
-  availabilityText: {
-    flex: 1,
-    color: colors.foreground,
-    fontSize: typography.caption,
-    fontWeight: "600",
-  },
-  availabilityButton: {
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  availabilityButtonBusy: { opacity: 0.5 },
-  availabilityButtonText: {
-    color: colors.brand,
-    fontSize: typography.caption,
-    fontWeight: "700",
-  },
   track: {
     height: 8,
     borderRadius: radius.full,
-    backgroundColor: colors.surfaceMuted,
+    backgroundColor: "rgba(255,255,255,0.08)",
     overflow: "hidden",
     marginTop: spacing.lg,
   },
   trackFill: { height: "100%", borderRadius: radius.full, backgroundColor: colors.brand },
-  kmRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: spacing.md },
-  kmDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.info },
-  kmText: { color: colors.mutedForeground, fontSize: typography.label },
-  kmValue: { color: colors.foreground, fontWeight: "700" },
+  availabilityRow: { flexDirection: "row", alignItems: "center", marginTop: spacing.md, gap: spacing.sm },
+  availabilityDot: { width: 8, height: 8, borderRadius: 4 },
+  dotOnline: { backgroundColor: colors.success },
+  dotPaused: { backgroundColor: colors.warning },
+  availabilityText: { flex: 1, color: colors.foreground, fontSize: typography.bodySm, fontWeight: "600" },
+  availabilityButton: {
+    borderWidth: 1,
+    borderColor: glass.borderStrong,
+    backgroundColor: "rgba(255,255,255,0.05)",
+    borderRadius: radius.full,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    minHeight: 40,
+    justifyContent: "center",
+  },
+  busy: { opacity: 0.5 },
+  availabilityButtonText: { color: colors.brand, fontSize: typography.label, fontWeight: "800" },
+  alertRow: { flexDirection: "row", gap: spacing.sm, alignItems: "flex-start", marginTop: spacing.md },
+  alertText: { flex: 1, color: colors.warning, fontSize: typography.caption, lineHeight: 17 },
   heroAction: { marginTop: spacing.lg },
-  sectionTitle: {
-    color: colors.foreground,
-    fontSize: typography.h3,
-    fontWeight: "700",
+  metricsGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: spacing.sm,
+    marginTop: spacing.md,
+  },
+  distanceRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: spacing.md },
+  distanceText: { color: colors.mutedForeground, fontSize: typography.caption },
+  distanceValue: { color: colors.foreground, fontWeight: "700" },
+  nextCard: { marginTop: spacing.lg, padding: spacing.lg },
+  nextLabel: {
+    color: colors.brand,
+    fontSize: typography.micro,
+    fontWeight: "800",
+    textTransform: "uppercase",
+    letterSpacing: 0.9,
+  },
+  nextName: { color: colors.foreground, fontSize: typography.h3, fontWeight: "800", marginTop: spacing.xs },
+  nextAddressRow: { flexDirection: "row", gap: 6, alignItems: "flex-start", marginTop: spacing.xs },
+  nextAddress: { flex: 1, color: colors.mutedForeground, fontSize: typography.bodySm, lineHeight: 19 },
+  nextDistance: { color: colors.info, fontSize: typography.caption, fontWeight: "600", marginTop: spacing.xs },
+  nextActions: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.md },
+  nextActionsStacked: { flexDirection: "column" },
+  nextButton: { flex: 1 },
+  sectionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
     marginTop: spacing.xl,
     marginBottom: spacing.md,
   },
-  item: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.md,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.xl,
-    padding: spacing.lg,
+  sectionTitle: { color: colors.foreground, fontSize: typography.h3, fontWeight: "700" },
+  sectionCount: {
+    color: colors.mutedForeground,
+    fontSize: typography.caption,
+    fontWeight: "700",
+    backgroundColor: "rgba(255,255,255,0.06)",
+    borderRadius: radius.full,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+    overflow: "hidden",
   },
-  itemIndex: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: colors.surfaceMuted,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  itemIndexText: { color: colors.foreground, fontSize: typography.label, fontWeight: "800" },
-  itemBody: { flex: 1, gap: spacing.xs },
-  customer: { color: colors.foreground, fontSize: typography.h3, fontWeight: "700" },
-  address: { color: colors.mutedForeground, fontSize: typography.bodySm, lineHeight: 19 },
-  chevron: { color: colors.mutedForeground, fontSize: 26, fontWeight: "400", marginTop: -2 },
-  separator: { height: spacing.sm },
+  cardGap: { marginBottom: spacing.sm },
 });

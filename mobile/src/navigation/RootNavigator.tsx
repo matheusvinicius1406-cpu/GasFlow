@@ -27,8 +27,14 @@ import {
   ChangePasswordScreenWired,
   RouteTodayScreenWired,
   DeliveryDetailScreenWired,
+  HistoryScreenWired,
+  ProfileScreenWired,
+  ProofScreenWired,
   RouteTodayScreenWiredProps,
   DeliveryDetailScreenWiredProps,
+  HistoryScreenWiredProps,
+  ProfileScreenWiredProps,
+  ProofScreenWiredProps,
 } from "../containers/wired";
 import { useSessionStore } from "../logic/session";
 import { colors, typography } from "../theme";
@@ -54,6 +60,9 @@ export type RootStackParamList = {
   Consent: undefined;
   RouteToday: undefined;
   DeliveryDetail: { deliveryId: string };
+  History: undefined;
+  Profile: undefined;
+  Proof: { deliveryId: string; status: string };
 };
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -118,11 +127,29 @@ export default function RootNavigator() {
           </Stack.Screen>
         ) : (
           <>
-            <Stack.Screen name="RouteToday" options={{ title: "Rota do Dia", animation: "slide_from_right" }}>
+            <Stack.Screen
+              name="RouteToday"
+              options={{ title: "Rota do Dia", headerShown: false, animation: "slide_from_right" }}
+            >
               {(props: RouteTodayScreenWiredProps) => <RouteTodayScreenWired {...props} />}
             </Stack.Screen>
             <Stack.Screen name="DeliveryDetail" options={{ title: "Entrega", animation: "slide_from_bottom" }}>
               {(props: DeliveryDetailScreenWiredProps) => <DeliveryDetailScreenWired {...props} />}
+            </Stack.Screen>
+            <Stack.Screen
+              name="History"
+              options={{ title: "Histórico", animation: "slide_from_right" }}
+            >
+              {(props: HistoryScreenWiredProps) => <HistoryScreenWired {...props} />}
+            </Stack.Screen>
+            <Stack.Screen
+              name="Profile"
+              options={{ title: "Perfil", animation: "slide_from_right" }}
+            >
+              {(props: ProfileScreenWiredProps) => <ProfileScreenWired {...props} />}
+            </Stack.Screen>
+            <Stack.Screen name="Proof" options={{ title: "Comprovante", animation: "slide_from_bottom" }}>
+              {(props: ProofScreenWiredProps) => <ProofScreenWired {...props} />}
             </Stack.Screen>
           </>
         )}

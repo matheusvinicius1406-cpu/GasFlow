@@ -1,6 +1,35 @@
 # Build Android (APK) — GasFlowDriver
 
-> **Requisito de ambiente:** caminho **ASCII** (sem acentos/espaços) + JDK 17.
+## Build de homologação reproduzido em Linux (Fase 4)
+
+Receita que gerou o APK assinado de homologação (JDK 17 Temurin, Android
+platform 35 + build-tools 35.0.0, Gradle 8.10.2 do wrapper):
+
+```bash
+# 1. dependências do app (lockfile preservado)
+cd mobile && npm ci
+
+# 2. keystore de HOMOLOGAÇÃO (não é a de produção; fica gitignored)
+cd android
+keytool -genkeypair -keystore app/gasflow-homolog.keystore -alias gasflow \
+  -keyalg RSA -keysize 2048 -validity 10000 \
+  -dname "CN=GasFlow Driver Homolog, OU=Homologacao, O=GasFlow, C=BR"
+# keystore.properties (gitignored) apontando storeFile=gasflow-homolog.keystore
+
+# 3. build
+JAVA_HOME=/caminho/jdk-17 ANDROID_HOME=/caminho/android-sdk \
+  bash gradlew :app:assembleRelease --no-daemon
+
+# 4. artefato + verificação
+ls app/build/outputs/apk/release/app-release.apk
+$ANDROID_HOME/build-tools/35.0.0/apksigner verify --print-certs \
+  app/build/outputs/apk/release/app-release.apk
+```
+
+O APK de homologação é assinado com chave própria — **não** serve para
+atualizar uma instalação de produção (assinatura diferente).
+
+> **Requisito de ambiente (Windows, receita original):** caminho **ASCII** (sem acentos/espaços) + JDK 17.
 > O repo vive em `…\OneDrive\Desktop\automação zap\GasFlow` — o `ç` e o
 > OneDrive corrompem o CMake/ninja do NDK (`ninja: fatal: chdir …`).
 > `JAVA_HOME` do sistema aponta para o JDK 8; o build exige o 17

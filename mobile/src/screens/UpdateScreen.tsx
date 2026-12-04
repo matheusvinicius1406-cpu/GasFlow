@@ -231,11 +231,11 @@ const styles = StyleSheet.create({
   },
   card: {
     width: "100%",
-    maxWidth: 420,
-    backgroundColor: colors.surface,
+    maxWidth: 440,
+    backgroundColor: "rgba(16, 19, 27, 0.97)",
     borderWidth: 1,
     borderColor: colors.borderStrong,
-    borderRadius: radius.xl,
+    borderRadius: radius.xxl,
     padding: spacing.xl,
     ...shadows.floating,
   },
@@ -306,7 +306,7 @@ const styles = StyleSheet.create({
   primaryButton: {
     backgroundColor: colors.brand,
     borderRadius: radius.lg,
-    paddingVertical: spacing.md + 2,
+    paddingVertical: spacing.md + 4,
     alignItems: "center",
     justifyContent: "center",
     minHeight: 48,
@@ -315,6 +315,9 @@ const styles = StyleSheet.create({
   primaryButtonText: { color: colors.background, fontSize: typography.body, fontWeight: "800" },
   secondaryButton: {
     borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: "rgba(255, 255, 255, 0.04)",
     paddingVertical: spacing.md,
     alignItems: "center",
     justifyContent: "center",

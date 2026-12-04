@@ -1,22 +1,21 @@
 /**
  * ChangePasswordScreen — troca obrigatória no primeiro acesso.
  *
- * Gate P0 (3.8): reset do admin seta `must_change_password`; o app bloqueia
- * aqui até `POST /auth/change-password` limpar a flag no backend. Espelha a
- * política mínima do backend (8+ chars, 1 maiúscula, 1 minúscula, 1 dígito).
- *
- * Apresentação pura (callbacks) — o comportamento fica no contêiner wired.
- * A checklist de requisitos acompanha o que está sendo digitado.
+ * Gate P0 (3.8): reset do admin seta `must_change_password`; o app bloqueia aqui
+ * até `POST /auth/change-password` limpar a flag no backend. Espelha a política
+ * mínima do backend (8+ chars, 1 maiúscula, 1 minúscula, 1 dígito).
  */
 
 import React, { useState } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 
 import Button from "../components/ui/Button";
-import Card from "../components/ui/Card";
+import GlassCard from "../components/ui/GlassCard";
+import Glyph from "../components/ui/Glyph";
 import Input from "../components/ui/Input";
 import Logo from "../components/ui/Logo";
-import { colors, radius, spacing, typography } from "../theme";
+import Screen from "../components/ui/Screen";
+import { colors, glass, radius, spacing, typography } from "../theme";
 
 interface Props {
   username?: string | null;
@@ -73,20 +72,21 @@ export default function ChangePasswordScreen({ username, onSubmit, onLogout }: P
   const rules = passwordRules(newPassword, confirmPassword);
 
   return (
-    <ScrollView
-      style={styles.screen}
-      contentContainerStyle={styles.scroll}
-      keyboardShouldPersistTaps="handled"
-    >
+    <Screen scroll topInset reserveNav={false} contentStyle={styles.centerContent}>
       <View style={styles.brand}>
-        <Logo size={56} />
-        <Text style={styles.title}>Crie sua nova senha</Text>
+        <View style={styles.logoBadge}>
+          <Logo size={40} />
+        </View>
+        <Text style={styles.title} allowFontScaling maxFontSizeMultiplier={1.2}>
+          Crie sua nova senha
+        </Text>
         <Text style={styles.hint}>
-          {username ? `${username}, sua` : "Sua"} senha temporária expira agora. Defina uma nova para continuar.
+          {username ? `${username}, sua` : "Sua"} senha temporária expirou. Defina uma nova para
+          continuar.
         </Text>
       </View>
 
-      <Card style={styles.card}>
+      <GlassCard strong style={styles.card}>
         <Input
           label="Senha atual (temporária)"
           placeholder="Senha que você recebeu"
@@ -116,9 +116,11 @@ export default function ChangePasswordScreen({ username, onSubmit, onLogout }: P
           {rules.map((rule) => (
             <View key={rule.label} style={styles.ruleRow}>
               <View style={[styles.ruleDot, rule.ok && styles.ruleDotOk]}>
-                <Text style={[styles.ruleGlyph, rule.ok && styles.ruleGlyphOk]}>
-                  {rule.ok ? "✓" : "•"}
-                </Text>
+                {rule.ok ? (
+                  <Glyph name="check" size={11} color={colors.success} />
+                ) : (
+                  <View style={styles.ruleBullet} />
+                )}
               </View>
               <Text style={[styles.ruleLabel, rule.ok && styles.ruleLabelOk]}>{rule.label}</Text>
             </View>
@@ -126,7 +128,8 @@ export default function ChangePasswordScreen({ username, onSubmit, onLogout }: P
         </View>
 
         {error ? (
-          <View style={styles.errorBox}>
+          <View style={styles.errorBox} accessibilityLiveRegion="polite">
+            <Glyph name="alert" size={15} color={colors.danger} />
             <Text style={styles.errorText}>{error}</Text>
           </View>
         ) : null}
@@ -137,25 +140,35 @@ export default function ChangePasswordScreen({ username, onSubmit, onLogout }: P
           loading={loading}
           disabled={loading || !currentPassword || !newPassword}
         />
-      </Card>
+      </GlassCard>
 
       <View style={styles.logout}>
         <Button title="Sair do app" variant="ghost" onPress={onLogout} />
       </View>
-    </ScrollView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.background },
-  scroll: { paddingHorizontal: spacing.xl, paddingVertical: spacing.xxxl },
-  brand: { alignItems: "center", marginBottom: spacing.xxl },
+  centerContent: { justifyContent: "center", paddingVertical: spacing.xxl },
+  brand: { alignItems: "center", marginBottom: spacing.xl },
+  logoBadge: {
+    width: 68,
+    height: 68,
+    borderRadius: radius.xl,
+    backgroundColor: glass.surface,
+    borderWidth: 1,
+    borderColor: "rgba(249, 115, 22, 0.3)",
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: spacing.md,
+  },
   title: {
     color: colors.foreground,
     fontSize: typography.h1,
     fontWeight: "800",
-    marginTop: spacing.lg,
     textAlign: "center",
+    letterSpacing: -0.3,
   },
   hint: {
     color: colors.mutedForeground,
@@ -166,10 +179,10 @@ const styles = StyleSheet.create({
   },
   card: { padding: spacing.xl },
   rules: {
-    backgroundColor: colors.backgroundSecondary,
-    borderRadius: radius.lg,
+    backgroundColor: glass.surfaceSoft,
+    borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: glass.border,
     padding: spacing.md,
     marginBottom: spacing.lg,
     gap: spacing.sm,
@@ -179,24 +192,26 @@ const styles = StyleSheet.create({
     width: 18,
     height: 18,
     borderRadius: 9,
-    backgroundColor: colors.surfaceMuted,
+    backgroundColor: "rgba(255,255,255,0.06)",
     alignItems: "center",
     justifyContent: "center",
   },
   ruleDotOk: { backgroundColor: colors.successSoft },
-  ruleGlyph: { color: colors.mutedForeground, fontSize: 11, fontWeight: "800", lineHeight: 13 },
-  ruleGlyphOk: { color: colors.success },
-  ruleLabel: { color: colors.mutedForeground, fontSize: typography.label },
+  ruleBullet: { width: 4, height: 4, borderRadius: 2, backgroundColor: colors.mutedForeground },
+  ruleLabel: { color: colors.mutedForeground, fontSize: typography.label, flexShrink: 1 },
   ruleLabelOk: { color: colors.foreground },
   errorBox: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: spacing.sm,
     backgroundColor: colors.dangerSoft,
-    borderRadius: 10,
+    borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: colors.danger,
+    borderColor: "rgba(248, 113, 113, 0.35)",
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+    paddingVertical: spacing.sm + 2,
     marginBottom: spacing.lg,
   },
-  errorText: { color: colors.danger, fontSize: typography.label, lineHeight: 18 },
+  errorText: { flex: 1, color: colors.danger, fontSize: typography.label, lineHeight: 18 },
   logout: { marginTop: spacing.lg },
 });

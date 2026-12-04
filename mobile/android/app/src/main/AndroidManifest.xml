@@ -1,11 +1,18 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Rastreamento F2.5 (decisão B2): captura só com o app em primeiro
-         plano, durante rota e dentro da janela de trabalho. Sem
-         ACCESS_BACKGROUND_LOCATION — sem foreground service no MVP. -->
+    <!-- Rastreamento (decisão B2 + Fase 4): captura durante rota e dentro da
+         janela de trabalho, agora com foreground service de localização.
+         NÃO existe ACCESS_BACKGROUND_LOCATION: o serviço é iniciado com o app
+         visível (ação do entregador) e mostra notificação persistente, o que
+         dispensa a permissão "o tempo todo" e reduz a exigência da Play. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <!-- Android 13+: sem esta permissão o módulo RECUSA iniciar o serviço,
+         porque rastrear sem notificação visível seria rastreamento oculto. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Atualização de APK pelo próprio app (PackageInstaller). O Android
          SEMPRE pede confirmação do usuário; não há instalação silenciosa. -->
@@ -37,5 +44,25 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent-filter>
       </activity>
+
+      <!-- Destino do arquivo da foto para o app de câmera (ACTION_IMAGE_CAPTURE).
+           Só `cache/proofs/` é exposto, e só com permissão temporária do URI. -->
+      <provider
+          android:name="androidx.core.content.FileProvider"
+          android:authorities="${applicationId}.proofprovider"
+          android:exported="false"
+          android:grantUriPermissions="true">
+          <meta-data
+              android:name="android.support.FILE_PROVIDER_PATHS"
+              android:resource="@xml/proof_file_paths" />
+      </provider>
+
+      <!-- Foreground service de localização (br.com.gasflow.driver.background).
+           Nunca reinicia sozinho: START_NOT_STICKY e sem BOOT_COMPLETED. -->
+      <service
+          android:name="br.com.gasflow.driver.background.TrackingService"
+          android:enabled="true"
+          android:exported="false"
+          android:foregroundServiceType="location" />
     </application>
 </manifest>

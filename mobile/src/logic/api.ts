@@ -51,9 +51,26 @@ export interface LoginResult {
   refresh_token: string;
   /** Compat: backends antigos devolvem só `token` (opaco). */
   token?: string;
+  /** Vida do access token em segundos (usada para renovar antes de vencer). */
+  expires_in?: number;
   role: string;
   tenant_id: string;
   user: OperatorUser;
+}
+
+/**
+ * Refresh recusado pelo servidor (401). É estado de sessão, não erro de rede:
+ * o app deve voltar ao login. Erros de rede NÃO entram aqui — nesse caso a
+ * sessão continua válida e a fila offline preserva as ações.
+ */
+export class RefreshRejectedError extends Error {
+  readonly status: number;
+
+  constructor(status: number) {
+    super("Refresh rejected");
+    this.name = "RefreshRejectedError";
+    this.status = status;
+  }
 }
 
 export interface MeDTO {
@@ -72,6 +89,12 @@ export interface DeliveryDTO {
   address: string;
   phone?: string;
   status: string;
+  /**
+   * Coordenada do endereço da entrega — `null` quando o backend não tem o
+   * dado (nunca aproximada). Validação em `parseCoordinate`.
+   */
+  latitude: number | null;
+  longitude: number | null;
 }
 
 import type { DriverAvailability } from "./availability";
@@ -94,6 +117,30 @@ export interface DriverMeDTO {
 
 function baseUrlClean(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, "");
+}
+
+/**
+ * Converte um valor em número finito (ou `null`). A faixa geográfica é
+ * validada em `toCoordinatePair`, que exige latitude E longitude válidas.
+ */
+export function parseCoordinate(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const parsed = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/** Par lat/lng só quando AMBOS estão na faixa válida. */
+export function toCoordinatePair(
+  latitude: unknown,
+  longitude: unknown,
+): { latitude: number | null; longitude: number | null } {
+  const lat = parseCoordinate(latitude);
+  const lng = parseCoordinate(longitude);
+  if (lat === null || lng === null) return { latitude: null, longitude: null };
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    return { latitude: null, longitude: null };
+  }
+  return { latitude: lat, longitude: lng };
 }
 
 async function requestJson<T>(fetchFn: typeof fetch, url: string, init: RequestInit): Promise<T> {
@@ -128,6 +175,57 @@ export async function fetchMe(fetchFn: typeof fetch, baseUrl: string, token: str
   });
 }
 
+/**
+ * Renova o par de tokens (`POST /auth/refresh` — rotação com detecção de
+ * reuso no backend). 401 é terminal: a sessão deve ser encerrada.
+ */
+export async function refreshSession(
+  fetchFn: typeof fetch,
+  baseUrl: string,
+  refreshToken: string,
+): Promise<{ access_token: string; refresh_token: string; expires_in?: number }> {
+  const res = await fetchFn(`${baseUrlClean(baseUrl)}/auth/refresh`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ refresh_token: refreshToken }),
+  });
+  if (res.status === 401) throw new RefreshRejectedError(401);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+  const data = (await res.json()) as {
+    access_token?: string;
+    refresh_token?: string;
+    expires_in?: number;
+  };
+  if (!data?.access_token || !data?.refresh_token) throw new RefreshRejectedError(0);
+  return {
+    access_token: data.access_token,
+    refresh_token: data.refresh_token,
+    expires_in: data.expires_in,
+  };
+}
+
+/**
+ * Revoga a sessão no servidor (`POST /auth/logout`). Best-effort: o logout
+ * local nunca depende da rede. Devolve `true` quando o servidor confirmou.
+ */
+export async function logoutSession(
+  fetchFn: typeof fetch,
+  baseUrl: string,
+  accessToken: string,
+): Promise<boolean> {
+  if (!baseUrl || !accessToken) return false;
+  try {
+    const res = await fetchFn(`${baseUrlClean(baseUrl)}/auth/logout`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function changePassword(
   fetchFn: typeof fetch,
   baseUrl: string,
@@ -154,12 +252,19 @@ function formatAddress(addr: unknown): string {
 
 /** Normaliza o DeliveryRecord do backend (`id`, `address` objeto) para o DTO do app. */
 function toDeliveryDTO(raw: Record<string, unknown>): DeliveryDTO {
+  const address = (raw.address ?? null) as Record<string, unknown> | null;
+  const coordinate = toCoordinatePair(
+    address?.lat ?? raw.latitude,
+    address?.lng ?? raw.longitude,
+  );
   return {
     delivery_id: String(raw.id ?? raw.delivery_id ?? ""),
     customer_name: String(raw.customer_name ?? ""),
     address: formatAddress(raw.address),
     phone: (raw.phone ?? raw.customer_phone) as string | undefined,
     status: String(raw.status ?? ""),
+    latitude: coordinate.latitude,
+    longitude: coordinate.longitude,
   };
 }
 
@@ -170,6 +275,123 @@ export async function fetchMyDeliveries(fetchFn: typeof fetch, baseUrl: string, 
     { headers: { Authorization: `Bearer ${token}` } },
   );
   return (data.deliveries ?? []).map(toDeliveryDTO);
+}
+
+// ── Histórico e comprovantes (Fase 3) ────────────────────────
+
+export interface HistoryProofDTO {
+  type: string | null;
+  media_count: number;
+  has_signature: boolean;
+}
+
+export interface DeliveryHistoryDTO {
+  id: string;
+  status: string;
+  customer_name: string;
+  phone?: string | null;
+  address?: {
+    street?: string;
+    number?: string;
+    complement?: string;
+    neighborhood?: string;
+    city?: string;
+    state?: string;
+    zip_code?: string;
+    lat?: number | null;
+    lng?: number | null;
+  };
+  delivered_at?: string | null;
+  created_at?: string | null;
+  proof?: HistoryProofDTO;
+}
+
+export interface HistoryPage {
+  deliveries: DeliveryHistoryDTO[];
+  hasMore: boolean;
+}
+
+/** Busca uma página do histórico (só estados finais, escopado no token). */
+export async function fetchDeliveryHistory(
+  fetchFn: typeof fetch,
+  baseUrl: string,
+  token: string,
+  opts: { limit?: number; offset?: number } = {},
+): Promise<HistoryPage> {
+  const limit = opts.limit ?? 20;
+  const offset = opts.offset ?? 0;
+  const data = await requestJson<{ deliveries?: DeliveryHistoryDTO[]; has_more?: boolean }>(
+    fetchFn,
+    `${baseUrlClean(baseUrl)}/driver/history?limit=${limit}&offset=${offset}`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  return { deliveries: data.deliveries ?? [], hasMore: Boolean(data.has_more) };
+}
+
+export type ProofKind = "PHOTO" | "SIGNATURE";
+
+export interface ProofPick {
+  uri: string;
+  name: string;
+  type: string;
+  /** Tamanho em bytes quando conhecido pelo seletor/câmera. */
+  sizeBytes?: number;
+  notes?: string;
+}
+
+export interface ProofUploadDTO {
+  proof_id: string;
+  kind: ProofKind;
+  media_type: string;
+  sha256: string;
+  size_bytes: number;
+  width: number;
+  height: number;
+}
+
+/** Erro de comprovante recusado pelo servidor (400/409/413). */
+export class ProofRejectedError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ProofRejectedError";
+    this.status = status;
+  }
+}
+
+/**
+ * Envia foto/assinatura como multipart. O servidor valida o conteúdo real
+ * (Pillow), re-codifica, calcula SHA-256 e devolve o metadado.
+ */
+export async function uploadDeliveryProof(
+  fetchFn: typeof fetch,
+  baseUrl: string,
+  token: string,
+  deliveryId: string,
+  kind: ProofKind,
+  pick: ProofPick,
+  formDataFactory: () => FormData = () => new FormData(),
+): Promise<ProofUploadDTO> {
+  const form = formDataFactory();
+  const append = form.append.bind(form) as unknown as (key: string, value: unknown) => void;
+  append("kind", kind);
+  if (pick.notes) append("notes", pick.notes);
+  append("file", { uri: pick.uri, name: pick.name, type: pick.type });
+
+  const res = await fetchFn(
+    `${baseUrlClean(baseUrl)}/driver/deliveries/${encodeURIComponent(deliveryId)}/proof`,
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      body: form as unknown as BodyInit,
+    },
+  );
+  const detail = (await res.json().catch(() => ({}))) as { detail?: string; error?: string };
+  if (!res.ok) {
+    throw new ProofRejectedError(detail.detail ?? detail.error ?? `HTTP ${res.status}`, res.status);
+  }
+  return (detail as unknown as { proof: ProofUploadDTO }).proof;
 }
 
 export async function fetchDriverMe(fetchFn: typeof fetch, baseUrl: string, token: string): Promise<DriverMeDTO> {

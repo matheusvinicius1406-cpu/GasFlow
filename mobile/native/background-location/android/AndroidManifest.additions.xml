@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Entradas a mesclar em mobile/android/app/src/main/AndroidManifest.xml
+  SOMENTE depois do build experimental. Não copie o arquivo inteiro.
+
+  Já existentes no app: ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION.
+  NÃO declarar ACCESS_BACKGROUND_LOCATION: o serviço é iniciado com o app
+  visível e continua em primeiro plano, o que dispensa a permissão "o tempo
+  todo" e evita a declaração mais restrita da Play Store.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application>
+        <service
+            android:name=".background.TrackingService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="location"
+            tools:replace="android:foregroundServiceType" />
+    </application>
+</manifest>

@@ -11,6 +11,8 @@ import com.facebook.react.defaults.DefaultReactHost.getDefaultReactHost
 import com.facebook.react.defaults.DefaultReactNativeHost
 import com.facebook.react.soloader.OpenSourceMergedSoMapping
 import com.facebook.soloader.SoLoader
+import br.com.gasflow.driver.background.BackgroundLocationPackage
+import br.com.gasflow.driver.proof.ProofCapturePackage
 import com.gasflowdriver.updater.ApkUpdaterPackage
 
 class MainApplication : Application(), ReactApplication {
@@ -21,6 +23,10 @@ class MainApplication : Application(), ReactApplication {
             PackageList(this).packages.apply {
               // Atualizador de APK (módulo local — não usa autolinking).
               add(ApkUpdaterPackage())
+              // Foreground service de localização (módulo local, Fase 4).
+              add(BackgroundLocationPackage())
+              // Captura de foto/assinatura de comprovante (módulo local, Fase 4).
+              add(ProofCapturePackage())
             }
 
         override fun getJSMainModuleName(): String = "index"

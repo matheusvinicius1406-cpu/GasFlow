@@ -28,6 +28,7 @@ import {
   type AsyncStorageLike,
 } from "./src/logic/session";
 import { setTokenStorage, createKeychainTokenStorage, type KeychainLike } from "./src/logic/tokenStorage";
+import { setRefreshTokenStorage, createKeychainRefreshStorage, createMemoryRefreshStorage } from "./src/logic/refreshStorage";
 import {
   createAsyncStorageInstallationStorage,
   createMemoryInstallationStorage,
@@ -71,6 +72,17 @@ try {
  * sessao persistir ao fechar/reabrir o app.
  */
 setTokenStorage(createKeychainTokenStorage(Keychain as unknown as KeychainLike));
+
+/**
+ * Refresh token no MESMO Keystore, em serviço próprio. Sem ele a sessão ainda
+ * funciona até o access vencer; com ele o app renova sozinho (Fase 2).
+ * Falha do módulo nativo cai em memória — nunca em AsyncStorage.
+ */
+try {
+  setRefreshTokenStorage(createKeychainRefreshStorage(Keychain as unknown as KeychainLike));
+} catch {
+  setRefreshTokenStorage(createMemoryRefreshStorage());
+}
 
 /**
  * URL do servidor: mesma custódia Keystore do token — o que o entregador

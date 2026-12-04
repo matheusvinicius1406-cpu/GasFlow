@@ -15,6 +15,7 @@
 import { create } from "zustand";
 
 import { getTokenStorage } from "./tokenStorage.ts";
+import { getRefreshTokenStorage } from "./refreshStorage.ts";
 
 export const CONSENT_VERSION = "1.0"; // bump quando o termo mudar → pede de novo
 
@@ -38,6 +39,11 @@ export interface SessionState {
   setSession(tokens: { access_token: string; refresh_token: string; driver_id: string }): void;
   /** Restaura a sessão persistida (Keystore) no boot — não passa por login. */
   restoreToken(token: string): void;
+  /**
+   * Par renovado pelo `/auth/refresh`: atualiza o store e o Keystore
+   * (access + refresh) sem passar pelo login.
+   */
+  applyRefreshedTokens(accessToken: string, refreshToken: string): void;
   setMustChangePassword(value: boolean): void;
   clearSession(): void;
   acceptConsent(now?: Date): void;
@@ -133,19 +139,29 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   setSession: ({ access_token, refresh_token, driver_id }) => {
     set({ accessToken: access_token, refreshToken: refresh_token, driverId: driver_id });
-    // Custódia do token: Keystore (produção) — nunca AsyncStorage em texto puro.
+    // Custódia dos tokens: Keystore (produção) — nunca AsyncStorage em texto puro.
     void getTokenStorage().set(access_token).catch(() => {
       /* falha de persistência não derruba a sessão em memória */
+    });
+    void getRefreshTokenStorage().set(refresh_token).catch(() => {
+      /* sem refresh persistido a sessão ainda vale até o access vencer */
     });
   },
 
   restoreToken: (token) => set({ accessToken: token }),
+
+  applyRefreshedTokens: (accessToken, refreshToken) => {
+    set({ accessToken, refreshToken });
+    void getTokenStorage().set(accessToken).catch(() => undefined);
+    void getRefreshTokenStorage().set(refreshToken).catch(() => undefined);
+  },
 
   setMustChangePassword: (value) => set({ mustChangePassword: value }),
 
   clearSession: () => {
     set({ accessToken: null, refreshToken: null, driverId: null, mustChangePassword: false });
     void getTokenStorage().clear().catch(() => undefined);
+    void getRefreshTokenStorage().clear().catch(() => undefined);
   },
 
   acceptConsent: (now = new Date()) => {
@@ -196,6 +212,10 @@ export async function restorePersistedSession(): Promise<boolean> {
     const token = await getTokenStorage().get();
     if (token) {
       useSessionStore.getState().restoreToken(token);
+      // O refresh permite renovar sem novo login; sem ele a sessão dura só
+      // até o access expirar (comportamento antigo, nunca pior).
+      const refreshToken = await getRefreshTokenStorage().get().catch(() => null);
+      if (refreshToken) useSessionStore.setState({ refreshToken });
       return true;
     }
   } catch {

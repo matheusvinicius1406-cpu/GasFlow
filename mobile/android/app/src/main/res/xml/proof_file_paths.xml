@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Compartilhamento do arquivo de destino com o app de câmera (FileProvider).
+     Só o diretório de comprovantes em cache é exposto. -->
+<paths>
+    <cache-path name="proofs" path="proofs/" />
+</paths>

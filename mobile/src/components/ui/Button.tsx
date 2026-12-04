@@ -1,16 +1,25 @@
 /**
- * Button — botão do design system (variantes espelhando o web).
+ * Button — botão do design system (Liquid Glass).
  *
- * `primary` usa laranja com texto escuro (`--brand-primary-foreground`), igual
- * ao botão do desktop. Ghost/danger são contornos sutis para ações secundárias.
+ * Variantes:
+ *   primary  · laranja GasFlow com brilho suave (ação principal, uma por tela);
+ *   success  · confirmação de entrega;
+ *   glass    · superfície translúcida (ação secundária “de vidro”);
+ *   secondary· contorno discreto (ações neutras lado a lado);
+ *   ghost    · sem fundo (terciária/links);
+ *   danger   · reportar problema.
+ *
+ * Acessibilidade: área de toque mínima de 48 dp, `loading` bloqueia toque
+ * duplicado, `accessibilityState.busy` anunciado e rótulo explícito.
  */
 
-import React, { useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, type ViewStyle } from "react-native";
+import React from "react";
+import { ActivityIndicator, StyleSheet, Text, type StyleProp, type ViewStyle } from "react-native";
 
-import { colors, radius, spacing, typography, shadows } from "../../theme";
+import { colors, glass, layout, radius, shadows, spacing, typography } from "../../theme";
+import PressableScale from "./PressableScale";
 
-export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "success";
+export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "success" | "glass";
 
 interface Props {
   title: string;
@@ -21,15 +30,53 @@ interface Props {
   fullWidth?: boolean;
   testID?: string;
   accessibilityLabel?: string;
-  style?: ViewStyle;
+  style?: StyleProp<ViewStyle>;
+  /** Compacto (linhas de card) sem perder a área de toque. */
+  size?: "md" | "sm";
 }
 
-const TONE: Record<ButtonVariant, { fg: string; bg: string; pressed: string; border: string }> = {
-  primary: { fg: colors.background, bg: colors.brand, pressed: colors.brandHover, border: colors.brand },
-  success: { fg: colors.background, bg: colors.success, pressed: "#1cae4f", border: colors.success },
-  secondary: { fg: colors.foreground, bg: colors.surface, pressed: colors.surfaceHover, border: colors.borderStrong },
-  ghost: { fg: colors.mutedForeground, bg: "transparent", pressed: colors.surfaceMuted, border: "transparent" },
-  danger: { fg: colors.danger, bg: colors.dangerSoft, pressed: "rgba(239, 68, 68, 0.24)", border: colors.danger },
+const TONE: Record<
+  ButtonVariant,
+  { fg: string; bg: string; pressed: string; border: string; glow?: string }
+> = {
+  primary: {
+    fg: "#1a0d02",
+    bg: colors.brand,
+    pressed: colors.brandHover,
+    border: "rgba(255, 255, 255, 0.18)",
+    glow: colors.brandGlow,
+  },
+  success: {
+    fg: "#04160e",
+    bg: colors.success,
+    pressed: "#2bbd88",
+    border: "rgba(255, 255, 255, 0.18)",
+    glow: "rgba(52, 211, 153, 0.30)",
+  },
+  glass: {
+    fg: colors.foreground,
+    bg: glass.surfaceStrong,
+    pressed: "rgba(255, 255, 255, 0.14)",
+    border: glass.borderStrong,
+  },
+  secondary: {
+    fg: colors.foreground,
+    bg: "transparent",
+    pressed: "rgba(255, 255, 255, 0.06)",
+    border: glass.border,
+  },
+  ghost: {
+    fg: colors.mutedForeground,
+    bg: "transparent",
+    pressed: "rgba(255, 255, 255, 0.05)",
+    border: "transparent",
+  },
+  danger: {
+    fg: colors.danger,
+    bg: colors.dangerSoft,
+    pressed: "rgba(248, 113, 113, 0.24)",
+    border: "rgba(248, 113, 113, 0.34)",
+  },
 };
 
 export default function Button({
@@ -42,25 +89,28 @@ export default function Button({
   testID,
   accessibilityLabel,
   style,
+  size = "md",
 }: Props) {
-  const [pressed, setPressed] = useState(false);
   const tone = TONE[variant];
   const inactive = disabled || loading;
 
   return (
-    <Pressable
-      accessibilityRole="button"
+    <PressableScale
+      onPress={() => {
+        if (!inactive) onPress();
+      }}
+      disabled={inactive}
+      testID={testID}
       accessibilityLabel={accessibilityLabel ?? title}
       accessibilityState={{ disabled: inactive, busy: loading }}
-      disabled={inactive}
-      onPress={onPress}
-      onPressIn={() => setPressed(true)}
-      onPressOut={() => setPressed(false)}
-      testID={testID}
       style={[
         styles.base,
-        variant === "primary" || variant === "success" ? shadows.card : null,
-        { backgroundColor: pressed ? tone.pressed : tone.bg, borderColor: tone.border },
+        size === "sm" && styles.baseSm,
+        tone.glow ? shadows.card : null,
+        {
+          backgroundColor: tone.bg,
+          borderColor: tone.border,
+        },
         fullWidth ? styles.fullWidth : styles.hug,
         inactive && styles.inactive,
         style,
@@ -69,17 +119,21 @@ export default function Button({
       {loading ? (
         <ActivityIndicator size="small" color={tone.fg} />
       ) : (
-        <Text style={[styles.label, { color: tone.fg }]} numberOfLines={1}>
+        <Text
+          style={[styles.label, size === "sm" && styles.labelSm, { color: tone.fg }]}
+          numberOfLines={1}
+          allowFontScaling
+        >
           {title}
         </Text>
       )}
-    </Pressable>
+    </PressableScale>
   );
 }
 
 const styles = StyleSheet.create({
   base: {
-    minHeight: 48,
+    minHeight: layout.buttonHeight,
     borderWidth: 1,
     borderRadius: radius.lg,
     paddingHorizontal: spacing.xl,
@@ -88,8 +142,19 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     flexDirection: "row",
   },
+  baseSm: {
+    minHeight: layout.hitTarget,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.md,
+  },
   fullWidth: { alignSelf: "stretch" },
-  hug: { alignSelf: "auto" },
-  inactive: { opacity: 0.55 },
-  label: { fontSize: typography.body, fontWeight: "700", letterSpacing: 0.2 },
+  hug: { alignSelf: "flex-start" },
+  inactive: { opacity: 0.5 },
+  label: {
+    fontSize: typography.body,
+    fontWeight: "800",
+    letterSpacing: 0.2,
+  },
+  labelSm: { fontSize: typography.bodySm, fontWeight: "700" },
 });

@@ -1,25 +1,30 @@
 /**
- * ConsentScreen — consentimento LGPD de rastreamento (F2 do spec, decisão B3).
+ * ConsentScreen — consentimento LGPD de rastreamento (decisão B3).
  *
- * Bloqueante: sem aceitar, o entregador não usa o app (nenhuma rota à frente).
- * Registra data + versão do termo via useSessionStore.acceptConsent().
- * Texto sem jargão: o que coleta, quando, por quanto tempo e como desligar.
+ * Bloqueante: sem aceitar, o entregador não usa o app. Registra data + versão do
+ * termo via `useSessionStore.acceptConsent()`.
+ *
+ * Visual: texto curto e escaneável (o quê / quando / por quanto tempo / quem vê),
+ * checkbox com área de toque real e botão de ação único.
  */
 
 import React, { useState } from "react";
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 
 import Button from "../components/ui/Button";
-import Card from "../components/ui/Card";
+import GlassCard from "../components/ui/GlassCard";
+import Glyph from "../components/ui/Glyph";
 import Logo from "../components/ui/Logo";
-import { colors, radius, spacing, typography } from "../theme";
+import PressableScale from "../components/ui/PressableScale";
+import Screen from "../components/ui/Screen";
+import { colors, glass, radius, spacing, typography } from "../theme";
 import { useSessionStore } from "../logic/session";
 
-const BULLETS: { label: string; text: string }[] = [
-  { label: "O quê", text: "sua posição GPS (latitude/longitude e velocidade)." },
-  { label: "Quando", text: "só dentro do seu horário de trabalho e com o app aberto." },
-  { label: "Por quanto tempo", text: "guardamos as posições por 90 dias e depois apagamos." },
-  { label: "Quem vê", text: "apenas a base, para acompanhar as entregas." },
+const BULLETS: { label: string; text: string; glyph: "pin" | "history" | "check" | "profile" }[] = [
+  { label: "O quê", text: "sua posição GPS (latitude/longitude e velocidade).", glyph: "pin" },
+  { label: "Quando", text: "só dentro do seu horário de trabalho e com o app aberto.", glyph: "history" },
+  { label: "Por quanto tempo", text: "guardamos as posições por 90 dias e depois apagamos.", glyph: "check" },
+  { label: "Quem vê", text: "apenas a base, para acompanhar as entregas.", glyph: "profile" },
 ];
 
 export default function ConsentScreen() {
@@ -27,47 +32,56 @@ export default function ConsentScreen() {
   const acceptConsent = useSessionStore((s) => s.acceptConsent);
 
   return (
-    <View style={styles.screen} testID="consent-screen">
+    <Screen scroll topInset reserveNav={false} contentStyle={styles.centerContent}>
       <View style={styles.header}>
-        <Logo size={52} />
-        <Text style={styles.title}>Rastreamento durante o trabalho</Text>
+        <View style={styles.logoBadge}>
+          <Logo size={40} />
+        </View>
+        <Text style={styles.title} allowFontScaling maxFontSizeMultiplier={1.2}>
+          Rastreamento durante o trabalho
+        </Text>
         <Text style={styles.subtitle}>
-          Para organizar as entregas, o GasFlow usa a <Text style={styles.bold}>localização do seu
-          celular</Text> enquanto você está em rota.
+          Para organizar as entregas, o GasFlow usa a{" "}
+          <Text style={styles.bold}>localização do seu celular</Text> enquanto você está em rota.
         </Text>
       </View>
 
-      <Card padded={false} style={styles.card}>
-        <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
-          {BULLETS.map((bullet) => (
-            <View key={bullet.label} style={styles.bulletRow}>
-              <View style={styles.bulletDot} />
-              <Text style={styles.bulletText}>
-                <Text style={styles.bulletLabel}>{bullet.label}: </Text>
-                {bullet.text}
-              </Text>
+      <GlassCard strong style={styles.card}>
+        {BULLETS.map((bullet) => (
+          <View key={bullet.label} style={styles.bulletRow}>
+            <View style={styles.bulletGlyph}>
+              <Glyph name={bullet.glyph} size={15} color={colors.brand} />
             </View>
-          ))}
+            <Text style={styles.bulletText}>
+              <Text style={styles.bulletLabel}>{bullet.label}: </Text>
+              {bullet.text}
+            </Text>
+          </View>
+        ))}
+        <View style={styles.noteRow}>
+          <Glyph name="alert" size={14} color={colors.mutedForeground} />
           <Text style={styles.note}>
-            Você pode recusar. Sem isso, dá para usar o app, mas a base não acompanha sua rota no mapa.
+            Você pode recusar. Sem isso, dá para usar o app, mas a base não acompanha sua rota no
+            mapa.
           </Text>
-        </ScrollView>
-      </Card>
+        </View>
+      </GlassCard>
 
-      <TouchableOpacity
-        style={styles.checkboxRow}
+      <PressableScale
         onPress={() => setChecked((v) => !v)}
-        accessibilityRole="checkbox"
+        style={styles.checkboxRow}
+        accessibilityRole="button"
+        accessibilityLabel="Concordo com a coleta de localização durante meu horário de trabalho"
         accessibilityState={{ checked }}
         testID="consent-checkbox"
       >
         <View style={[styles.checkbox, checked && styles.checkboxOn]}>
-          {checked ? <Text style={styles.checkGlyph}>✓</Text> : null}
+          {checked ? <Glyph name="check" size={13} color={colors.background} /> : null}
         </View>
         <Text style={styles.checkboxLabel}>
           Li e concordo com a coleta de localização durante meu horário de trabalho.
         </Text>
-      </TouchableOpacity>
+      </PressableScale>
 
       <Button
         title="Aceitar e continuar"
@@ -75,25 +89,30 @@ export default function ConsentScreen() {
         onPress={() => acceptConsent()}
         testID="consent-accept"
       />
-    </View>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: colors.background,
-    paddingHorizontal: spacing.xl,
-    paddingVertical: spacing.xxl,
-    justifyContent: "center",
-  },
+  centerContent: { justifyContent: "center", paddingVertical: spacing.xxl },
   header: { alignItems: "center", marginBottom: spacing.xl },
+  logoBadge: {
+    width: 68,
+    height: 68,
+    borderRadius: radius.xl,
+    backgroundColor: glass.surface,
+    borderWidth: 1,
+    borderColor: "rgba(249, 115, 22, 0.3)",
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: spacing.md,
+  },
   title: {
     color: colors.foreground,
     fontSize: typography.h2,
     fontWeight: "800",
     textAlign: "center",
-    marginTop: spacing.lg,
+    letterSpacing: -0.3,
   },
   subtitle: {
     color: colors.mutedForeground,
@@ -101,46 +120,54 @@ const styles = StyleSheet.create({
     textAlign: "center",
     lineHeight: 20,
     marginTop: spacing.sm,
+    paddingHorizontal: spacing.sm,
   },
   bold: { color: colors.foreground, fontWeight: "700" },
-  card: { marginBottom: spacing.lg },
-  scroll: { maxHeight: 260 },
-  scrollContent: { padding: spacing.lg, gap: spacing.md },
-  bulletRow: { flexDirection: "row", gap: spacing.sm },
-  bulletDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: colors.brand,
-    marginTop: 7,
+  card: { padding: spacing.lg, marginBottom: spacing.lg, gap: spacing.md },
+  bulletRow: { flexDirection: "row", gap: spacing.md, alignItems: "flex-start" },
+  bulletGlyph: {
+    width: 28,
+    height: 28,
+    borderRadius: radius.sm,
+    backgroundColor: colors.brandSoft,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  bulletText: { flex: 1, color: colors.mutedForeground, fontSize: typography.bodySm, lineHeight: 20 },
-  bulletLabel: { color: colors.foreground, fontWeight: "700" },
+  bulletText: { flex: 1, color: colors.mutedForeground, fontSize: typography.bodySm, lineHeight: 21 },
+  bulletLabel: { color: colors.foreground, fontWeight: "800" },
+  noteRow: {
+    flexDirection: "row",
+    gap: spacing.sm,
+    alignItems: "flex-start",
+    borderTopWidth: 1,
+    borderTopColor: glass.border,
+    paddingTop: spacing.md,
+  },
   note: {
+    flex: 1,
     color: colors.mutedForeground,
-    fontSize: typography.label,
-    lineHeight: 19,
+    fontSize: typography.caption,
+    lineHeight: 18,
     fontStyle: "italic",
-    marginTop: spacing.xs,
   },
   checkboxRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.md,
-    marginBottom: spacing.xl,
+    marginBottom: spacing.lg,
     paddingVertical: spacing.sm,
+    minHeight: 48,
   },
   checkbox: {
-    width: 24,
-    height: 24,
+    width: 26,
+    height: 26,
     borderRadius: radius.sm,
     borderWidth: 2,
     borderColor: colors.borderStrong,
-    backgroundColor: colors.surface,
+    backgroundColor: "rgba(255,255,255,0.05)",
     alignItems: "center",
     justifyContent: "center",
   },
   checkboxOn: { backgroundColor: colors.brand, borderColor: colors.brand },
-  checkGlyph: { color: colors.background, fontSize: 14, fontWeight: "900", lineHeight: 16 },
   checkboxLabel: { flex: 1, color: colors.foreground, fontSize: typography.label, lineHeight: 19 },
 });

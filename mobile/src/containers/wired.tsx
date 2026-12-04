@@ -11,7 +11,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, View } from "react-native";
+import { Alert, Linking, Platform, View } from "react-native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import type { RootStackParamList } from "../navigation/RootNavigator";
 import LoginScreen from "../screens/LoginScreen";
@@ -23,6 +23,9 @@ import DeliveryDetailScreen, {
   DeliveryLoading,
   type DeliveryDetail,
 } from "../screens/DeliveryDetailScreen";
+import HistoryScreen from "../screens/HistoryScreen";
+import ProfileScreen from "../screens/ProfileScreen";
+import ProofScreen from "../screens/ProofScreen";
 import Banner from "../components/ui/Banner";
 import { useSessionStore } from "../logic/session";
 import {
@@ -35,8 +38,18 @@ import {
   postDeliveryAction,
   postDriverLocation,
   postDriverLocationRelay,
+  logoutSession,
+  fetchDeliveryHistory,
+  uploadDeliveryProof,
+  ProofRejectedError,
   type DeliveryDTO,
+  type ProofKind,
 } from "../logic/api";
+import { mergeHistoryPages, toHistoryItems, type HistoryItem } from "../logic/history";
+import { useDriverProfileStore } from "../logic/profileStore";
+import { serverHostname } from "../logic/loginValidation.ts";
+import { APP_VERSION } from "../generated/version";
+import { createSessionFetch } from "../logic/sessionRefresh";
 import { attachDriverSocket, reconnectDelay } from "../logic/realtime";
 import { OfflineQueue, type QueueItem, type QueueStorage } from "../logic/offlineQueue";
 import {
@@ -58,9 +71,16 @@ import {
 } from "../logic/availability";
 import { TrackingController, type TrackingDeps, type GpsPosition } from "../logic/tracking";
 import { createBackgroundTracking } from "../logic/backgroundTracking";
+import { resolveNativeBackgroundTracking } from "../logic/nativeTracelet";
+import { openNavigation } from "../logic/location/navigation";
+import { useLocationStatus } from "../hooks/useLocationStatus";
+import { requestNotificationPermission } from "../logic/permissions";
 
 export type RouteTodayScreenWiredProps = NativeStackScreenProps<RootStackParamList, "RouteToday">;
 export type DeliveryDetailScreenWiredProps = NativeStackScreenProps<RootStackParamList, "DeliveryDetail">;
+export type HistoryScreenWiredProps = NativeStackScreenProps<RootStackParamList, "History">;
+export type ProofScreenWiredProps = NativeStackScreenProps<RootStackParamList, "Proof">;
+export type ProfileScreenWiredProps = NativeStackScreenProps<RootStackParamList, "Profile">;
 
 /** Url de conexão ativa — setada pelo app container a partir do resolveConnection. */
 interface ConnectionStore {
@@ -91,6 +111,37 @@ export const useConnectionStore = create<ConnectionStore>((set) => ({
 const queuePersistence = new PersistentQueueStorage(createMemoryAsyncKV());
 export const queueStorage: QueueStorage = queuePersistence;
 export const deliveryQueue = new OfflineQueue(queueStorage);
+
+/**
+ * fetch autenticado com renovação de sessão (Fase 2 — P0).
+ *
+ * Todas as chamadas ao backend passam por aqui: renova antes de vencer,
+ * repete uma vez no 401 e, se o refresh for recusado, encerra a sessão
+ * preservando a fila offline (onSessionClosed). Erro de rede não desloga.
+ */
+const sessionFetch = createSessionFetch({
+  fetchFn: fetch,
+  // Renovação e JWT só valem contra o Home Server (LAN/endereço salvo).
+  // Em modo nuvem, o relay usa X-Relay-Token e não recebe o token do app.
+  getBaseUrl: () => getConnectionTargets().lan?.baseUrl ?? null,
+  shouldAttachAuth: (url) => {
+    const server = getConnectionTargets().lan?.baseUrl;
+    if (!server) return false;
+    return url.startsWith(server.replace(/\/+$/, ""));
+  },
+  getTokens: () => {
+    const session = useSessionStore.getState();
+    return { accessToken: session.accessToken, refreshToken: session.refreshToken };
+  },
+  saveTokens: ({ accessToken, refreshToken }) =>
+    useSessionStore.getState().applyRefreshedTokens(accessToken, refreshToken),
+  onExpired: () => {
+    // Refresh inválido/expirado/reusado: o servidor já revogou a família.
+    onSessionClosed();
+    useSessionStore.getState().clearSession();
+  },
+});
+const authorizedFetch = sessionFetch.fetchFn;
 
 /** Aponta a fila para o KV persistente e reidrata o que sobrou do boot anterior. */
 export async function attachQueueStorage(kv: AsyncKV): Promise<void> {
@@ -231,14 +282,11 @@ const foregroundWatch = (onPosition: (pos: GpsPosition) => void, onError: (e: Er
 };
 
 const backgroundTracking = createBackgroundTracking({
-  // TODO(Fase 5 — background real): passa `tracelet: Tracelet` quando a lib
-  // estiver utilizável. Hoje ela está BLOQUEADA (ver mobile/README.md):
-  // `@ikolvi/tracelet@0.1.0-alpha.1` é publicada sem o submódulo `core`
-  // (`Unresolved reference: core` no :ikolvi_tracelet:compileReleaseKotlin) e
-  // com um `<service>` fora do `<application>` no manifest (AAPT rejeita).
-  // Com `null`, o adaptador usa o foregroundWatch abaixo — mesmo rastreio de
-  // antes, agora atrás da costura que liga o background quando ele voltar.
-  tracelet: null,
+  // Fase 4: foreground service próprio (Kotlin) exposto como `TraceletLike`.
+  // `null` quando o módulo não está no build (iOS/teste) ⇒ cai no
+  // foregroundWatch abaixo, exatamente como antes. A lib `@ikolvi/tracelet`
+  // continua fora do build (publicada quebrada — ver mobile/README.md).
+  tracelet: resolveNativeBackgroundTracking(),
   fallback: foregroundWatch,
   log: (level, message) => {
     if (level === "warn") console.warn(`[tracking] ${message}`);
@@ -252,7 +300,7 @@ let trackingController: TrackingController | null = null;
 export function getTrackingController(): TrackingController {
   if (trackingController) return trackingController;
   const deps: TrackingDeps = {
-    fetchFn: fetch,
+    fetchFn: authorizedFetch,
     now: () => Date.now(),
     log: (level, message) => {
       if (level === "warn") console.warn(`[tracking] ${message}`);
@@ -291,7 +339,7 @@ export function useTrackingGate(deliveries: RouteDelivery[]): void {
   useEffect(() => {
     if (!token || connection.mode === "offline" || !connection.baseUrl) return;
     let alive = true;
-    void fetchDriverMe(fetch, connection.baseUrl, token)
+    void fetchDriverMe(authorizedFetch, connection.baseUrl, token)
       .then((me) => {
         if (!alive) return;
         trackingRuntime.workWindow = me.work_hours ?? null;
@@ -318,8 +366,14 @@ export function useTrackingGate(deliveries: RouteDelivery[]): void {
   // Sessão controla o ciclo de vida: sem login ⇒ rastreamento parado.
   useEffect(() => {
     const controller = getTrackingController();
-    if (token) controller.start();
-    else controller.stop();
+    if (token) {
+      // Android 13+: sem POST_NOTIFICATIONS o foreground service se recusa a
+      // iniciar (rastreamento oculto não existe). Pede com o app visível.
+      void requestNotificationPermission();
+      controller.start();
+    } else {
+      controller.stop();
+    }
   }, [token]);
 }
 
@@ -346,11 +400,26 @@ export function registerDeliveryGeofence(delivery: {
 }
 
 function toRoute(d: DeliveryDTO): RouteDelivery {
-  return { delivery_id: d.delivery_id, customer_name: d.customer_name, address: d.address, status: d.status };
+  return {
+    delivery_id: d.delivery_id,
+    customer_name: d.customer_name,
+    address: d.address,
+    status: d.status,
+    latitude: d.latitude,
+    longitude: d.longitude,
+  };
 }
 
 function toDetail(d: DeliveryDTO): DeliveryDetail {
-  return { delivery_id: d.delivery_id, customer_name: d.customer_name, address: d.address, phone: d.phone ?? "", status: d.status };
+  return {
+    delivery_id: d.delivery_id,
+    customer_name: d.customer_name,
+    address: d.address,
+    phone: d.phone ?? "",
+    status: d.status,
+    latitude: d.latitude,
+    longitude: d.longitude,
+  };
 }
 
 /**
@@ -367,7 +436,7 @@ export function makeTransport() {
 
     if (item.kind === "location") {
       if (connection.mode === "lan" && connection.baseUrl && token) {
-        await postDriverLocation(fetch, connection.baseUrl, token, {
+        await postDriverLocation(authorizedFetch, connection.baseUrl, token, {
           latitude: Number(item.payload.latitude),
           longitude: Number(item.payload.longitude),
           accuracy: item.payload.accuracy as number | undefined,
@@ -377,7 +446,7 @@ export function makeTransport() {
         return;
       }
       if (connection.mode === "cloud" && connection.baseUrl && relayToken && driverId) {
-        await postDriverLocationRelay(fetch, connection.baseUrl, relayToken, {
+        await postDriverLocationRelay(authorizedFetch, connection.baseUrl, relayToken, {
           driverId,
           tenantId: "default",
           positions: [
@@ -397,7 +466,7 @@ export function makeTransport() {
     }
 
     if (!item.deliveryId) throw new Error("ação sem deliveryId");
-    await postDeliveryAction(fetch, connection.baseUrl ?? "", token, {
+    await postDeliveryAction(authorizedFetch, connection.baseUrl ?? "", token, {
       deliveryId: item.deliveryId,
       action: item.kind,
       clientActionId: item.client_action_id,
@@ -445,7 +514,7 @@ export function LoginScreenWired() {
 
       let result;
       try {
-        result = await operatorLogin(fetch, connection.baseUrl, username, password);
+        result = await operatorLogin(authorizedFetch, connection.baseUrl, username, password);
       } catch (err) {
         const msg = err instanceof Error ? err.message : "";
         if (err instanceof Error && err.name === "PasswordChangeRequiredError") throw err;
@@ -493,7 +562,7 @@ export function LoginScreenWired() {
       const installationId = await getInstallationId();
       const deviceName = Platform.OS === "android" ? "Android" : Platform.OS === "ios" ? "iOS" : "Device";
       const session = await consumeQrChallenge(
-        fetch,
+        authorizedFetch,
         connection.baseUrl,
         payload,
         deviceName,
@@ -536,7 +605,7 @@ export function ChangePasswordScreenWired() {
     async (currentPassword: string, newPassword: string) => {
       const { connection } = useConnectionStore.getState();
       if (!connection.baseUrl || !accessToken) throw new Error("Sem conexão com o depósito.");
-      await changePassword(fetch, connection.baseUrl, accessToken, currentPassword, newPassword);
+      await changePassword(authorizedFetch, connection.baseUrl, accessToken, currentPassword, newPassword);
       // Backend limpou a flag; o gate libera as telas do entregador.
       setMustChangePassword(false);
     },
@@ -546,9 +615,15 @@ export function ChangePasswordScreenWired() {
   // Logout descarta a sessão mas NÃO a fila: ações não sincronizadas ficam
   // guardadas para o próximo login do mesmo motorista (onSessionClosed).
   const onLogout = useCallback(() => {
+    // Revogação no servidor é best-effort: sem rede o logout local acontece
+    // do mesmo jeito e a fila offline é preservada.
+    const { connection } = useConnectionStore.getState();
+    if (connection.baseUrl && accessToken) {
+      void logoutSession(authorizedFetch, connection.baseUrl, accessToken);
+    }
     onSessionClosed();
     clearSession();
-  }, [clearSession]);
+  }, [clearSession, accessToken]);
 
   return <ChangePasswordScreen username={username} onSubmit={onSubmit} onLogout={onLogout} />;
 }
@@ -624,6 +699,10 @@ export function RouteTodayScreenWired({ navigation }: NativeStackScreenProps<Roo
   // Estado confirmado pelo servidor — não é inferido da conexão.
   const [availability, setAvailability] = useState<DriverAvailability>("AVAILABLE");
   const [availabilityBusy, setAvailabilityBusy] = useState(false);
+  // Nome exibido no cabeçalho (vem do /driver/me; null até resolver).
+  const [driverName, setDriverName] = useState<string | null>(null);
+  // Fase 4: estado real do GPS (valid/imprecisa/desatualizada/negada).
+  const { state: locationState } = useLocationStatus();
 
   const reload = useCallback(async () => {
     if (!token || !connection.baseUrl) {
@@ -631,7 +710,7 @@ export function RouteTodayScreenWired({ navigation }: NativeStackScreenProps<Roo
       return;
     }
     try {
-      const list = await fetchMyDeliveries(fetch, connection.baseUrl, token);
+      const list = await fetchMyDeliveries(authorizedFetch, connection.baseUrl, token);
       setDeliveries(list.map(toRoute));
       setError(null);
     } catch {
@@ -642,9 +721,12 @@ export function RouteTodayScreenWired({ navigation }: NativeStackScreenProps<Roo
   const reloadDistance = useCallback(async () => {
     if (!token || !connection.baseUrl) return;
     try {
-      const me = await fetchDriverMe(fetch, connection.baseUrl, token);
+      const me = await fetchDriverMe(authorizedFetch, connection.baseUrl, token);
       setTodayDistanceKm(me.today_distance_km ?? 0);
+      setDriverName(me.name ?? null);
       setAvailability(normalizeAvailability(me.status));
+      // Fonte compartilhada com a tela de perfil (mesmo dado, mesmo momento).
+      useDriverProfileStore.getState().setFromMe(me);
       // Motorista resolvido: identidade da fila + adoção de itens órfãos.
       syncQueueSessionOwner();
       const owner = currentQueueOwner();
@@ -662,8 +744,10 @@ export function RouteTodayScreenWired({ navigation }: NativeStackScreenProps<Roo
     const next = nextAvailability(availability);
     setAvailabilityBusy(true);
     try {
-      const res = await setDriverAvailability(fetch, connection.baseUrl, token, next);
-      setAvailability(normalizeAvailability(res.status));
+      const res = await setDriverAvailability(authorizedFetch, connection.baseUrl, token, next);
+      const confirmed = normalizeAvailability(res.status);
+      setAvailability(confirmed);
+      useDriverProfileStore.getState().setAvailability(confirmed);
       setError(null);
     } catch {
       setError("Não foi possível atualizar sua disponibilidade — confira a conexão.");
@@ -741,6 +825,17 @@ export function RouteTodayScreenWired({ navigation }: NativeStackScreenProps<Roo
         todayDistanceKm={todayDistanceKm ?? undefined}
         availability={availability}
         availabilityBusy={availabilityBusy}
+        driverName={driverName}
+        connectionMode={connection.mode}
+        locationState={locationState}
+        onNavigateDelivery={(delivery) => {
+          void openNavigation(
+            { address: delivery.address, latitude: delivery.latitude, longitude: delivery.longitude },
+            { canOpenUrl: (url) => Linking.canOpenURL(url), openUrl: (url) => Linking.openURL(url) },
+          ).then((result) => {
+            if (!result.opened) setError(result.reason ?? "Não foi possível abrir a navegação.");
+          });
+        }}
         onToggleAvailability={() => void toggleAvailability()}
         onStartRoute={() => {
           // F2.5: rastreio já liga sozinho com entrega atribuída (gate B2);
@@ -748,14 +843,184 @@ export function RouteTodayScreenWired({ navigation }: NativeStackScreenProps<Roo
           getTrackingController().setOverride(true);
         }}
         onOpenDelivery={(deliveryId) => navigation.navigate("DeliveryDetail", { deliveryId })}
+        onOpenHistory={() => navigation.navigate("History")}
+        onOpenProfile={() => navigation.navigate("Profile")}
       />
     </View>
   );
 }
 
+// ── Histórico de entregas (wired) ───────────────────────────
+
+export function HistoryScreenWired({ navigation }: HistoryScreenWiredProps) {
+  const token = useSessionStore((s) => s.accessToken);
+  const { connection } = useConnectionStore();
+  const [items, setItems] = useState<HistoryItem[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(
+    async (mode: "initial" | "more" | "refresh") => {
+      if (!token || !connection.baseUrl) {
+        setError("Sem conexão — o histórico precisa do servidor.");
+        return;
+      }
+      if (mode === "more" && (loading || !hasMore)) return;
+      if (mode === "refresh") setRefreshing(true);
+      else setLoading(true);
+      try {
+        const offset = mode === "more" ? items.length : 0;
+        const page = await fetchDeliveryHistory(authorizedFetch, connection.baseUrl, token, {
+          limit: 20,
+          offset,
+        });
+        const incoming = toHistoryItems(page);
+        setItems((prev) => (mode === "more" ? mergeHistoryPages(prev, incoming) : incoming));
+        setHasMore(page.hasMore);
+        setError(null);
+      } catch {
+        setError("Não foi possível carregar o histórico — confira a conexão.");
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [token, connection.baseUrl, loading, hasMore, items.length],
+  );
+
+  useEffect(() => {
+    void load("initial");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, connection.baseUrl]);
+
+  return (
+    <HistoryScreen
+      items={items}
+      loading={loading}
+      refreshing={refreshing}
+      error={error}
+      hasMore={hasMore}
+      onRefresh={() => void load("refresh")}
+      onLoadMore={() => void load("more")}
+      onOpenToday={() => navigation.navigate("RouteToday")}
+      onOpenProfile={() => navigation.navigate("Profile")}
+    />
+  );
+}
+
+// ── Perfil do entregador (wired) ────────────────────────────
+
+/**
+ * Encerra a sessão preservando a fila offline (mesma política do gate de
+ * senha): revogação no servidor é best-effort; logout local acontece sempre.
+ */
+function endSession(): void {
+  const { connection } = useConnectionStore.getState();
+  const token = useSessionStore.getState().accessToken;
+  if (connection.baseUrl && token) {
+    void logoutSession(authorizedFetch, connection.baseUrl, token);
+  }
+  onSessionClosed();
+  useSessionStore.getState().clearSession();
+  useDriverProfileStore.getState().reset();
+}
+
+export function ProfileScreenWired({ navigation }: ProfileScreenWiredProps) {
+  const { connection } = useConnectionStore();
+  const profile = useDriverProfileStore();
+  const accessToken = useSessionStore((s) => s.accessToken);
+  const consentVersion = useSessionStore((s) => s.consentVersion);
+  const consentAcceptedAt = useSessionStore((s) => s.consentAcceptedAt);
+  const { state: locationState } = useLocationStatus();
+  const [pendingQueue, setPendingQueue] = useState(() =>
+    deliveryQueue.storage.all().filter((item) => item.status === "pending").length,
+  );
+  const [availabilityBusy, setAvailabilityBusy] = useState(false);
+
+  // A fila muda por fora (flush em background). Recalcula ao montar e a cada
+  // 15 s enquanto o perfil estiver visível — barato e sem timer eterno.
+  useEffect(() => {
+    const update = () =>
+      setPendingQueue(deliveryQueue.storage.all().filter((i) => i.status === "pending").length);
+    update();
+    const timer = setInterval(update, 15_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const toggleAvailability = useCallback(async () => {
+    if (!accessToken || !connection.baseUrl) {
+      Alert.alert("Sem conexão", "Não foi possível alterar sua disponibilidade agora.");
+      return;
+    }
+    const next = nextAvailability(profile.availability);
+    setAvailabilityBusy(true);
+    try {
+      const res = await setDriverAvailability(
+        authorizedFetch,
+        connection.baseUrl,
+        accessToken,
+        next,
+      );
+      useDriverProfileStore.getState().setAvailability(normalizeAvailability(res.status));
+    } catch {
+      Alert.alert("Disponibilidade", "Não foi possível atualizar sua disponibilidade.");
+    } finally {
+      setAvailabilityBusy(false);
+    }
+  }, [accessToken, connection.baseUrl, profile.availability]);
+
+  const confirmLogout = useCallback(() => {
+    Alert.alert(
+      "Sair da conta",
+      "As ações ainda não sincronizadas ficam guardadas neste aparelho para o próximo login.",
+      [
+        { text: "Cancelar", style: "cancel" },
+        {
+          text: "Sair",
+          style: "destructive",
+          onPress: () => {
+            endSession();
+          },
+        },
+      ],
+    );
+  }, []);
+
+  return (
+    <ProfileScreen
+      driverName={profile.name}
+      driverId={profile.driverId}
+      phone={profile.phone}
+      tenantId={profile.tenantId}
+      workHours={profile.workHours}
+      trackingIntervalSeconds={profile.trackingIntervalSeconds}
+      todayDistanceKm={profile.todayDistanceKm}
+      availability={profile.availability}
+      availabilityBusy={availabilityBusy}
+      onToggleAvailability={() => void toggleAvailability()}
+      connectionMode={connection.mode}
+      locationState={locationState}
+      serverHost={connection.baseUrl ? serverHostname(connection.baseUrl) : null}
+      pendingQueue={pendingQueue}
+      appVersion={APP_VERSION.versionName}
+      versionCode={APP_VERSION.versionCode}
+      consentVersion={consentVersion}
+      consentAcceptedAt={consentAcceptedAt}
+      onOpenToday={() => navigation.navigate("RouteToday")}
+      onOpenHistory={() => navigation.navigate("History")}
+      onLogout={confirmLogout}
+    />
+  );
+}
+
 // ── Detalhe da entrega (wired) ──────────────────────────────
 
-export function DeliveryDetailScreenWired({ route }: NativeStackScreenProps<RootStackParamList, "DeliveryDetail">) {
+export function DeliveryDetailScreenWired({
+  route,
+  navigation,
+}: NativeStackScreenProps<RootStackParamList, "DeliveryDetail">) {
   const { deliveryId } = route.params;
   const token = useSessionStore((s) => s.accessToken);
   const { connection } = useConnectionStore();
@@ -766,11 +1031,25 @@ export function DeliveryDetailScreenWired({ route }: NativeStackScreenProps<Root
   // Falha de gravação durável da fila — precisa ficar visível (prompt 3.1):
   // não se pode anunciar "salvo" com o snapshot desatualizado.
   const [persistError, setPersistError] = useState<string | null>(null);
+  // Fase 2: o comprovante só leva coordenada quando há leitura VÁLIDA
+  // (≤100 m e ≤2 min). Imprecisa/velha não vira prova de local.
+  const location = useLocationStatus();
+
+  const proofCoordinates = useCallback((): Record<string, unknown> => {
+    if (location.state.kind !== "valid") return {};
+    const fix = location.state.fix;
+    return {
+      latitude: fix.latitude,
+      longitude: fix.longitude,
+      ...(typeof fix.accuracy === "number" ? { accuracy_m: fix.accuracy } : {}),
+      client_timestamp: new Date(fix.timestamp).toISOString(),
+    };
+  }, [location.state]);
 
   useEffect(() => {
     let alive = true;
     if (!token || !connection.baseUrl) return;
-    void fetchMyDeliveries(fetch, connection.baseUrl, token).then((list) => {
+    void fetchMyDeliveries(authorizedFetch, connection.baseUrl, token).then((list) => {
       if (!alive) return;
       const found = list.find((d) => d.delivery_id === deliveryId);
       if (found) setDelivery(toDetail(found));
@@ -839,8 +1118,89 @@ export function DeliveryDetailScreenWired({ route }: NativeStackScreenProps<Root
       notice={persistError}
       onStart={() => enqueueAction("start")}
       onArrive={() => enqueueAction("arrive")}
-      onComplete={() => enqueueAction("complete", { proof_type: "MANUAL_CONFIRMATION" })}
+      onComplete={() =>
+        enqueueAction("complete", { proof_type: "MANUAL_CONFIRMATION", ...proofCoordinates() })
+      }
       onFail={(reason) => enqueueAction("fail", { failure_reason: reason })}
+      onOpenProof={() =>
+        navigation.navigate("Proof", { deliveryId, status: delivery.status })
+      }
+    />
+  );
+}
+
+// ── Comprovante (wired) ──────────────────────────────────────
+
+/**
+ * Envio de foto/assinatura.
+ *
+ * Sem canal (offline) nada é enfileirado aqui: o arquivo continua no cache do
+ * aparelho e a tela permite tentar de novo. Isso é deliberado — comprovante é
+ * prova, então o app nunca diz "enviado" sem resposta 2xx do servidor.
+ */
+export function ProofScreenWired({ route, navigation }: ProofScreenWiredProps) {
+  const { deliveryId, status } = route.params;
+  const token = useSessionStore((s) => s.accessToken);
+  const { connection } = useConnectionStore();
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+  // O backend é a autoridade dos limites; aqui os contadores servem só para
+  // aplicar o mesmo teto na UI desta sessão (3 fotos / 1 assinatura).
+  const [photoCount, setPhotoCount] = useState(0);
+  const [signatureCount, setSignatureCount] = useState(0);
+
+  const upload = useCallback(
+    async (kind: ProofKind, pick: { uri: string; name: string; type: string }) => {
+      if (!token || !connection.baseUrl || connection.mode === "offline") {
+        setError("Sem conexão com o servidor — o comprovante não pode ser enviado agora.");
+        throw new Error("sem conexão");
+      }
+      setUploading(true);
+      setError(null);
+      setSuccess(null);
+      try {
+        const proof = await uploadDeliveryProof(
+          authorizedFetch,
+          connection.baseUrl,
+          token,
+          deliveryId,
+          kind,
+          pick,
+        );
+        if (kind === "PHOTO") setPhotoCount((count) => count + 1);
+        else setSignatureCount((count) => count + 1);
+        setSuccess(
+          `${kind === "PHOTO" ? "Foto" : "Assinatura"} recebida pelo servidor ` +
+            `(${Math.round(proof.size_bytes / 1024)} KB, SHA-256 ${proof.sha256.slice(0, 12)}…).`,
+        );
+      } catch (e) {
+        if (e instanceof ProofRejectedError) {
+          setError(`O servidor recusou o comprovante: ${e.message}`);
+        } else {
+          setError(
+            "Falha de rede ao enviar. A captura continua no aparelho — toque em Enviar novamente.",
+          );
+        }
+        throw e;
+      } finally {
+        setUploading(false);
+      }
+    },
+    [token, connection.baseUrl, connection.mode, deliveryId],
+  );
+
+  return (
+    <ProofScreen
+      deliveryId={deliveryId}
+      deliveryStatus={status}
+      photoCount={photoCount}
+      signatureCount={signatureCount}
+      uploading={uploading}
+      error={error}
+      success={success}
+      onUpload={upload}
+      onClose={() => navigation.goBack()}
     />
   );
 }

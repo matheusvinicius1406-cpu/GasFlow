@@ -196,6 +196,10 @@ tasks.configureEach { task ->
 dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
+    // NotificationCompat/ContextCompat do foreground service de localização
+    // (br.com.gasflow.driver.background). Apache-2.0, já transitivo do RN —
+    // declarado para não depender da versão que o RN escolher.
+    implementation("androidx.core:core-ktx:1.13.1")
 
     if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")
