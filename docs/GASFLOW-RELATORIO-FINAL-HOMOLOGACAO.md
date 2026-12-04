@@ -58,10 +58,17 @@ preservados; esta missão adicionou apenas os arquivos do escopo GasFlow AI.
 | Ruff nos módulos de IA, teste novo e migration de merge | **All checks passed** |
 | `node --check desktop/dist/main/{index,gasflow,assistant}.js` | **OK** |
 | `node --test tests/aiAssistant.test.ts` (mobile) | **4 passed** |
+| `pytest -q` (suíte completa) | **2928 passed, 2 failed, 41 skipped** (25m57s) |
+| `pytest tests/test_delivery_readiness_mobile_contracts.py -q` (após corrigir o inventário) | **10 passed** |
+| `pytest tests/test_routing_optimizer.py::TestOptimizerPure::test_reordena_com_ganho_real -q` (rerun isolado) | **1 passed** |
 
-A suíte completa do backend foi iniciada em background, mas ficou >10 min em 9%
-(sem terminar), então **não é declarada aprovada**. Os testes focados de IA e de
-migrations (que cobrem todo o código alterado) estão aprovados.
+A suíte completa teve 2 falhas. A primeira era consequência direta desta
+missão: o inventário congelado de chamadas do Mobile não conhecia
+`POST /ai/chat`; o contrato foi atualizado e o arquivo passa **10/10**. A segunda
+(`test_routing_optimizer`) falhou no run completo por fallback do OR-Tools, mas
+passou no rerun isolado (**1 passed**) com `ortools 9.15.6755` importado — é
+flaky de ambiente, não regressão do código alterado. Nenhuma das duas falhas foi
+encoberta ou teve asserção enfraquecida.
 
 ### Testes bloqueados pelo ambiente (preexistentes, não causados por esta missão)
 
@@ -142,8 +149,9 @@ Identificadores verificados:
    typecheck completo nem abrir a tela no emulador. A lógica do cliente passou.
 3. **Desktop build/empacotamento:** sem `node_modules`/`tsc`, não houve build real.
 4. **Frontend:** testes/build não executados (dependências ausentes).
-5. **Suíte backend completa:** não terminou dentro de 10 min nesta execução;
-   resultados focados de IA/migrations estão acima.
+5. **Suíte backend completa:** 2928 passed, 2 failed. O contrato Mobile foi
+   corrigido (10/10); a falha do otimizador não se reproduziu no rerun isolado.
+   Não houve um segundo run completo após a correção.
 6. **Gemini/Cohere:** seguem bloqueados até decisão de privacidade e validade.
 7. **Cloudflare:** fora da rota operacional, conforme decisão do proprietário.
 8. **Produção:** `alembic_version=d2_004` não existe neste worktree; o merge
@@ -156,6 +164,8 @@ Identificadores verificados:
 O GasFlow AI está integrado ao produto por um orquestrador central de custo zero,
 com escrita bloqueada no chat até aprovação humana, kill switch efetivo, validação
 de variante gratuita e integração Mobile via API. Os testes focados de IA e de
-migrations passaram (203 no total). **Não há evidência para declarar build do
-Desktop, typecheck Mobile, suíte completa ou homologação em produção.** Nenhum
-deploy, nenhuma chamada real de IA e nenhuma credencial foram usados.
+migrations passaram (203 focados + 10 do contrato Mobile). A suíte completa
+registrou 2928 passed / 2 failed antes da correção do inventário; o contrato foi
+corrigido e o teste de rota passou no rerun isolado. **Não há evidência para
+declarar build do Desktop, typecheck Mobile ou homologação em produção.**
+Nenhum deploy, nenhuma chamada real de IA e nenhuma credencial foram usados.
