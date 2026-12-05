@@ -61,6 +61,7 @@ import {
 } from "../logic/queuePersistence";
 import type { QueueOwner } from "../logic/offlineQueue";
 import { refreshConnection } from "../logic/connectionManager";
+import { withFetchTimeout } from "../logic/async";
 import { useConnectionStore } from "../logic/connectionStore";
 import { nextStatusAfter, type DeliveryFlowAction } from "../logic/deliveryFlow";
 import {
@@ -97,6 +98,9 @@ const queuePersistence = new PersistentQueueStorage(createMemoryAsyncKV());
 export const queueStorage: QueueStorage = queuePersistence;
 export const deliveryQueue = new OfflineQueue(queueStorage);
 
+/** Todo o tráfego do app passa por aqui: aborta requisições presas em 15s. */
+const networkFetch = withFetchTimeout(fetch);
+
 /**
  * fetch autenticado com renovação de sessão (Fase 2 — P0).
  *
@@ -105,7 +109,7 @@ export const deliveryQueue = new OfflineQueue(queueStorage);
  * preservando a fila offline (onSessionClosed). Erro de rede não desloga.
  */
 const sessionFetch = createSessionFetch({
-  fetchFn: fetch,
+  fetchFn: networkFetch,
   // Renovação e JWT só valem contra o Home Server ativo (LAN ou nuvem).
   getBaseUrl: () => useConnectionStore.getState().connection.baseUrl ?? null,
   shouldAttachAuth: (url) => {
@@ -495,7 +499,7 @@ export function LoginScreenWired() {
   const ensureConnection = useCallback(async () => {
     const current = useConnectionStore.getState().connection;
     if (current.baseUrl) return current;
-    return refreshConnection();
+    return refreshConnection(networkFetch);
   }, []);
 
   const doLogin = useCallback(
@@ -509,7 +513,7 @@ export function LoginScreenWired() {
 
       let result;
       try {
-        result = await operatorLogin(fetch, active.baseUrl, username, password);
+        result = await operatorLogin(networkFetch, active.baseUrl, username, password);
       } catch (err) {
         const msg = err instanceof Error ? err.message : "";
         if (err instanceof Error && err.name === "PasswordChangeRequiredError") throw err;
@@ -517,13 +521,13 @@ export function LoginScreenWired() {
         // Uma revalidação antes de culpar credenciais: o canal pode ter caído
         // entre o boot e o toque em Entrar.
         if (/Network request failed|timed? ?out|Failed to fetch/i.test(msg)) {
-          const retry = await refreshConnection();
+          const retry = await refreshConnection(networkFetch);
           if (!retry.baseUrl) {
             throw new Error(
               "Não foi possível falar com o Home Server. Verifique a rede e tente novamente.",
             );
           }
-          result = await operatorLogin(fetch, retry.baseUrl, username, password);
+          result = await operatorLogin(networkFetch, retry.baseUrl, username, password);
         } else if (/HTTP 40[01]/i.test(msg) || /credenciais|password|username/i.test(msg)) {
           throw new Error("Usuário ou senha inválidos.");
         } else {
@@ -560,7 +564,7 @@ export function LoginScreenWired() {
       const installationId = await getInstallationId();
       const deviceName = Platform.OS === "android" ? "Android" : Platform.OS === "ios" ? "iOS" : "Device";
       const session = await consumeQrChallenge(
-        fetch,
+        networkFetch,
         active.baseUrl,
         payload,
         deviceName,
@@ -587,7 +591,7 @@ export function LoginScreenWired() {
       checking={checking}
       reconnecting={reconnecting}
       baseUrl={connection.baseUrl}
-      onRetryConnection={() => void refreshConnection()}
+      onRetryConnection={() => void refreshConnection(networkFetch)}
     />
   );
 }

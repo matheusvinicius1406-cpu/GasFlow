@@ -32,6 +32,25 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Pr
   });
 }
 
+/**
+ * Envolve `fetch` com abort por tempo limite.
+ *
+ * Sem isso, uma requisição presa na rede deixa telas em "Carregando…" para
+ * sempre e mascara o estado real da conexão. O timeout transforma a espera em
+ * erro tratável (fila offline / tela de erro com "tentar de novo").
+ */
+export function withFetchTimeout(baseFetch: typeof fetch, timeoutMs = 15_000): typeof fetch {
+  return async (input: RequestInfo | URL, init?: RequestInit) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await baseFetch(input, { ...init, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
 /** Executa uma etapa opcional sem propagar erro (boot resiliente). */
 export async function safeStep(step: () => Promise<unknown>, ms: number): Promise<boolean> {
   return withTimeout(

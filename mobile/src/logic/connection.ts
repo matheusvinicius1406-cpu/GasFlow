@@ -28,8 +28,11 @@ export interface ConnectionCandidate {
 }
 
 const PROBE_TIMEOUT_MS = 3_000;
+/** Uma falha isolada não deve derrubar o app para offline: tenta 2x. */
+const PROBE_ATTEMPTS = 2;
+const PROBE_RETRY_DELAY_MS = 400;
 
-async function probe(baseUrl: string, fetchFn: typeof fetch): Promise<boolean> {
+async function probeHealthOnce(baseUrl: string, fetchFn: typeof fetch): Promise<boolean> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
   try {
@@ -43,6 +46,23 @@ async function probe(baseUrl: string, fetchFn: typeof fetch): Promise<boolean> {
 }
 
 /**
+ * Sonda `/health` de um endereço, com nova tentativa em caso de falha.
+ *
+ * Uma única falha (timeout de 3s ou oscilação de rede) não deve colocar o app
+ * em offline; só desiste depois de `PROBE_ATTEMPTS` tentativas.
+ * Exportado para o monitor de conexão.
+ */
+export async function probeHealth(baseUrl: string, fetchFn: typeof fetch): Promise<boolean> {
+  for (let attempt = 1; attempt <= PROBE_ATTEMPTS; attempt++) {
+    if (await probeHealthOnce(baseUrl, fetchFn)) return true;
+    if (attempt < PROBE_ATTEMPTS) {
+      await new Promise((resolve) => setTimeout(resolve, PROBE_RETRY_DELAY_MS));
+    }
+  }
+  return false;
+}
+
+/**
  * Resolve o alvo ativo: tenta LAN → nuvem → offline.
  * `prefer` permite re-tentar LAN periodicamente sem degradar a UX.
  */
@@ -50,10 +70,10 @@ export async function resolveConnection(
   targets: ConnectionTargets,
   fetchFn: typeof fetch,
 ): Promise<ResolvedConnection> {
-  if (targets.lan?.baseUrl && (await probe(targets.lan.baseUrl, fetchFn))) {
+  if (targets.lan?.baseUrl && (await probeHealth(targets.lan.baseUrl, fetchFn))) {
     return { mode: "lan", baseUrl: targets.lan.baseUrl };
   }
-  if (targets.cloud?.baseUrl && (await probe(targets.cloud.baseUrl, fetchFn))) {
+  if (targets.cloud?.baseUrl && (await probeHealth(targets.cloud.baseUrl, fetchFn))) {
     return { mode: "cloud", baseUrl: targets.cloud.baseUrl };
   }
   return { mode: "offline", baseUrl: null };
@@ -73,7 +93,7 @@ export async function resolveCandidates(
   const results = await Promise.all(
     candidates.map(async (candidate) => ({
       candidate,
-      ok: await probe(candidate.baseUrl, fetchFn),
+      ok: await probeHealth(candidate.baseUrl, fetchFn),
     })),
   );
 

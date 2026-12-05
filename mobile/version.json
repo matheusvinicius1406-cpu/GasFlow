@@ -6,5 +6,5 @@
   "releaseChannel": "stable",
   "minimumSupportedVersionCode": 4,
   "minimumSupportedAndroid": 24,
-  "lanFallbackBaseUrl": ""
+  "lanFallbackBaseUrl": "http://192.168.0.190:8000"
 }

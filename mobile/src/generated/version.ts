@@ -14,7 +14,7 @@ export const APP_VERSION = {
    * Fallback LAN opcional, definido no version.json do build. Vazio em builds
    * de producao; usado apenas quando o endpoint publico estiver indisponivel.
    */
-  lanFallbackBaseUrl: "",
+  lanFallbackBaseUrl: "http://192.168.0.190:8000",
 } as const;
 
 export type AppVersion = typeof APP_VERSION;
