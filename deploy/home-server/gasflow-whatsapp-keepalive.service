@@ -1,0 +1,9 @@
+[Unit]
+Description=GasFlow LAB WhatsApp - retoma sessao pareada
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/gasflow-whatsapp-keepalive.sh
+TimeoutStartSec=120

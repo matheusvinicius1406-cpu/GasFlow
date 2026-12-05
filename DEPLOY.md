@@ -179,9 +179,9 @@ O `docker-compose.prod.yml` é dimensionado para um host de 12 GB:
   `backups_data` (mais `prometheus_data`/`grafana_data` com o profile).
   Backups do Postgres continuam sendo `pg_dump` agendado no host sobre o
   volume `postgres_data`.
-- IA local: `AI_PROVIDER=ollama` aponta para `host.docker.internal:11434` e o
-  modelo carregado consome RAM **fora** dos limites do compose — se o host for
-  apertado, use `AI_PROVIDER=mock` ou limite a memória do Ollama.
+- IA: **não há Ollama** neste perfil. `AI_PROVIDER=multi` usa o orquestrador
+  de custo zero (chamadas só a provedores gratuitos elegíveis) e não consome
+  RAM local; sem chave elegível a resposta é `AI_NO_FREE_PROVIDER`.
 - Evidências de config (rodam no CI, sem Docker): `backend/tests/test_prod_stack_config.py`
   (invariantes O1/O2, perfis, limits e volumes) e
   `backend/tests/test_nginx_routing.py` (matriz de roteamento).

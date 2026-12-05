@@ -1,0 +1,10 @@
+[Unit]
+Description=GasFlow LAB WhatsApp - keepalive periodico
+
+[Timer]
+OnBootSec=90s
+OnUnitActiveSec=10min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
