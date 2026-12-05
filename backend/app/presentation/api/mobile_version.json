@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "application_id": "com.gasflowdriver",
+  "latest_version": "1.2.3",
+  "version_code": 6,
+  "min_required": "1.2.1",
+  "minimum_supported_version_code": 4,
+  "channel": "stable",
+  "runtime_version": "gasflow-rn076-1",
+  "download_url": "https://github.com/matheusvinicius1406-cpu/GasFlow/releases/download/mobile-v1.2.3/GasFlowDriver-1.2.3.apk",
+  "changelog": "Quatro abas (Início, Entregas, Histórico, Perfil), nova lista de entregas com filtros por situação e aviso de ações aguardando sincronização, estado de entrega cancelada, login sem depender do servidor e boot imune a splash infinita.",
+  "release_date": "2026-12-05",
+  "mandatory": false,
+  "apk_sha256": null,
+  "apk_size_bytes": null
+}

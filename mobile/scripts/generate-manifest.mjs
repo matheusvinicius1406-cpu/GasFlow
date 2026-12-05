@@ -15,6 +15,11 @@
  *     --out dist/mobile/stable.json
  *
  * Opcionais: --release-date YYYY-MM-DD, --mandatory, --out -
+ *
+ * `--mirror <arquivo>` (repetivel) grava tambem o espelho do contrato com o
+ * SHA-256/tamanho do APK desta run. E o arquivo que o endpoint
+ * `/api/v1/mobile/version` serve — sem ele o endpoint descreve a versao, mas
+ * nao consegue entregar a integridade do APK.
  */
 
 import { createHash } from "node:crypto";
@@ -23,6 +28,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parseUpdateManifest, UPDATER_APPLICATION_ID } from "../src/logic/updateManifest.ts";
+import { renderMirror } from "./updateContract.mjs";
 
 const MOBILE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const VERSION_FILE = join(MOBILE_ROOT, "version.json");
@@ -47,9 +53,22 @@ function parseArgs(argv) {
       continue;
     }
     args[key] = next;
+    if (key === "mirror") {
+      args.mirrors = [...(args.mirrors ?? []), next];
+    }
     index += 1;
   }
   return args;
+}
+
+function readJsonOrNull(path) {
+  if (!path) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8"));
+    return typeof parsed === "object" && parsed !== null ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 function todayUtc() {
@@ -109,6 +128,21 @@ const manifest = {
 const validation = parseUpdateManifest(manifest);
 if (!validation.ok || !validation.manifest) {
   fail(`manifesto gerado é inválido:\n  ${validation.errors.join("\n  ")}`);
+}
+
+// Espelhos do contrato: mesma versão do manifesto, com a integridade do APK
+// desta run — é o arquivo que o backend serve em `/api/v1/mobile/version`.
+const apkMeta = {
+  sha256: validation.manifest.apk_sha256,
+  size: validation.manifest.apk_size_bytes,
+};
+for (const mirrorPath of args.mirrors ?? []) {
+  const mirrorAbsolute = isAbsolute(mirrorPath) ? mirrorPath : join(MOBILE_ROOT, mirrorPath);
+  const previous =
+    readJsonOrNull(mirrorAbsolute) ?? readJsonOrNull(join(MOBILE_ROOT, "..", "mobile_version.json"));
+  mkdirSync(dirname(mirrorAbsolute), { recursive: true });
+  writeFileSync(mirrorAbsolute, renderMirror(version, previous, { apk: apkMeta }), "utf8");
+  console.log(`[manifest] espelho atualizado — ${mirrorPath}`);
 }
 
 const output = `${JSON.stringify(validation.manifest, null, 2)}\n`;

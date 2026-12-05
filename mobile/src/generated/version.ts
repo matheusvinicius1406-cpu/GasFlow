@@ -9,6 +9,7 @@ export const APP_VERSION = {
   runtimeVersion: "gasflow-rn076-1",
   releaseChannel: "stable",
   minimumSupportedVersionCode: 4,
+  minimumSupportedVersionName: "1.2.1",
   minimumSupportedAndroid: 24,
   /**
    * Fallback LAN opcional, definido no version.json do build. Vazio em builds

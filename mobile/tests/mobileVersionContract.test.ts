@@ -31,7 +31,19 @@ const version = JSON.parse(readFileSync(join(MOBILE_ROOT, "version.json"), "utf8
   versionName: string;
   versionCode: number;
   minimumSupportedVersionCode: number;
+  minimumSupportedVersionName: string;
+  releaseChannel: string;
+  runtimeVersion: string;
 };
+
+const BACKEND_MIRROR = join(
+  REPO_ROOT,
+  "backend",
+  "app",
+  "presentation",
+  "api",
+  "mobile_version.json",
+);
 
 test("mobile_version.json passa no mesmo parser que o app aplica na resposta", () => {
   const parsed = parseMobileVersionInfo(JSON.parse(rawFile));
@@ -78,4 +90,50 @@ test("download_url aponta para a Release e release_date é ISO", () => {
   assert.match(info.download_url, /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\//);
   assert.match(info.download_url, /\.apk$/);
   assert.match(info.release_date, /^\d{4}-\d{2}-\d{2}$/);
+});
+
+test("download_url aponta para a tag e o nome do asset do release anunciado", () => {
+  // `releases/latest/download` servia a release mais recente de qualquer tag
+  // (inclusive a do Desktop) com o nome errado: instalacao caia em 404.
+  const { info } = parseMobileVersionInfo(JSON.parse(rawFile));
+  assert.ok(info);
+  assert.ok(
+    info.download_url.includes(`/download/mobile-v${info.latest_version}/`),
+    `tag do release deve ser mobile-v${info.latest_version}`,
+  );
+  assert.ok(
+    info.download_url.endsWith(`/GasFlowDriver-${info.latest_version}.apk`),
+    `asset deve ser GasFlowDriver-${info.latest_version}.apk`,
+  );
+});
+
+test("version_code e o piso numerico sao a autoridade do espelho", () => {
+  const { info } = parseMobileVersionInfo(JSON.parse(rawFile));
+  assert.ok(info);
+  assert.equal(info.version_code, version.versionCode);
+  assert.equal(info.minimum_supported_version_code, version.minimumSupportedVersionCode);
+  assert.equal(info.min_required, version.minimumSupportedVersionName);
+  assert.equal(info.channel, version.releaseChannel);
+  assert.equal(info.runtime_version, version.runtimeVersion);
+});
+
+test("espelho embutido no backend descreve o mesmo release da raiz", () => {
+  // O container so enxerga este arquivo (contexto de build = ./backend).
+  const shipped = JSON.parse(readFileSync(BACKEND_MIRROR, "utf8")) as Record<string, unknown>;
+  const root = JSON.parse(rawFile) as Record<string, unknown>;
+  for (const key of [
+    "schema_version",
+    "latest_version",
+    "version_code",
+    "min_required",
+    "minimum_supported_version_code",
+    "channel",
+    "runtime_version",
+    "download_url",
+    "changelog",
+    "release_date",
+  ]) {
+    assert.deepEqual(shipped[key], root[key], `espelho divergente em ${key}`);
+  }
+  assert.equal(shipped.application_id, "com.gasflowdriver");
 });

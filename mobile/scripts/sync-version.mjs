@@ -1,28 +1,47 @@
 #!/usr/bin/env node
 /**
- * Sincroniza `mobile/version.json` (fonte única de verdade) com os arquivos
- * que precisam consumir a versão:
+ * Sincroniza `mobile/version.json` (fonte única de verdade) com tudo que
+ * precisa consumir a versão:
  *
- *   - `mobile/src/generated/version.ts`  → TypeScript (app)
- *   - `mobile/package.json`              → metadados npm
+ *   - `mobile/src/generated/version.ts`                    → TypeScript (app)
+ *   - `mobile/package.json`                                → metadados npm
+ *   - `mobile/package-lock.json`                           → versão do pacote
+ *   - `mobile_version.json` (raiz do repo)                  → espelho legado
+ *   - `backend/app/presentation/api/mobile_version.json`     → espelho que entra
+ *     na imagem do backend (contexto de build é `./backend`)
  *
  * O Gradle lê `mobile/version.json` diretamente (`android/app/build.gradle`),
- * então não há uma terceira cópia para sincronizar.
+ * então não há uma terceira cópia de versão para sincronizar.
+ *
+ * Por que dois espelhos: o endpoint `GET /api/v1/mobile/version` roda dentro
+ * do container, cujo contexto de build é `./backend`. Sem o espelho embutido o
+ * backend não enxerga `mobile/version.json` e cai nos defaults — era isso que
+ * fazia o backend anunciar 1.2.1 enquanto o app era 1.2.3.
+ *
+ * Campos editoriais (`download_url`, `changelog`, `release_date`, `mandatory`)
+ * e de integridade (`apk_sha256`, `apk_size_bytes`) descrevem um release, não
+ * a numeração: eles são preservados enquanto a versão não muda e zerados quando
+ * `versionName` muda, até `generate-manifest.mjs` preencher o APK daquela run.
  *
  * Uso:
  *   node scripts/sync-version.mjs          # grava
  *   node scripts/sync-version.mjs --check  # falha (exit 1) se houver drift
  */
 
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { renderMirror } from "./updateContract.mjs";
+
 const MOBILE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const REPO_ROOT = join(MOBILE_ROOT, "..");
 const VERSION_FILE = join(MOBILE_ROOT, "version.json");
 const GENERATED_TS = join(MOBILE_ROOT, "src", "generated", "version.ts");
 const PACKAGE_JSON = join(MOBILE_ROOT, "package.json");
 const PACKAGE_LOCK = join(MOBILE_ROOT, "package-lock.json");
+const LEGACY_MIRROR = join(REPO_ROOT, "mobile_version.json");
+const BACKEND_MIRROR = join(REPO_ROOT, "backend", "app", "presentation", "api", "mobile_version.json");
 
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const RUNTIME = /^[A-Za-z0-9._-]+$/;
@@ -30,6 +49,14 @@ const RUNTIME = /^[A-Za-z0-9._-]+$/;
 function fail(message) {
   console.error(`[version] ${message}`);
   process.exit(1);
+}
+
+function readJsonOrNull(path) {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return null;
+  }
 }
 
 function readVersion() {
@@ -61,6 +88,22 @@ function readVersion() {
     fail("minimumSupportedVersionCode deve ser inteiro entre 0 e versionCode");
   }
   if (
+    typeof parsed.minimumSupportedVersionName !== "string" ||
+    !SEMVER.test(parsed.minimumSupportedVersionName)
+  ) {
+    fail("minimumSupportedVersionName deve ser uma versão x.y.z");
+  }
+  const floor = parsed.minimumSupportedVersionName.split(".").map(Number);
+  const latest = parsed.versionName.split(".").map(Number);
+  for (let index = 0; index < 3; index += 1) {
+    if (floor[index] !== latest[index]) {
+      if (floor[index] > latest[index]) {
+        fail("minimumSupportedVersionName não pode ser maior que versionName");
+      }
+      break;
+    }
+  }
+  if (
     !Number.isInteger(parsed.minimumSupportedAndroid) ||
     parsed.minimumSupportedAndroid < 21 ||
     parsed.minimumSupportedAndroid > 50
@@ -90,6 +133,7 @@ export const APP_VERSION = {
   runtimeVersion: ${JSON.stringify(version.runtimeVersion)},
   releaseChannel: ${JSON.stringify(version.releaseChannel)},
   minimumSupportedVersionCode: ${version.minimumSupportedVersionCode},
+  minimumSupportedVersionName: ${JSON.stringify(version.minimumSupportedVersionName)},
   minimumSupportedAndroid: ${version.minimumSupportedAndroid},
   /**
    * Fallback LAN opcional, definido no version.json do build. Vazio em builds
@@ -149,6 +193,18 @@ writeOrCheck(
   drift,
 );
 
+// Espelhos do contrato: gerados dos MESMOS dados, então nunca divergem entre si
+// nem do `version.json` do app.
+const legacyPrevious = readJsonOrNull(LEGACY_MIRROR);
+const backendPrevious = readJsonOrNull(BACKEND_MIRROR);
+// A primeira execução precisa de um lugar de onde herdar os dados editoriais
+// (URL do APK, changelog, data): usa o espelho da raiz se ele já existir.
+const previous = legacyPrevious ?? backendPrevious;
+const _legacyPublished = legacyPrevious !== null;
+
+writeOrCheck(LEGACY_MIRROR, renderMirror(version, previous, { applicationId: false }), checkOnly, drift);
+writeOrCheck(BACKEND_MIRROR, renderMirror(version, previous, { applicationId: true }), checkOnly, drift);
+
 if (checkOnly && drift.length > 0) {
   fail(`arquivos fora de sincronia com version.json:\n  ${drift.join("\n  ")}`);
 }
@@ -156,5 +212,5 @@ if (checkOnly && drift.length > 0) {
 console.log(
   checkOnly
     ? `[version] OK — ${version.versionName} (${version.versionCode}) sincronizado`
-    : `[version] ${version.versionName} (${version.versionCode}) aplicado em package.json + package-lock.json + src/generated/version.ts`,
+    : `[version] ${version.versionName} (${version.versionCode}) aplicado em package.json + package-lock.json + src/generated/version.ts + espelhos do contrato`,
 );

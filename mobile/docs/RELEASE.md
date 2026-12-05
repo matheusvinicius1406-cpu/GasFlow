@@ -31,6 +31,41 @@ de autorização explícita. Nada aqui é executado automaticamente ao commitar.
    `mobile/release-notes/<versão>.md` (usado no corpo da Release e como
    changelog do manifesto).
 
+## Contrato de atualização — fonte única
+
+`mobile/version.json` é a **única** fonte de versão do app. O Gradle lê
+`versionName`/`versionCode`/piso direto dela, e `npm run version:sync` gera:
+
+| Arquivo | Papel |
+|---|---|
+| `mobile/src/generated/version.ts` | constantes usadas pelo app |
+| `mobile/package.json` / `package-lock.json` | versão npm |
+| `mobile_version.json` (raiz) | espelho legado do endpoint |
+| `backend/app/presentation/api/mobile_version.json` | espelho **embutido na imagem** do backend |
+
+O espelho do backend é o único que o container enxerga (o contexto de build é
+`./backend`). Sem ele o endpoint `/api/v1/mobile/version` cai nos defaults e
+anuncia uma versão diferente da que o app tem — foi assim que o backend passou
+a dizer 1.2.1 enquanto o app era 1.2.3. Por isso:
+
+- `npm run version:check` (no CI) falha se qualquer arquivo acima divergir;
+- o teste `backend/tests/test_mobile_version.py` compara o payload com
+  `mobile/version.json`;
+- o piso tem duas formas no `version.json`: `minimumSupportedVersionCode`
+  (numérico, autoridade) e `minimumSupportedVersionName` (`x.y.z`, legado).
+
+Depois da release, o workflow anexa `mobile_version.json` (com o SHA-256 e o
+tamanho reais do APK) ao Release. Para o endpoint também validar integridade,
+adote esse asset no repositório:
+
+```bash
+gh release download mobile-vX.Y.Z --pattern mobile_version.json --dir .
+cp mobile_version.json backend/app/presentation/api/mobile_version.json
+npm --prefix mobile run version:check
+```
+
+O CI não faz commit: a adoção é uma decisão do operador.
+
 ## Publicar uma versão
 
 1. **Atualizar a fonte única**
@@ -97,6 +132,11 @@ O workflow falha se o APK não for assinado por este certificado.
 - Publicar sem os secrets.
 - Imprimir senha/keystore.
 - Publicar o Pages se o job `release` não passou.
+- Commitar a keystore, o `keystore.properties` ou o `mobile_version.json`.
+
+Antes de compilar, o job `preflight` confere os quatro secrets e se o Pages
+está habilitado. Se faltar algo, ele falha nos primeiros minutos com a ação
+exata, em vez de gastar meia hora de runner para morrer no `assembleRelease`.
 
 ## Estado atual da autorização
 

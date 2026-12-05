@@ -33,6 +33,20 @@ export interface MobileVersionInfo {
   changelog: string;
   min_required: string;
   release_date: string;
+  /**
+   * Aditivo ao contrato legado: identidade numerica e integridade do APK.
+   *
+   * `versionCode` e a autoridade (semver sozinho nunca decide), do mesmo
+   * jeito que em `updateManifest.ts`. Campos ausentes continuam aceitos para
+   * que um backend antigo (so os cinco campos) nao vire "resposta invalida".
+   */
+  version_code?: number;
+  minimum_supported_version_code?: number;
+  channel?: "stable" | "beta";
+  runtime_version?: string;
+  mandatory?: boolean;
+  apk_sha256?: string;
+  apk_size_bytes?: number;
 }
 
 export interface MobileVersionParseResult {
@@ -41,13 +55,19 @@ export interface MobileVersionParseResult {
   errors: string[];
 }
 
-const FIELDS: readonly (keyof MobileVersionInfo)[] = [
+/** Chaves do contrato legado (sempre string). O resto e aditivo. */
+type LegacyField = "latest_version" | "download_url" | "changelog" | "min_required" | "release_date";
+
+const FIELDS: readonly LegacyField[] = [
   "latest_version",
   "download_url",
   "changelog",
   "min_required",
   "release_date",
 ];
+
+const RUNTIME_VERSION = /^[A-Za-z0-9._-]+$/;
+const SHA256 = /^[0-9a-f]{64}$/;
 
 /** `1.2.10` → `[1, 2, 10]`. */
 function parseVersion(value: string): number[] | null {
@@ -90,7 +110,7 @@ export function parseMobileVersionInfo(raw: unknown): MobileVersionParseResult {
     return { ok: false, info: null, errors: ["payload não é objeto"] };
   }
   const record = raw as Record<string, unknown>;
-  const info: Partial<MobileVersionInfo> = {};
+  const info: Partial<Record<LegacyField, string>> = {};
 
   for (const field of FIELDS) {
     const value = record[field];
@@ -111,9 +131,72 @@ export function parseMobileVersionInfo(raw: unknown): MobileVersionParseResult {
     errors.push("download_url não é HTTPS nem caminho relativo");
   }
 
-  return errors.length === 0
-    ? { ok: true, info: info as MobileVersionInfo, errors: [] }
-    : { ok: false, info: null, errors };
+  // Aditivo: valida so quando o backend novo envia o campo. Nunca invalida
+  // um payload legado so porque ele traz apenas os cinco campos.
+  const integrity: Partial<MobileVersionInfo> = {};
+
+  const readInt = (field: "version_code" | "minimum_supported_version_code"): void => {
+    const value = record[field];
+    if (value === undefined) return;
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+      errors.push(`${field} inválido`);
+      return;
+    }
+    integrity[field] = value;
+  };
+  readInt("version_code");
+  readInt("minimum_supported_version_code");
+  if (
+    integrity.version_code !== undefined &&
+    integrity.minimum_supported_version_code !== undefined &&
+    integrity.minimum_supported_version_code > integrity.version_code
+  ) {
+    errors.push("minimum_supported_version_code acima de version_code");
+  }
+
+  const channel = record["channel"];
+  if (channel !== undefined) {
+    if (channel !== "stable" && channel !== "beta") errors.push("channel inválido");
+    else integrity.channel = channel;
+  }
+
+  const runtimeVersion = record["runtime_version"];
+  if (runtimeVersion !== undefined) {
+    if (typeof runtimeVersion !== "string" || !RUNTIME_VERSION.test(runtimeVersion)) {
+      errors.push("runtime_version inválido");
+    } else {
+      integrity.runtime_version = runtimeVersion;
+    }
+  }
+
+  const mandatory = record["mandatory"];
+  if (mandatory !== undefined) {
+    if (typeof mandatory !== "boolean") errors.push("mandatory inválido");
+    else integrity.mandatory = mandatory;
+  }
+
+  const sha256 = record["apk_sha256"];
+  if (sha256 !== undefined && sha256 !== null) {
+    const digest = typeof sha256 === "string" ? sha256.replace(/[^0-9a-fA-F]/g, "").toLowerCase() : "";
+    if (!SHA256.test(digest)) errors.push("apk_sha256 inválido");
+    else integrity.apk_sha256 = digest;
+  }
+
+  const size = record["apk_size_bytes"];
+  if (size !== undefined && size !== null) {
+    if (typeof size !== "number" || !Number.isInteger(size) || size <= 0) {
+      errors.push("apk_size_bytes inválido");
+    } else {
+      integrity.apk_size_bytes = size;
+    }
+  }
+
+  if (errors.length > 0) return { ok: false, info: null, errors };
+  return {
+    ok: true,
+    info: { ...(info as MobileVersionInfo), ...integrity },
+    errors: [],
+  };
 }
 
 /** Verdadeiro quando a versão instalada está abaixo do mínimo exigido. */

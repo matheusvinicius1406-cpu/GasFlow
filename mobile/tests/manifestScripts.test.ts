@@ -78,6 +78,35 @@ test("validate recusa downgrade/republicação", () => {
   assert.match(output, /downgrade/);
 });
 
+test("generate --mirror grava o espelho do endpoint com hash/tamanho do APK", () => {
+  const { apk, manifest } = fixture();
+  const mirror = join(dirname(manifest), "mobile_version.json");
+  run("generate-manifest.mjs", [
+    "--apk",
+    apk,
+    "--apk-url",
+    APK_URL,
+    "--changelog",
+    "Teste automatizado.",
+    "--release-date",
+    "2026-11-05",
+    "--out",
+    manifest,
+    "--mirror",
+    mirror,
+  ]);
+
+  const published = JSON.parse(readFileSync(manifest, "utf8"));
+  const espelho = JSON.parse(readFileSync(mirror, "utf8"));
+  // O endpoint so consegue validar integridade se o espelho tiver o hash real.
+  assert.equal(espelho.apk_sha256, published.apk_sha256);
+  assert.equal(espelho.apk_size_bytes, published.apk_size_bytes);
+  assert.equal(espelho.latest_version, VERSION.versionName);
+  assert.equal(espelho.version_code, VERSION.versionCode);
+  assert.equal(espelho.application_id, "com.gasflowdriver");
+  assert.equal(espelho.channel, "stable");
+});
+
 test("validate recusa manifesto adulterado", () => {
   const { apk, manifest } = fixture();
   run("generate-manifest.mjs", ["--apk", apk, "--apk-url", APK_URL, "--out", manifest]);
