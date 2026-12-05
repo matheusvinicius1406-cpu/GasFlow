@@ -1,4 +1,6 @@
-FROM python:3.14-slim
+# Base fixada por digest para builds reproduzíveis. Atualizações de segurança
+# da base entram ao trocar o digest de forma deliberada (e rodar o Trivy).
+FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604
 
 # Security: non-root user
 RUN groupadd -r gasflow && useradd -r -g gasflow -d /app -s /sbin/nologin gasflow
@@ -7,23 +9,22 @@ WORKDIR /app
 
 # Install system dependencies
 #
-# `apt-get upgrade` é obrigatório aqui: `python:3.14-slim` é um snapshot que
-# atrasa em relação ao point release do Debian (trixie), e o job Trivy roda
-# com `exit-code: 1` em CRITICAL/HIGH — sem atualizar, a imagem reprova no
-# scan por pacotes da base (perl-base, gzip, libsqlite3-0, libpcre2, ...)
-# mesmo quando não há CVE nenhum no código. `--force-confold` evita prompt
-# interativo de conffile em build não interativo.
+# A base é fixada por digest acima. Atualizações de segurança entram ao trocar
+# o digest de forma deliberada (e rodar o Trivy); não fazemos `apt-get upgrade`
+# em todo build, que era a causa do build >10 min e não era reprodutível.
+# `gcc` NÃO entra na imagem de runtime: todas as dependências Python têm wheel.
+# Se alguma passar a exigir compilação, use um estágio `builder` separado.
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
-    && apt-get upgrade -y -o Dpkg::Options::="--force-confold" \
     && apt-get install -y --no-install-recommends \
-    gcc \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Python dependencies (cached layer)
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Install Python dependencies (cached layer).
+# `constraints.txt` trava as versões exatas extraídas da imagem F3.4.1 em
+# execução, para que o build não dependa do resolve do dia.
+COPY requirements.txt constraints.txt ./
+RUN pip install --no-cache-dir -r requirements.txt -c constraints.txt
 
 # pip fora da imagem de runtime.
 #
@@ -44,7 +45,11 @@ RUN rm -rf \
         /root/.cache
 
 # Copy application code
-COPY . .
+#
+# `--chown` evita um `chown -R /app` depois do COPY. O chown recursivo em
+# overlayfs no WSL2 ficava minutos em estado `D` (bloqueado em I/O) sem
+# progresso; atribuir o dono na cópia é equivalente e determinístico.
+COPY --chown=gasflow:gasflow . .
 
 # Create necessary directories
 #
@@ -54,7 +59,7 @@ COPY . .
 # ownership do diretório da imagem. Sem isto o volume nasce root:root e o
 # processo não-root não consegue gerar o arquivo (boot aborta de propósito).
 RUN mkdir -p /app/backups /app/logs /var/lib/gasflow-secrets && \
-    chown -R gasflow:gasflow /app /var/lib/gasflow-secrets && \
+    chown gasflow:gasflow /app /app/backups /app/logs /var/lib/gasflow-secrets && \
     chmod 700 /var/lib/gasflow-secrets
 
 # Switch to non-root user

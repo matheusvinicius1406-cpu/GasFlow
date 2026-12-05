@@ -109,10 +109,21 @@ async def _proxy_get(path: str) -> dict:
                 timeout=10,
             )
             return response.json()
+        except httpx.TimeoutException as exc:
+            # Timeout também é indisponibilidade, não erro interno. Sem esta
+            # captura um `ReadTimeout` (porta que aceita e não responde) virava
+            # 500 e o frontend tratava como falha do próprio backend.
+            raise HTTPException(
+                status_code=503, detail="Serviço WhatsApp não respondeu a tempo."
+            ) from exc
         except httpx.ConnectError as exc:
             raise HTTPException(status_code=503, detail="Serviço WhatsApp não está acessível.") from exc
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e)) from e
+        except Exception:
+            # Nunca devolve `str(e)`: mensagem de erro de socket/host vaza
+            # topologia interna para o cliente autenticado.
+            raise HTTPException(
+                status_code=500, detail="Falha ao falar com o serviço WhatsApp."
+            ) from None
 
 
 async def _proxy_post(path: str, data: Optional[dict] = None) -> dict:
@@ -125,10 +136,21 @@ async def _proxy_post(path: str, data: Optional[dict] = None) -> dict:
                 timeout=10,
             )
             return response.json()
+        except httpx.TimeoutException as exc:
+            # Timeout também é indisponibilidade, não erro interno. Sem esta
+            # captura um `ReadTimeout` (porta que aceita e não responde) virava
+            # 500 e o frontend tratava como falha do próprio backend.
+            raise HTTPException(
+                status_code=503, detail="Serviço WhatsApp não respondeu a tempo."
+            ) from exc
         except httpx.ConnectError as exc:
             raise HTTPException(status_code=503, detail="Serviço WhatsApp não está acessível.") from exc
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e)) from e
+        except Exception:
+            # Nunca devolve `str(e)`: mensagem de erro de socket/host vaza
+            # topologia interna para o cliente autenticado.
+            raise HTTPException(
+                status_code=500, detail="Falha ao falar com o serviço WhatsApp."
+            ) from None
 
 
 async def _proxy_put(path: str, data: Optional[dict] = None) -> dict:
@@ -141,10 +163,21 @@ async def _proxy_put(path: str, data: Optional[dict] = None) -> dict:
                 timeout=10,
             )
             return response.json()
+        except httpx.TimeoutException as exc:
+            # Timeout também é indisponibilidade, não erro interno. Sem esta
+            # captura um `ReadTimeout` (porta que aceita e não responde) virava
+            # 500 e o frontend tratava como falha do próprio backend.
+            raise HTTPException(
+                status_code=503, detail="Serviço WhatsApp não respondeu a tempo."
+            ) from exc
         except httpx.ConnectError as exc:
             raise HTTPException(status_code=503, detail="Serviço WhatsApp não está acessível.") from exc
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e)) from e
+        except Exception:
+            # Nunca devolve `str(e)`: mensagem de erro de socket/host vaza
+            # topologia interna para o cliente autenticado.
+            raise HTTPException(
+                status_code=500, detail="Falha ao falar com o serviço WhatsApp."
+            ) from None
 
 
 async def _proxy_delete(path: str) -> dict:
@@ -159,10 +192,21 @@ async def _proxy_delete(path: str) -> dict:
             if response.status_code == 204 or not response.content:
                 return {"ok": True}
             return response.json()
+        except httpx.TimeoutException as exc:
+            # Timeout também é indisponibilidade, não erro interno. Sem esta
+            # captura um `ReadTimeout` (porta que aceita e não responde) virava
+            # 500 e o frontend tratava como falha do próprio backend.
+            raise HTTPException(
+                status_code=503, detail="Serviço WhatsApp não respondeu a tempo."
+            ) from exc
         except httpx.ConnectError as exc:
             raise HTTPException(status_code=503, detail="Serviço WhatsApp não está acessível.") from exc
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e)) from e
+        except Exception:
+            # Nunca devolve `str(e)`: mensagem de erro de socket/host vaza
+            # topologia interna para o cliente autenticado.
+            raise HTTPException(
+                status_code=500, detail="Falha ao falar com o serviço WhatsApp."
+            ) from None
 
 
 # ── Schemas ───────────────────────────────────────────────

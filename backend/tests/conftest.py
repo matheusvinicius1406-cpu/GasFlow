@@ -15,10 +15,84 @@ import tempfile
 
 import pytest
 
-# Set test-specific environment variables BEFORE any imports
-# This ensures Settings.from_env() uses test values
-os.environ.setdefault("ADMIN_PASSWORD", "test_password_123")
-os.environ.setdefault("ENVIRONMENT", "test")
+# Every temporary file the suite creates (the isolated engine below, `tmp_path`
+# fixtures, and helpers that use `tempfile.*`) goes to tmpfs when available.
+# This host keeps its ext4 VHDX on a 5400 rpm HDD where one fdatasync costs
+# ~1.3 s and journal commits can stall for minutes: the suite then appears
+# hung inside `fdatasync -> jbd2_log_wait_commit`. Test artifacts are
+# throwaway, so RAM-backed storage is the right place for them.
+_SHM_DIR = "/dev/shm"
+if os.path.isdir(_SHM_DIR) and os.access(_SHM_DIR, os.W_OK):
+    os.environ["TMPDIR"] = _SHM_DIR
+    tempfile.tempdir = _SHM_DIR
+
+# ── Hermetic test environment ────────────────────────────────────────────
+# Whoever runs the suite may have sourced the operational env file first:
+# `deploy/home-server/.env.lab` is sourced by
+# `evidence-delivery-20261125-gasflow-hs/scripts/51-tests.sh` and by any shell
+# that reuses the LAB secrets. Inheriting it changed test results in two ways:
+#
+#   * the app reads these at import (`Settings`), so ENVIRONMENT=production and
+#     the `redis` backends made it dial the real Redis (minutes of connection
+#     timeouts) and seeded the admin with the real password while fixtures log
+#     in with `test_password_123` -> every authenticated request 401;
+#   * the compose helpers in the suite run `docker compose config`, where the
+#     shell environment outranks `--env-file`, so FRONTEND_PORT from the LAB
+#     file changed the published port the profile tests assert on.
+#
+# Tests must not depend on ambient production state: drop the operational keys
+# and pin the values the suite needs. Production behaviour is untouched.
+_OPERATIONAL_ENV_KEYS = (
+    "ALERTS_WEBHOOK_SECRET",
+    "BACKEND_WORKERS",
+    "CLIENT_IP_TRUSTED_PROXIES",
+    "CORS_ORIGINS",
+    "DATABASE_URL",
+    "FRONTEND_PORT",
+    "GASFLOW_EDGE_CIDR",
+    "GASFLOW_HTTPS_PORT",
+    "GASFLOW_LAN_IP",
+    "GASFLOW_SERVICE_KEY",
+    "GRAFANA_ADMIN_PASSWORD",
+    "LOG_LEVEL",
+    "MARCOS_GAS_API_KEY",
+    "METRICS_PUBLIC",
+    "POSTGRES_DB",
+    "POSTGRES_MONITOR_PASSWORD",
+    "POSTGRES_MONITOR_USER",
+    "POSTGRES_PASSWORD",
+    "POSTGRES_USER",
+    "SESSION_TTL_MINUTES",
+    "WHATSAPP_SERVICE_URL",
+    "WA_BROADCAST_ENABLED",
+    "WA_CRITICAL_WEBHOOK_URL",
+    "WA_DAILY_CAP",
+    "WA_ENGINE",
+    "WA_HEARTBEAT_INTERVAL_MIN",
+    "WA_HOURLY_CAP",
+    "WA_LOG_LEVEL",
+    "WA_MINUTE_CAP",
+    "WA_QUIET_HOURS_ENABLED",
+    "WA_QUIET_HOURS_END",
+    "WA_QUIET_HOURS_START",
+    "WA_RECIPIENT_COOLDOWN_MIN",
+    "WA_SEND_MAX_INTERVAL_MS",
+    "WA_SEND_MEAN_MS",
+    "WA_SEND_MIN_INTERVAL_MS",
+    "WA_SEND_MODE",
+    "WA_SEND_STDEV_MS",
+)
+for _key in _OPERATIONAL_ENV_KEYS:
+    os.environ.pop(_key, None)
+
+# Pinned after the purge: forced (not `setdefault`) so no ambient value wins.
+_TEST_ADMIN_PASSWORD = "test_password_123"
+os.environ["ADMIN_PASSWORD"] = _TEST_ADMIN_PASSWORD
+os.environ["ENVIRONMENT"] = "test"
+# In-process backends only: no Redis, no approval-queue worker during tests.
+os.environ["REALTIME_BACKEND"] = "memory"
+os.environ["RATE_LIMIT_MODE"] = "memory"
+os.environ["APPROVAL_QUEUE_MODE"] = "memory"
 # Testes criam o schema do zero por create_all no engine isolado (efêmero).
 # Desliga o bootstrap por Alembic do init_db para não migrar a cada sessão
 # contra o banco temporário (ver init_db._alembic_boot_enabled).
@@ -34,7 +108,15 @@ def _build_isolated_engine():
     """
     from sqlalchemy import create_engine, event
 
-    test_dir = tempfile.mkdtemp(prefix="gasflow-tests-")
+    # The throwaway DB goes on tmpfs when available. Reason: this host's disk
+    # (VHDX on a 5400 rpm HDD) answers a single fdatasync in ~1.3 s, and SQLite
+    # fsyncs on every commit. On disk the suite spends minutes in
+    # `fdatasync -> jbd2_log_wait_commit` and looks hung; on /dev/shm the fsync
+    # is free. Durability is irrelevant here: the file is deleted at session
+    # teardown and never holds real data.
+    shm = "/dev/shm"
+    base_dir = shm if os.path.isdir(shm) and os.access(shm, os.W_OK) else None
+    test_dir = tempfile.mkdtemp(prefix="gasflow-tests-", dir=base_dir)
     engine = create_engine(
         f"sqlite:///{os.path.join(test_dir, 'test.db')}",
         pool_pre_ping=True,
@@ -55,6 +137,10 @@ def _build_isolated_engine():
 
 
 ISOLATED_ENGINE, ISOLATED_DB_DIR = _build_isolated_engine()
+ISOLATED_DB_PATH = os.path.join(ISOLATED_DB_DIR, "test.db")
+# Any code path that builds an engine from `Settings.database_url` instead of
+# using the global engine must land on the same throwaway SQLite file.
+os.environ["DATABASE_URL"] = f"sqlite:///{ISOLATED_DB_PATH}"
 
 # Rebind the production module attributes to the isolated engine.
 # This MUST happen at conftest import time — BEFORE test collection imports
@@ -82,6 +168,16 @@ def setup_and_cleanup_db():
     """
     from app.infrastructure.database.base import Base
     from app.infrastructure.database.init_db import engine
+
+    # Safety rail: the suite must NEVER point at the Home Server PostgreSQL.
+    # If someone rebinds the engine to a non-isolated database, fail loudly
+    # instead of touching live customer data.
+    bound_url = str(engine.url)
+    if not bound_url.startswith("sqlite:") or ISOLATED_DB_PATH not in bound_url:
+        raise RuntimeError(
+            "Refusing to run tests: database engine is not the isolated "
+            f"SQLite test DB (got {bound_url!r})"
+        )
 
     Base.metadata.create_all(bind=engine)
     # Ensure rate limiter is clear at session start

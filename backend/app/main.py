@@ -40,6 +40,7 @@ from app.presentation.api.finance.payments import router as payments_router
 from app.presentation.api.finance.reports import router as reports_router
 from app.presentation.api.core.settings import router as settings_router
 from app.presentation.api.core.admin import router as admin_router
+from app.presentation.api.core.server_overview import router as server_overview_router
 from app.presentation.api.coupons import router as coupons_router
 from app.presentation.api.public_signup import router as public_signup_router
 from app.presentation.api.public_tracking import router as public_tracking_router
@@ -344,6 +345,7 @@ app.include_router(reorder_router)
 app.include_router(whatsapp_automation_router)
 app.include_router(settings_router)
 app.include_router(admin_router)
+app.include_router(server_overview_router)
 app.include_router(coupons_router)
 app.include_router(public_signup_router)
 app.include_router(public_tracking_router)
@@ -414,6 +416,7 @@ if _frontend_dist and _Path(_frontend_dist).is_dir():
         whatsapp_automation_router,
         settings_router,
         admin_router,
+        server_overview_router,
         coupons_router,
         public_signup_router,
         leads_router,
