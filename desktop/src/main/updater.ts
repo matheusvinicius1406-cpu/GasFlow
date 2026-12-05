@@ -24,9 +24,14 @@ import { logLine } from "./logger";
 export type UpdateStatus = "idle" | "checking" | "available" | "downloading" | "ready" | "error" | "up-to-date";
 export interface UpdateState {
     status: UpdateStatus;
+    /** Versão oferecida/baixada pelo updater (não é a instalada). */
     version: string | null;
     progress: number;
     error: string | null;
+    /** Versão instalada nesta máquina (`app.getVersion()`), quando legível. */
+    currentVersion?: string | null;
+    /** Canal de atualização em uso (`latest`, `beta`, …). */
+    channel?: string | null;
 }
 
 type UpdateLog = (level: "info" | "warn", scope: string, message: string) => void;
@@ -91,6 +96,32 @@ export function createUpdateState(deps: { log?: (level: "info" | "warn", scope: 
     return { get, set, subscribe, wire };
 }
 
+/**
+ * Identidade da instalação: versão instalada + canal. Lido na hora, nunca
+ * cacheado no estado da máquina — o renderer exibe o que o processo é hoje.
+ *
+ * `app.getVersion` pode não existir em stub de teste (e `app` pode não existir
+ * fora do Electron): nada aqui lança.
+ */
+function currentChannel(): string {
+    try {
+        return autoUpdater.channel || "latest";
+    } catch {
+        return "latest";
+    }
+}
+
+export function getAppVersion(): string | null {
+    try {
+        const getVersion = (app as unknown as { getVersion?: () => string }).getVersion;
+        if (typeof getVersion !== "function") return null;
+        const version = getVersion.call(app);
+        return typeof version === "string" && version.length > 0 ? version : null;
+    } catch {
+        return null;
+    }
+}
+
 const update = createUpdateState({ log: (level, scope, message) => logLine(level, scope, message) });
 let ipcRegistered = false;
 let checkTimer: ReturnType<typeof setInterval> | null = null;
@@ -128,7 +159,17 @@ export function registerUpdateIpc(): void {
             return { ok: false, error: errorMessage(error) };
         }
     });
-    ipcMain.handle("update:state", async () => update.get());
+    ipcMain.handle("update:state", async () => ({
+        ...update.get(),
+        currentVersion: getAppVersion(),
+        channel: currentChannel(),
+    }));
+    // Identidade da instalação (versão instalada + canal). Independente de
+    // existir atualização: é o que permite à UI dizer o que está rodando.
+    ipcMain.handle("update:info", async () => ({
+        currentVersion: getAppVersion(),
+        channel: currentChannel(),
+    }));
 }
 /**
  * Liga o auto-update. Só atua com app empacotado (dev não tem release).

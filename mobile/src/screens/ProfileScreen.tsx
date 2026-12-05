@@ -52,6 +52,7 @@ interface Props {
   consentVersion?: string | null;
   consentAcceptedAt?: string | null;
   onOpenToday?: () => void;
+  onOpenDeliveries?: () => void;
   onOpenHistory?: () => void;
   onLogout: () => void;
 }
@@ -116,6 +117,7 @@ export default function ProfileScreen({
   consentVersion,
   consentAcceptedAt,
   onOpenToday,
+  onOpenDeliveries,
   onOpenHistory,
   onLogout,
 }: Props) {
@@ -124,6 +126,7 @@ export default function ProfileScreen({
 
   const goTab = (tab: TabKey) => {
     if (tab === "today") onOpenToday?.();
+    else if (tab === "deliveries") onOpenDeliveries?.();
     else if (tab === "history") onOpenHistory?.();
   };
 

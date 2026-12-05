@@ -162,4 +162,7 @@ export const statusTheme: Record<string, { label: string; fg: string; bg: string
   ARRIVED: { label: "No local", fg: colors.warning, bg: colors.warningSoft },
   DELIVERED: { label: "Entregue", fg: colors.success, bg: colors.successSoft },
   FAILED: { label: "Falhou", fg: colors.danger, bg: colors.dangerSoft },
+  /** Cancelada é desfecho próprio, não uma falha: rótulo e cor separados. */
+  CANCELLED: { label: "Cancelada", fg: colors.mutedForeground, bg: "rgba(255,255,255,0.05)" },
+  CANCELED: { label: "Cancelada", fg: colors.mutedForeground, bg: "rgba(255,255,255,0.05)" },
 };
