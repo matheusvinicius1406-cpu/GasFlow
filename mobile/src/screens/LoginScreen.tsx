@@ -1,20 +1,15 @@
 /**
  * LoginScreen — Área do Entregador (Liquid Glass).
  *
- * A autenticação NÃO mudou: mesmos props (`doLogin`, `onLogin`,
- * `initialServerUrl`) e mesmo fluxo de `must_change_password` vindos de
- * `containers/wired.tsx`. O que mudou é a apresentação: card de vidro, marca
- * com presença, indicador de conexão real e adaptação ao teclado/largura.
- *
- * Regras que continuam valendo:
- * - nenhum login simulado: quem valida é o backend;
- * - erro nunca expõe detalhe interno (senha/token/URL de serviço);
- * - envio duplicado bloqueado enquanto a requisição está em voo.
+ * Regras de produto:
+ *  - NÃO existe campo de servidor: o app resolve o Home Server sozinho.
+ *  - O estado da conexão é real (vem do probe), nunca presumido.
+ *  - Falha de conexão tem recuperação explícita ("Tentar novamente").
+ *  - Autenticação é a mesma de sempre: `doLogin` → /auth/login.
  */
 
 import React, { useMemo, useState } from "react";
 import {
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -32,13 +27,12 @@ import Logo from "../components/ui/Logo";
 import ConnectionIndicator, {
   type ConnectionMode,
 } from "../components/ui/ConnectionIndicator";
-import PressableScale from "../components/ui/PressableScale";
 import PairingScreen from "./PairingScreen";
 import { APP_VERSION } from "../generated/version.ts";
 import { useResponsive } from "../hooks/useResponsive";
+import { endpointHost } from "../logic/endpoints";
 import {
   hasLoginErrors,
-  serverHostname,
   validateLoginForm,
   type LoginFormErrors,
 } from "../logic/loginValidation.ts";
@@ -49,64 +43,75 @@ interface Props {
   doLogin: (
     username: string,
     password: string,
-    serverUrl: string,
   ) => Promise<{ access_token: string; refresh_token: string; driver_id: string }>;
-  initialServerUrl?: string;
   /** Estado real da conexão (LAN/nuvem/offline), vindo do store. */
   connectionMode?: ConnectionMode;
+  /** Probe inicial ainda em andamento. */
+  checking?: boolean;
+  /** Revalidação em andamento com estado anterior conhecido. */
+  reconnecting?: boolean;
+  /** Base URL ativa (para exibir apenas o host, sem caminho). */
+  baseUrl?: string | null;
+  /** Refaz o probe do Home Server. */
+  onRetryConnection?: () => void;
   /**
    * Vinculação por QR Code (D2). Sem este callback a tela não oferece o atalho —
    * mantém a tela de login utilizável em ambientes sem backend de desafios.
    */
-  doPairQr?: (payload: string, serverUrl: string) => Promise<void>;
+  doPairQr?: (payload: string) => Promise<void>;
 }
 
 export default function LoginScreen({
   onLogin,
   doLogin,
-  initialServerUrl,
   connectionMode = "checking",
+  checking = true,
+  reconnecting = false,
+  baseUrl = null,
+  onRetryConnection,
   doPairQr,
 }: Props) {
   const insets = useSafeAreaInsets();
   const responsive = useResponsive();
 
-  const [server, setServer] = useState(initialServerUrl ?? "");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [serverOpen, setServerOpen] = useState(!(initialServerUrl ?? "").trim());
   const [fieldErrors, setFieldErrors] = useState<LoginFormErrors>({});
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [attempted, setAttempted] = useState(false);
   const [pairingOpen, setPairingOpen] = useState(false);
 
-  const serverSummary = useMemo(() => {
-    const value = server.trim();
-    if (!value) return "Não configurado";
-    // Sem `new URL`: no React Native `URL.host` não existe (lança).
-    return serverHostname(value) ?? value;
-  }, [server]);
+  const isChecking = connectionMode === "checking" || checking;
+  const actualMode = connectionMode === "checking" ? "offline" : connectionMode;
+  const connectionHint = useMemo(() => {
+    if (isChecking) return "Verificando disponibilidade do Home Server…";
+    if (reconnecting) return "Tentando restabelecer o canal com o servidor.";
+    if (actualMode === "offline") {
+      return "As ações ficam salvas e sincronizam quando o servidor voltar.";
+    }
+    return endpointHost(baseUrl) || "Home Server";
+  }, [isChecking, reconnecting, actualMode, baseUrl]);
 
   const submit = async () => {
     if (loading) return; // impede envio duplicado (toque duplo/Enter repetido)
     setAttempted(true);
     setError(null);
-    const validation = validateLoginForm({ server, username, password });
+    const validation = validateLoginForm({ username, password });
     setFieldErrors(validation);
     if (hasLoginErrors(validation)) return;
 
     setLoading(true);
     try {
-      const tokens = await doLogin(username.trim(), password, server.trim());
+      const tokens = await doLogin(username.trim(), password);
       onLogin(tokens);
     } catch (err) {
       const message = err instanceof Error && err.message ? err.message : "";
       if (/senha incorreta|credenciais|usuário ou senha|invalid/i.test(message)) {
         setError("Usuário ou senha inválidos.");
-      } else if (/rede|conex|servidor inacess|timeout|timed out|network/i.test(message)) {
+      } else if (/rede|conex|inacess|timeout|timed out|network|home server/i.test(message)) {
         setError(
-          "Não foi possível falar com o servidor. Confira o endereço, o Wi-Fi e se o Home Server está ligado.",
+          "Não foi possível falar com o Home Server. Verifique o Wi-Fi do depósito ou toque em “Tentar novamente”.",
         );
       } else {
         setError(message || "Não foi possível entrar. Tente novamente.");
@@ -117,10 +122,7 @@ export default function LoginScreen({
   };
 
   const disabled =
-    loading ||
-    username.trim().length === 0 ||
-    password.length === 0 ||
-    server.trim().length === 0;
+    loading || username.trim().length === 0 || password.length === 0;
 
   const cardWidth = responsive.isTablet ? 460 : undefined;
 
@@ -160,7 +162,13 @@ export default function LoginScreen({
             </View>
             <Text style={styles.tagline}>Sua rota, organizada e sob controle.</Text>
             <View style={styles.connectionRow}>
-              <ConnectionIndicator mode={connectionMode} small />
+              <ConnectionIndicator
+                mode={isChecking ? "checking" : actualMode}
+                small
+                reconnecting={reconnecting}
+                hint={connectionHint}
+                onRetry={onRetryConnection}
+              />
             </View>
           </View>
 
@@ -168,7 +176,7 @@ export default function LoginScreen({
             <PairingScreen
               onSubmit={(payload) => {
                 if (!doPairQr) return Promise.resolve();
-                return doPairQr(payload, server.trim());
+                return doPairQr(payload);
               }}
               onCancel={() => setPairingOpen(false)}
             />
@@ -241,57 +249,14 @@ export default function LoginScreen({
                   />
                 </View>
               ) : null}
-
-              <PressableScale
-                onPress={() => setServerOpen((open) => !open)}
-                style={styles.serverToggle}
-                accessibilityLabel="Configurar servidor"
-                accessibilityState={{ expanded: serverOpen }}
-                testID="login-server-toggle"
-              >
-                <View style={styles.serverIcon}>
-                  <Glyph name="signal" size={15} color={colors.brand} />
-                </View>
-                <View style={styles.serverToggleText}>
-                  <Text style={styles.serverLabel}>Servidor</Text>
-                  <Text style={styles.serverValue} numberOfLines={1}>
-                    {serverSummary}
-                  </Text>
-                </View>
-                <Text style={styles.serverAction}>{serverOpen ? "Ocultar" : "Alterar"}</Text>
-              </PressableScale>
-
-              {serverOpen ? (
-                <View style={styles.serverPanel}>
-                  <Input
-                    label="Endereço do Home Server"
-                    placeholder="http://IP_DO_SERVIDOR"
-                    hint="Porta 80, sem :8000. Emulador: http://10.0.2.2:8000. HTTPS também é aceito."
-                    keyboardType="url"
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    value={server}
-                    onChangeText={(value) => {
-                      setServer(value);
-                      if (attempted) setFieldErrors((prev) => ({ ...prev, server: undefined }));
-                    }}
-                    error={fieldErrors.server}
-                  />
-                </View>
-              ) : null}
             </GlassCard>
           )}
 
-          {loading ? (
-            <View style={styles.loadingRow}>
-              <ActivityIndicator size="small" color={colors.brand} />
-              <Text style={styles.loadingText}>Conectando ao servidor…</Text>
-            </View>
-          ) : null}
-
           <View style={styles.footer}>
             <Text style={styles.footerText}>GasFlow Driver PRO · v{APP_VERSION.versionName}</Text>
-            <Text style={styles.footerHint}>Sessão e servidor protegidos pelo Keystore do Android.</Text>
+            <Text style={styles.footerHint}>
+              Conexão configurada automaticamente · sessão protegida pelo Keystore do Android
+            </Text>
           </View>
         </View>
       </ScrollView>
@@ -355,7 +320,7 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     paddingHorizontal: spacing.lg,
   },
-  connectionRow: { marginTop: spacing.md },
+  connectionRow: { marginTop: spacing.md, alignItems: "center" },
   card: { padding: spacing.xl },
   cardHeader: { marginBottom: spacing.lg },
   cardTitle: { color: colors.foreground, fontSize: typography.h2, fontWeight: "800" },
@@ -374,44 +339,12 @@ const styles = StyleSheet.create({
   },
   errorText: { flex: 1, color: colors.danger, fontSize: typography.label, lineHeight: 18 },
   secondaryAction: { marginTop: spacing.sm },
-  serverToggle: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm,
-    marginTop: spacing.lg,
-    paddingTop: spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: glass.border,
-    minHeight: 48,
-  },
-  serverIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: radius.sm,
-    backgroundColor: colors.brandSoft,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  serverToggleText: { flex: 1 },
-  serverLabel: {
-    color: colors.mutedForeground,
-    fontSize: typography.micro,
-    fontWeight: "800",
-    letterSpacing: 0.8,
-    textTransform: "uppercase",
-  },
-  serverValue: { color: colors.foreground, fontSize: typography.label, marginTop: 2 },
-  serverAction: { color: colors.brand, fontSize: typography.label, fontWeight: "700" },
-  serverPanel: { marginTop: spacing.md },
-  loadingRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: spacing.sm,
-    marginTop: spacing.lg,
-  },
-  loadingText: { color: colors.mutedForeground, fontSize: typography.label },
   footer: { alignItems: "center", marginTop: spacing.xxl, gap: 2 },
   footerText: { color: colors.mutedForeground, fontSize: typography.caption, letterSpacing: 0.3 },
-  footerHint: { color: "rgba(162,171,187,0.6)", fontSize: typography.micro, textAlign: "center" },
+  footerHint: {
+    color: "rgba(162,171,187,0.6)",
+    fontSize: typography.micro,
+    textAlign: "center",
+    paddingHorizontal: spacing.lg,
+  },
 });

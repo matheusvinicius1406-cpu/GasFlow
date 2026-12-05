@@ -60,9 +60,8 @@ import {
   type AsyncStorageLike,
 } from "../logic/queuePersistence";
 import type { QueueOwner } from "../logic/offlineQueue";
-import { resolveConnection, type ResolvedConnection } from "../logic/connection";
-import { getConnectionTargets, setConnectionConfig } from "../logic/config";
-import { getServerUrlStorage, normalizeServerUrl } from "../logic/serverConfig";
+import { refreshConnection } from "../logic/connectionManager";
+import { useConnectionStore } from "../logic/connectionStore";
 import { nextStatusAfter, type DeliveryFlowAction } from "../logic/deliveryFlow";
 import {
   type DriverAvailability,
@@ -82,25 +81,11 @@ export type HistoryScreenWiredProps = NativeStackScreenProps<RootStackParamList,
 export type ProofScreenWiredProps = NativeStackScreenProps<RootStackParamList, "Proof">;
 export type ProfileScreenWiredProps = NativeStackScreenProps<RootStackParamList, "Profile">;
 
-/** Url de conexão ativa — setada pelo app container a partir do resolveConnection. */
-interface ConnectionStore {
-  connection: ResolvedConnection;
-  /** Token compartilhado do relay (X-Relay-Token) — usado pelo rastreamento na nuvem. */
-  relayToken: string;
-  /**
-   * `true` até o primeiro `resolveConnection` terminar. Sem isso a tela de
-   * login mostraria "Offline" durante o probe inicial, que é um estado falso.
-   */
-  checking: boolean;
-  setConnection: (c: ResolvedConnection, relayToken?: string) => void;
-}
-import { create } from "zustand";
-export const useConnectionStore = create<ConnectionStore>((set) => ({
-  connection: { mode: "offline", baseUrl: null },
-  relayToken: "",
-  checking: true,
-  setConnection: (connection, relayToken = "") => set({ connection, relayToken, checking: false }),
-}));
+/**
+ * Conexão — o store vive em `logic/connectionStore.ts` (evita ciclos com App).
+ * Reexport mantém a API antiga usada por telas e testes.
+ */
+export { useConnectionStore } from "../logic/connectionStore";
 
 /**
  * Fila offline persistente (prompt 3.1). O snapshot vive no AsyncStorage e é
@@ -121,11 +106,10 @@ export const deliveryQueue = new OfflineQueue(queueStorage);
  */
 const sessionFetch = createSessionFetch({
   fetchFn: fetch,
-  // Renovação e JWT só valem contra o Home Server (LAN/endereço salvo).
-  // Em modo nuvem, o relay usa X-Relay-Token e não recebe o token do app.
-  getBaseUrl: () => getConnectionTargets().lan?.baseUrl ?? null,
+  // Renovação e JWT só valem contra o Home Server ativo (LAN ou nuvem).
+  getBaseUrl: () => useConnectionStore.getState().connection.baseUrl ?? null,
   shouldAttachAuth: (url) => {
-    const server = getConnectionTargets().lan?.baseUrl;
+    const server = useConnectionStore.getState().connection.baseUrl;
     if (!server) return false;
     return url.startsWith(server.replace(/\/+$/, ""));
   },
@@ -193,6 +177,20 @@ export function syncQueueSessionOwner(): void {
  */
 export function persistOfflineQueue(): Promise<void> {
   return queuePersistence.persist();
+}
+
+/**
+ * Replay da fila offline fora de uma tela (usado pelo monitor de conexão do
+ * App): só roda com canal ativo e identidade conhecida; sem isso a fila fica
+ * intacta para o próximo tick.
+ */
+export async function flushPendingQueue(): Promise<void> {
+  if (useConnectionStore.getState().connection.mode === "offline") return;
+  const owner = currentQueueOwner();
+  if (!owner) return;
+  queuePersistence.setSessionOwner(owner);
+  queuePersistence.claimUnowned(owner);
+  await deliveryQueue.flush(makeTransport(), { owner });
 }
 
 /**
@@ -435,16 +433,7 @@ export function makeTransport() {
     const token = accessToken ?? "";
 
     if (item.kind === "location") {
-      if (connection.mode === "lan" && connection.baseUrl && token) {
-        await postDriverLocation(authorizedFetch, connection.baseUrl, token, {
-          latitude: Number(item.payload.latitude),
-          longitude: Number(item.payload.longitude),
-          accuracy: item.payload.accuracy as number | undefined,
-          speed: item.payload.speed as number | undefined,
-          bearing: item.payload.bearing as number | undefined,
-        });
-        return;
-      }
+      // Relay legado: só quando o build configura X-Relay-Token.
       if (connection.mode === "cloud" && connection.baseUrl && relayToken && driverId) {
         await postDriverLocationRelay(authorizedFetch, connection.baseUrl, relayToken, {
           driverId,
@@ -459,6 +448,17 @@ export function makeTransport() {
               recorded_at: (item.payload.recorded_at as string) ?? null,
             },
           ],
+        });
+        return;
+      }
+      // Home Server direto: LAN ou endpoint público (JWT do entregador).
+      if (connection.baseUrl && token) {
+        await postDriverLocation(authorizedFetch, connection.baseUrl, token, {
+          latitude: Number(item.payload.latitude),
+          longitude: Number(item.payload.longitude),
+          accuracy: item.payload.accuracy as number | undefined,
+          speed: item.payload.speed as number | undefined,
+          bearing: item.payload.bearing as number | undefined,
         });
         return;
       }
@@ -483,48 +483,52 @@ export function makeTransport() {
 
 export function LoginScreenWired() {
   const setSession = useSessionStore((s) => s.setSession);
-  const [initialServerUrl, setInitialServerUrl] = useState<string | null>(null);
-  // Estado real da conexão (LAN/nuvem/offline) — o login só exibe, não decide.
-  const connectionMode = useConnectionStore((s) =>
-    s.checking ? "checking" : s.connection.mode,
-  );
+  const connection = useConnectionStore((s) => s.connection);
+  const checking = useConnectionStore((s) => s.checking);
+  const reconnecting = useConnectionStore((s) => s.reconnecting);
 
-  useEffect(() => {
-    void getServerUrlStorage()
-      .get()
-      .then((stored) => setInitialServerUrl(normalizeServerUrl(stored ?? "") ?? "http://127.0.0.1:8000"));
+  /**
+   * Garante um canal ativo antes de autenticar. O entregador não configura
+   * endereço: o app sonda o endpoint público e, se o build tiver fallback LAN
+   * homologado, tenta a LAN. Sem resposta, o erro é explícito.
+   */
+  const ensureConnection = useCallback(async () => {
+    const current = useConnectionStore.getState().connection;
+    if (current.baseUrl) return current;
+    return refreshConnection();
   }, []);
 
   const doLogin = useCallback(
-    async (username: string, password: string, serverUrl: string) => {
-      const url = normalizeServerUrl(serverUrl);
-      if (!url) {
+    async (username: string, password: string) => {
+      let active = await ensureConnection();
+      if (!active.baseUrl) {
         throw new Error(
-          "Informe o servidor no formato http://IP_DO_SERVIDOR (Home Server, porta 80) ou http://10.0.2.2:8000 (emulador).",
+          "Home Server inacessível — verifique o Wi-Fi do depósito ou tente novamente.",
         );
       }
-      setConnectionConfig({ lanBaseUrl: url });
-      await getServerUrlStorage().set(url);
-      const targets = getConnectionTargets();
-      const resolved = await resolveConnection(targets, fetch);
-      useConnectionStore.getState().setConnection(resolved, targets.cloud?.relayToken ?? "");
-
-      const { connection } = useConnectionStore.getState();
-      if (!connection.baseUrl) throw new Error("Servidor inacessível — confira o endereço e a rede.");
 
       let result;
       try {
-        result = await operatorLogin(authorizedFetch, connection.baseUrl, username, password);
+        result = await operatorLogin(fetch, active.baseUrl, username, password);
       } catch (err) {
         const msg = err instanceof Error ? err.message : "";
         if (err instanceof Error && err.name === "PasswordChangeRequiredError") throw err;
-        if (/Network request failed|timed? ?out/i.test(msg)) {
-          throw new Error("Servidor inacessível — confira o endereço e a rede.");
-        }
-        if (/HTTP 40[01]/i.test(msg) || /credenciais|password|username/i.test(msg)) {
+
+        // Uma revalidação antes de culpar credenciais: o canal pode ter caído
+        // entre o boot e o toque em Entrar.
+        if (/Network request failed|timed? ?out|Failed to fetch/i.test(msg)) {
+          const retry = await refreshConnection();
+          if (!retry.baseUrl) {
+            throw new Error(
+              "Não foi possível falar com o Home Server. Verifique a rede e tente novamente.",
+            );
+          }
+          result = await operatorLogin(fetch, retry.baseUrl, username, password);
+        } else if (/HTTP 40[01]/i.test(msg) || /credenciais|password|username/i.test(msg)) {
           throw new Error("Usuário ou senha inválidos.");
+        } else {
+          throw err instanceof Error ? err : new Error("Falha no login.");
         }
-        throw err instanceof Error ? err : new Error("Falha no login.");
       }
 
       const access = result.access_token || result.token || "";
@@ -536,34 +540,28 @@ export function LoginScreenWired() {
       });
       return { access_token: access, refresh_token: result.refresh_token, driver_id: "" };
     },
-    [setSession]
+    [ensureConnection, setSession]
   );
 
   /**
    * Vinculação por QR Code (D2). O payload já chega validado pelo
-   * `PairingScreen`; aqui só resolvemos o servidor, trocamos o QR pela sessão
-   * DRIVER e publicamos no store — o mesmo caminho do login, sem senha.
+   * `PairingScreen`; aqui garantimos o canal, trocamos o QR pela sessão DRIVER
+   * e publicamos no store — o mesmo caminho do login, sem senha.
    */
   const doPairQr = useCallback(
-    async (payload: string, serverUrl: string) => {
-      const url = normalizeServerUrl(serverUrl);
-      if (!url) {
-        throw new Error("Informe o servidor antes de vincular o aparelho.");
+    async (payload: string) => {
+      const active = await ensureConnection();
+      if (!active.baseUrl) {
+        throw new Error(
+          "Home Server inacessível — não foi possível vincular o aparelho agora.",
+        );
       }
-      setConnectionConfig({ lanBaseUrl: url });
-      await getServerUrlStorage().set(url);
-      const targets = getConnectionTargets();
-      const resolved = await resolveConnection(targets, fetch);
-      useConnectionStore.getState().setConnection(resolved, targets.cloud?.relayToken ?? "");
-
-      const { connection } = useConnectionStore.getState();
-      if (!connection.baseUrl) throw new Error("Servidor inacessível — confira o endereço e a rede.");
 
       const installationId = await getInstallationId();
       const deviceName = Platform.OS === "android" ? "Android" : Platform.OS === "ios" ? "iOS" : "Device";
       const session = await consumeQrChallenge(
-        authorizedFetch,
-        connection.baseUrl,
+        fetch,
+        active.baseUrl,
         payload,
         deviceName,
         installationId,
@@ -577,18 +575,19 @@ export function LoginScreenWired() {
         mustChangePassword: Boolean(session.user?.must_change_password),
       });
     },
-    [setSession]
+    [ensureConnection, setSession]
   );
 
-  // A navegação reage ao store (accessToken); o onLogin é redundante aqui.
-  if (initialServerUrl === null) return null;
   return (
     <LoginScreen
       onLogin={() => undefined}
       doLogin={doLogin}
       doPairQr={doPairQr}
-      initialServerUrl={initialServerUrl}
-      connectionMode={connectionMode}
+      connectionMode={checking ? "checking" : connection.mode}
+      checking={checking}
+      reconnecting={reconnecting}
+      baseUrl={connection.baseUrl}
+      onRetryConnection={() => void refreshConnection()}
     />
   );
 }
