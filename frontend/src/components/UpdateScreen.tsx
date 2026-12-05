@@ -199,8 +199,16 @@ function UpdateReadyOverlay({
           {failed ? 'Não deu para reiniciar' : 'Atualização pronta'}
         </h2>
 
-        <div className="mt-3 flex items-center justify-center gap-2 text-sm text-muted-foreground">
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-sm text-muted-foreground">
           <BrandLogo size="sm" />
+          {state.currentVersion ? (
+            <>
+              <span>
+                Instalada <span className="font-medium text-foreground">v{state.currentVersion}</span>
+              </span>
+              <span aria-hidden="true">→</span>
+            </>
+          ) : null}
           <span>Nova versão</span>
           <span className="relative overflow-hidden rounded-full border border-border px-2.5 py-0.5">
             <span className="relative z-10 text-xs font-medium text-foreground">v{state.version}</span>

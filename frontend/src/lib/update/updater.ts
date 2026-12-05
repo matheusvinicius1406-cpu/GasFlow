@@ -26,12 +26,24 @@ export interface UpdateState {
   /** Percentual do download (0–100). */
   progress: number
   error: string | null
+  /** Versão instalada nesta máquina (identificação do cliente). */
+  currentVersion?: string | null
+  /** Canal de atualização em uso (`latest`, `beta`, …). */
+  channel?: string | null
+}
+
+/** Identidade da instalação, disponível mesmo sem haver atualização. */
+export interface UpdateInfo {
+  currentVersion: string | null
+  channel: string | null
 }
 
 export interface GasflowUpdaterApi {
   check: () => Promise<{ ok: boolean; state?: UpdateState; error?: string }>
   install: () => Promise<{ ok: boolean; error?: string }>
   getState: () => Promise<UpdateState>
+  /** Versão instalada + canal (canais `update:info`). */
+  info?: () => Promise<UpdateInfo>
   onStateChange: (cb: (state: UpdateState) => void) => () => void
 }
 
@@ -77,4 +89,34 @@ export function useUpdaterState(): UpdateState {
   }, [])
 
   return state
+}
+
+/**
+ * Identidade do cliente (versão instalada + canal). Devolve `null` fora do
+ * Electron ou quando o main ainda não registrou o canal — nunca inventa
+ * versão.
+ */
+export function useUpdateInfo(): UpdateInfo | null {
+  const [info, setInfo] = useState<UpdateInfo | null>(null)
+
+  useEffect(() => {
+    const api = window.gasflowUpdater
+    if (!api?.info) return
+
+    let mounted = true
+    api
+      .info()
+      .then((value) => {
+        if (mounted && value) setInfo(value)
+      })
+      .catch(() => {
+        /* sem canal ainda — segue sem identificação em vez de errar */
+      })
+
+    return () => {
+      mounted = false
+    }
+  }, [])
+
+  return info
 }
