@@ -20,6 +20,13 @@ export interface ResolvedConnection {
   baseUrl: string | null;
 }
 
+/** Um endpoint candidato já com o modo que ele representa. */
+export interface ConnectionCandidate {
+  baseUrl: string;
+  mode: Exclude<ConnectionMode, "offline">;
+  relayToken?: string;
+}
+
 const PROBE_TIMEOUT_MS = 3_000;
 
 async function probe(baseUrl: string, fetchFn: typeof fetch): Promise<boolean> {
@@ -50,4 +57,27 @@ export async function resolveConnection(
     return { mode: "cloud", baseUrl: targets.cloud.baseUrl };
   }
   return { mode: "offline", baseUrl: null };
+}
+
+/**
+ * Sonda todos os candidatos em paralelo e devolve o primeiro que responder
+ * `health` 200, respeitando a ordem de preferência da lista. O tempo total é
+ * limitado a um único timeout (não soma por candidato).
+ */
+export async function resolveCandidates(
+  candidates: ConnectionCandidate[],
+  fetchFn: typeof fetch,
+): Promise<ResolvedConnection> {
+  if (candidates.length === 0) return { mode: "offline", baseUrl: null };
+
+  const results = await Promise.all(
+    candidates.map(async (candidate) => ({
+      candidate,
+      ok: await probe(candidate.baseUrl, fetchFn),
+    })),
+  );
+
+  const winner = results.find((r) => r.ok);
+  if (!winner) return { mode: "offline", baseUrl: null };
+  return { mode: winner.candidate.mode, baseUrl: winner.candidate.baseUrl };
 }

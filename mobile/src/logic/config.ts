@@ -1,11 +1,9 @@
 /**
- * config — alvos de conexão do App do Entregador (F2.5).
+ * config — alvos de conexão (compatibilidade e overrides de teste).
  *
- * Defaults de dev; o desktop (QR/configurações) sobrescreve no boot via
- * setConnectionConfig. O relayToken é o segredo compartilhado do relay
- * (X-Relay-Token) — necessário para rastrear pela nuvem fora da LAN.
- *
- * Módulo puro com override injetável — testável via node --test.
+ * A configuração efetiva do app vive em `endpoints.ts` (fonte única) e o
+ * estado observável em `connectionStore.ts`. Este módulo permanece para os
+ * testes puros e para overrides pontuais, sem nenhum default de localhost.
  */
 
 import { APP_VERSION } from "../generated/version.ts";
@@ -16,14 +14,12 @@ export interface ConnectionConfig {
   relayToken: string;
 }
 
+/**
+ * Defaults neutros: nada de `10.0.2.2`/`127.0.0.1`. O boot resolve o endpoint
+ * público (e o fallback LAN, quando o build define) em `endpoints.ts`.
+ */
 export const DEFAULT_CONNECTION_CONFIG: ConnectionConfig = {
-  // Default EXCLUSIVO de emulador Android (10.0.2.2 = loopback do host,
-  // :8000 = backend direto). Em servidor real o operador digita a URL do
-  // Home Server na tela de login (http://IP_DO_SERVIDOR, porta 80 — o nginx
-  // expõe /auth/*, /driver/* e /ws; o backend :8000 NÃO é publicado).
-  // Essa URL fica persistida no Keystore (serverConfig.ts) e não é
-  // sobrescrita por atualização do app.
-  lanBaseUrl: "http://10.0.2.2:8000",
+  lanBaseUrl: "",
   cloudBaseUrl: "",
   relayToken: "",
 };
@@ -51,14 +47,11 @@ export function getConnectionTargets(): {
   };
 }
 
-/**
- * Versao atual do app.
- *
- * Fonte unica: `mobile/version.json`, sincronizada para
- * `src/generated/version.ts` por `npm run version:sync`. O Gradle le o mesmo
- * JSON no build, entao `versionName` exibido e `versionName` do APK nao
- * divergem. `setAppVersion` continua existindo apenas como override de teste.
- */
+/** Reseta overrides (usado entre testes). */
+export function resetConnectionConfig(): void {
+  current = { ...DEFAULT_CONNECTION_CONFIG };
+}
+
 let _appVersion: string = APP_VERSION.versionName;
 export function getCurrentAppVersion(): string {
   return _appVersion;

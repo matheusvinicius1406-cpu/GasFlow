@@ -121,16 +121,7 @@ export async function sendPosition(
   pos: GpsPosition,
 ): Promise<SendVia> {
   const { connection } = ctx;
-  if (connection.mode === "lan" && connection.baseUrl && ctx.token) {
-    await postDriverLocation(fetchFn, connection.baseUrl, ctx.token, {
-      latitude: pos.latitude,
-      longitude: pos.longitude,
-      accuracy: pos.accuracy,
-      speed: pos.speed,
-      bearing: pos.bearing,
-    });
-    return "lan";
-  }
+  // Relay legado: só quando existe X-Relay-Token configurado.
   if (connection.mode === "cloud" && connection.baseUrl && ctx.relayToken) {
     await postDriverLocationRelay(fetchFn, connection.baseUrl, ctx.relayToken, {
       driverId: ctx.driverId,
@@ -147,6 +138,17 @@ export async function sendPosition(
       ],
     });
     return "cloud";
+  }
+  // Home Server direto (LAN ou endpoint público com JWT do entregador).
+  if (connection.baseUrl && ctx.token) {
+    await postDriverLocation(fetchFn, connection.baseUrl, ctx.token, {
+      latitude: pos.latitude,
+      longitude: pos.longitude,
+      accuracy: pos.accuracy,
+      speed: pos.speed,
+      bearing: pos.bearing,
+    });
+    return connection.mode === "cloud" ? "cloud" : "lan";
   }
   return "queued";
 }

@@ -67,6 +67,14 @@ function readVersion() {
   ) {
     fail("minimumSupportedAndroid deve ser inteiro entre 21 e 50");
   }
+  if (
+    parsed.lanFallbackBaseUrl !== undefined &&
+    parsed.lanFallbackBaseUrl !== "" &&
+    (typeof parsed.lanFallbackBaseUrl !== "string" ||
+      !/^https?:\/\/[^\s]+$/i.test(parsed.lanFallbackBaseUrl))
+  ) {
+    fail("lanFallbackBaseUrl deve ser vazio ou uma URL http(s) valida");
+  }
   return parsed;
 }
 
@@ -83,6 +91,11 @@ export const APP_VERSION = {
   releaseChannel: ${JSON.stringify(version.releaseChannel)},
   minimumSupportedVersionCode: ${version.minimumSupportedVersionCode},
   minimumSupportedAndroid: ${version.minimumSupportedAndroid},
+  /**
+   * Fallback LAN opcional, definido no version.json do build. Vazio em builds
+   * de producao; usado apenas quando o endpoint publico estiver indisponivel.
+   */
+  lanFallbackBaseUrl: ${JSON.stringify(version.lanFallbackBaseUrl ?? "")},
 } as const;
 
 export type AppVersion = typeof APP_VERSION;
