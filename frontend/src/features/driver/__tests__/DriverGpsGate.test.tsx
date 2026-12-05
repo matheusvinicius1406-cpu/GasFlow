@@ -111,7 +111,11 @@ describe('DriverHomePage — gate GPS só em rota (B2)', () => {
     await renderWithDeliveries('EN_ROUTE')
 
     await waitFor(() => expect(watchPositionMock).toHaveBeenCalledTimes(1))
-    expect(screen.getByText(/Ativo/)).toBeInTheDocument()
+    // O selo "Ativo" depende do re-render disparado pelo callback do
+    // watchPosition. Asserir direto aqui passa quando a máquina está ociosa e
+    // falha sob a suíte completa (o render ainda não rodou). Esperar mantém a
+    // exigência intacta e remove o flake.
+    await waitFor(() => expect(screen.getByText(/Ativo/)).toBeInTheDocument())
   })
 
   it('com entrega ASSIGNED (a caminho): já considera rota ativa', async () => {

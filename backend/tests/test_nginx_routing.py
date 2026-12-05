@@ -226,7 +226,32 @@ def test_api_strip_only_in_generic_api_location(nginx_conf: str) -> None:
     for target in ("/api/v1/", "/api/driver/"):
         loc = next(loc for loc in locations if loc.modifier == "" and loc.target == target)
         assert not _REWRITE_RE.search(loc.body), f"{target} não pode fazer strip"
-        assert "proxy_pass http://backend:8000" in loc.body
+        assert "proxy_pass http://$gasflow_backend" in loc.body
+
+
+def test_upstream_is_resolved_at_request_time(nginx_conf: str) -> None:
+    """HS-502: o upstream não pode ser resolvido uma única vez no start.
+
+    Com `proxy_pass http://backend:8000` o nginx resolve o nome no boot e
+    mantém o IP. Quando o compose recria o `backend` (IP novo), o nginx segue
+    falando com o endereço morto e a borda devolve 502 com o backend saudável.
+    A correção é resolver via DNS do Docker (127.0.0.11) + variável, que faz o
+    nginx re-resolver a cada request.
+    """
+    locations = parse_locations(nginx_conf)
+    proxied = [loc for loc in locations if "proxy_pass" in loc.body]
+    assert proxied, "nenhum location de proxy encontrado"
+
+    assert "resolver 127.0.0.11 valid=10s ipv6=off;" in nginx_conf
+    assert "set $gasflow_backend backend:8000;" in nginx_conf
+
+    for loc in proxied:
+        assert "proxy_pass http://$gasflow_backend;" in loc.body, (
+            f"location {loc.target}: proxy_pass deve usar a variável re-resolvida"
+        )
+        assert "proxy_pass http://backend:8000" not in loc.body, (
+            f"location {loc.target}: upstream literal volta a fixar o IP no start"
+        )
 
 
 def test_upload_body_size_on_api_locations(nginx_conf: str) -> None:
