@@ -61,15 +61,20 @@ async function invoke(channel: string, ...args: unknown[]) {
   return handler({}, ...args);
 }
 
-test("registerUpdateIpc registra os 3 canais que o preload expõe", () => {
+test("registerUpdateIpc registra os canais que o preload expõe", () => {
   registerUpdateIpc();
-  assert.deepEqual([...handlers.keys()].sort(), ["update:check", "update:install", "update:state"]);
+  assert.deepEqual([...handlers.keys()].sort(), [
+    "update:check",
+    "update:info",
+    "update:install",
+    "update:state",
+  ]);
 });
 
 test("registerUpdateIpc é idempotente (segunda chamada não duplica nem lança)", () => {
   registerUpdateIpc();
   registerUpdateIpc();
-  assert.equal(handlers.size, 3);
+  assert.equal(handlers.size, 4);
 });
 
 test("update:state devolve o estado inicial completo", async () => {
@@ -78,6 +83,17 @@ test("update:state devolve o estado inicial completo", async () => {
   assert.equal(state.version, null);
   assert.equal(state.progress, 0);
   assert.equal(state.error, null);
+  // Identificação da instalação: o stub de electron não tem getVersion, então
+  // o contrato é `null` explícito — nunca uma versão inventada.
+  assert.equal(state.currentVersion, null);
+  assert.equal(typeof state.channel, "string");
+});
+
+test("update:info devolve versão instalada + canal sem exigir atualização", async () => {
+  const info = (await invoke("update:info")) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(info).sort(), ["channel", "currentVersion"]);
+  assert.equal(info.currentVersion, null);
+  assert.equal(typeof info.channel, "string");
 });
 
 test("update:check devolve { ok:true, state } quando o electron-updater responde", async () => {

@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.createUpdateState = createUpdateState;
+exports.getAppVersion = getAppVersion;
 exports.registerUpdateIpc = registerUpdateIpc;
 exports.setupAutoUpdate = setupAutoUpdate;
 const electron_1 = require("electron");
@@ -62,6 +63,33 @@ function createUpdateState(deps = {}) {
     }
     return { get, set, subscribe, wire };
 }
+/**
+ * Identidade da instalação: versão instalada + canal. Lido na hora, nunca
+ * cacheado no estado da máquina — o renderer exibe o que o processo é hoje.
+ *
+ * `app.getVersion` pode não existir em stub de teste (e `app` pode não existir
+ * fora do Electron): nada aqui lança.
+ */
+function currentChannel() {
+    try {
+        return electron_updater_1.autoUpdater.channel || "latest";
+    }
+    catch {
+        return "latest";
+    }
+}
+function getAppVersion() {
+    try {
+        const getVersion = electron_1.app.getVersion;
+        if (typeof getVersion !== "function")
+            return null;
+        const version = getVersion.call(electron_1.app);
+        return typeof version === "string" && version.length > 0 ? version : null;
+    }
+    catch {
+        return null;
+    }
+}
 const update = createUpdateState({ log: (level, scope, message) => (0, logger_1.logLine)(level, scope, message) });
 let ipcRegistered = false;
 let checkTimer = null;
@@ -101,7 +129,17 @@ function registerUpdateIpc() {
             return { ok: false, error: errorMessage(error) };
         }
     });
-    electron_1.ipcMain.handle("update:state", async () => update.get());
+    electron_1.ipcMain.handle("update:state", async () => ({
+        ...update.get(),
+        currentVersion: getAppVersion(),
+        channel: currentChannel(),
+    }));
+    // Identidade da instalação (versão instalada + canal). Independente de
+    // existir atualização: é o que permite à UI dizer o que está rodando.
+    electron_1.ipcMain.handle("update:info", async () => ({
+        currentVersion: getAppVersion(),
+        channel: currentChannel(),
+    }));
 }
 /**
  * Liga o auto-update. Só atua com app empacotado (dev não tem release).
