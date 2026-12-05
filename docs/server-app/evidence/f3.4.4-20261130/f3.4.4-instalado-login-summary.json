@@ -1,0 +1,118 @@
+{
+  "step": "login",
+  "renderer": {
+    "bridge_keys": [
+      "getStatus",
+      "getOverview",
+      "getDiagnostics",
+      "getConfig",
+      "setConfig",
+      "getAuthStatus",
+      "login",
+      "logout"
+    ],
+    "bridge_has_tokenish_key": false,
+    "local_storage": "{}",
+    "node_available": false
+  },
+  "before": {
+    "available": true,
+    "configured": false,
+    "source": "none"
+  },
+  "overview_before": {
+    "ok": false,
+    "status": 401,
+    "error": "HTTP 401",
+    "has_data": false,
+    "generated_at": null,
+    "backend_status": null,
+    "database_status": null,
+    "services": null,
+    "keys": []
+  },
+  "login": {
+    "ok": true,
+    "failure": null
+  },
+  "after": {
+    "available": true,
+    "configured": true,
+    "source": "safeStorage"
+  },
+  "password_field_cleared": true,
+  "ui_after_login": {
+    "url": "file:///C:/Users/mathe/AppData/Local/Programs/GasFlow%20Server/resources/app.asar/dist/renderer/index.html",
+    "title": "GasFlow Server",
+    "has_login_form": true,
+    "auth_badges": [
+      "Conectado",
+      "Disponível",
+      "Configurada",
+      "Sempre ativa",
+      "Etapa futura",
+      "Nenhuma",
+      "Cifrada pelo SO"
+    ],
+    "banners": [
+      "Credencial atualizada\nCredencial administrativa protegida pelo sistema operacional.",
+      "",
+      "Credencial atualizada\nCredencial administrativa protegida pelo sistema operacional.",
+      "Credencial atualizada",
+      "Credencial administrativa protegida pelo sistema operacional.",
+      "Onde a configuração é gravada\nA configuração fica em %APPDATA%/gasflow-server/server-config.json e é usada apenas por este aplicativo. A credencial administrativa, quando informada, é gravada cifrada em admin-credential.bin pelo safeStorage; o token nunca é exposto ao renderer nem ao server-config.json. A validação TLS permanece sempre ativa; confiar na CA interna do Caddy é uma etapa futura e não desliga a verificação de certificados.",
+      "",
+      "Onde a configuração é gravada\nA configuração fica em %APPDATA%/gasflow-server/server-config.json e é usada apenas por este aplicativo. A credencial administrativa, quando informada, é gravada cifrada em admin-credential.bin pelo safeStorage; o token nunca é exposto ao renderer nem ao server-config.json. A validação TLS permanece sempre ativa; confiar na CA interna do Caddy é uma etapa futura e não desliga a verificação de certificados.",
+      "Onde a configuração é gravada",
+      "A configuração fica em %APPDATA%/gasflow-server/server-config.json e é usada apenas por este aplicativo. A credencial administrativa, quando informada, é gravada cifrada em admin-credential.bin pelo safeStorage; o token nunca é exposto ao renderer nem ao server-config.json. A validação TLS permanece sempre ativa; confiar na CA interna do Caddy é uma etapa futura e não desliga a verificação de certificados."
+    ],
+    "buttons": [
+      "Dashboard",
+      "Infraestrutura",
+      "PostgreSQL",
+      "Backups",
+      "WhatsApp",
+      "Rede",
+      "Logs",
+      "Configurações",
+      "Salvar",
+      "Conectar",
+      "Remover credencial"
+    ],
+    "text_sample": "G\nGasFlow Server\nHOME SERVER\nVISÃO GERAL\nDashboard\nOPERAÇÃO\nInfraestrutura\nPostgreSQL\nBackups\nWhatsApp\nSISTEMA\nRede\nLogs\nConfigurações\nSomente leitura\nv0.1.0\nGasFlow Server\nElectron\nConfigurações\nConexão e política de segurança\nhttp://127.0.0.1:8088\nConectado\nAtualizado 12:46:52\nConfigurações\n\nEndereço do Home Server e política de segurança aplicada pelo processo principal.\n\nConexão com o Home Server\n\nO endereço alimenta o probe HTTP e a consulta da visão consolidada.\n\nEndereço do Home Server\nA validação TLS permanece sempre ativa. Endereços HTTP só são aceitos para loopback.\nSalvar\nCredencial administrativa\n\nLogin do backend existente. Os tokens ficam cifrados pelo safeStorage do sistema operacional e nunca chegam ao renderer.\n\nCredencial atualizada\nCredencial administrativa protegida pelo sistema operacional.\nArmazenamento seguro\nDisponível\nCredencial\nConfigurada\nOrigem\nCofre do sistema operacional\nUsuário administrativo\nO mesmo usuário do backend. A senha é usada uma única vez para obter os tokens.\nSenha\nConectar\nRemover credencial\nSegurança\n\nPolítica fixa do processo principal — não configurável pela interface.\n\nValidação TLS\nSempre ativa\nConfiar na CA interna do Caddy\nEtapa futura\nArmazenamento de credenciais no renderer\nNenhuma\nCredencial administrativa\nCifrada pelo SO\nOnde a configuração é gravada\nA configuração fica em %APPDATA%/gasflow-server/server-config.json e é usada apenas por este aplicativo. A credencial administrativa, quando informada, é gravada cifrada em admin-credential.bin pelo safeStorage; o token nunca é exposto ao renderer nem ao server-config.json."
+  },
+  "overview_after": {
+    "ok": true,
+    "status": 200,
+    "error": null,
+    "has_data": true,
+    "generated_at": "2026-11-30T15:46:59.899231Z",
+    "backend_status": "healthy",
+    "database_status": "healthy",
+    "services": 4,
+    "keys": [
+      "backend",
+      "backups",
+      "containers",
+      "database",
+      "generated_at",
+      "logs",
+      "monitoring",
+      "network",
+      "services",
+      "settings",
+      "whatsapp"
+    ]
+  },
+  "dashboard": {
+    "connected": true,
+    "operational": true,
+    "unauthorized": false,
+    "text_sample": "G\nGasFlow Server\nHOME SERVER\nVISÃO GERAL\nDashboard\nOPERAÇÃO\nInfraestrutura\nPostgreSQL\nBackups\nWhatsApp\nSISTEMA\nRede\nLogs\nConfigurações\nSomente leitura\nv0.1.0\nGasFlow Server\nElectron\nVisão geral\nEstado consolidado do Home Server\nhttp://127.0.0.1:8088\nConectado\nAtualizado 12:46:57\nOPERAÇÃO\nSaúde do Home Server\n\nLeitura contínua do backend e da visão consolidada. Esta aplicação não altera o ambiente do servidor.\n\nÚltima leitura 12:46:57\n·\nAtualização automática a cada 30 s\n·\n4 serviços observados\nESTADO DO SERVIDOR\nOperacional\n\nBackend, banco de dados e serviços monitorados responderam dentro do esperado.\n\nUPTIME DO BACKEND\n1d 0h\ndesde o último start\nLATÊNCIA /READY\n78 ms\nida e volta\nREADINESS\nPronto\nstatus de /ready\nGET /health · GET /ready\nserviço gasflow-backend\nBACKEND\nOperacional\nHTTP 200 · resposta de GET /health\nPOSTGRESQL\nOperacional\nchecks.database · OK\nWHATSAPP\nOperacional\nchecks.whatsapp · OK\nUPTIME\n1d 0h\nProcesso do backend, medido pelo servidor\nServiços monitorados\n\nCada linha vem de GET /health ou de um item de checks em GET /ready.\n\n4\nBackend\nHTTP 200\nOperacional\nPostgreSQL\nOK\nOperacional\nRedis\nOK\nOperacional\nServiço WhatsApp\nOK\nOperacional\nContainers: O socket Docker não é exposto ao backend; o healthcheck por container não está disponível.\nLatência da sondagem\n\nMedições reais desta sessão, uma por ciclo de atualização.\n\n2 leituras\n12:46:52\n12:46:57\nMÍNIMA\n78 ms\nMÉDIA\n107 ms\nMÁXIMA\n135 ms\nRecursos do servidor (WSL2)\n\nCPU, memória e disco medidos pelo node-exporter no WSL2 do Home Server. Não representam o hardware Windows.\n\nCPU\n1.4%\nprometheus/node-exporter · 12:46:56 · 3 núcleos\nMemória\n23.6%\nprometheus/node-exporter · 12:46:56 · 1.4 GB de 5.8 GB\nArmazenamento\n6.5%\nprometheus/node-exporter · 12:46:56 · 941 GB livres · /dev/sdd\nBanco de dados\nDisponibilidade\nOperacional\nMotor\npostgresql\nLatência\n1.4 ms\nÚltimo backup\n—\nBackups\n\nNenhum backup registrado · Nenhum metadado de backup (status.json) encontrado no diretório monitorado.\n\nNenhum backup registrado\nNenhum metadado de backup (status.json) encontrado no diretório monitorado.\nRede e acesso remoto\nRede local\nOK\nCaddy\nDesconhecido\nA API administrativa do Caddy não é acessível pela rede interna do ba"
+  },
+  "credential_file": {
+    "exists": true,
+    "bytes": 508,
+    "contains_plaintext_marker": false
+  }
+}

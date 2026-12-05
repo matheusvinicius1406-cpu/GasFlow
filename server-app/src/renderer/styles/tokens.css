@@ -1,0 +1,146 @@
+/**
+ * GASFLOW OBSIDIAN — tokens do sistema visual.
+ *
+ * Fonte única de verdade para cor, tipografia, espaço, raio, controle,
+ * elevação e movimento. Nenhum componente deve declarar valor literal
+ * quando existe token equivalente.
+ */
+:root {
+  color-scheme: dark;
+
+  /* ---------------------------------------------------------- Superfícies */
+  --obsidian: #08090b;
+  --bg: var(--obsidian);
+  --bg-subtle: #101216;
+  --surface: #171a20;
+  --surface-raised: #1d222a;
+  --surface-hover: #242a34;
+  --surface-glass: rgba(23, 26, 32, 0.72);
+  --surface-glass-strong: rgba(29, 34, 42, 0.88);
+
+  /* --------------------------------------------------------------- Bordas */
+  --border: rgba(255, 255, 255, 0.075);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --border-hairline: rgba(255, 255, 255, 0.05);
+  --border-glow: rgba(255, 120, 31, 0.32);
+
+  /* --------------------------------------------------------------- Texto */
+  --text: #f5f6f8;
+  --text-muted: #9299a5;
+  --text-faint: #79818d;
+  --text-on-accent: #1a0c00;
+
+  /* -------------------------------------------------------------- Marca */
+  --accent: #ff781f;
+  --accent-bright: #ff9a4a;
+  --accent-soft: rgba(255, 120, 31, 0.13);
+  --accent-border: rgba(255, 120, 31, 0.34);
+
+  /* ---------------------------------------------------------- Semântica */
+  --success: #32d583;
+  --success-soft: rgba(50, 213, 131, 0.12);
+  --success-border: rgba(50, 213, 131, 0.3);
+  --warning: #f5b942;
+  --warning-soft: rgba(245, 185, 66, 0.12);
+  --warning-border: rgba(245, 185, 66, 0.3);
+  --danger: #ff5263;
+  --danger-soft: rgba(255, 82, 99, 0.12);
+  --danger-border: rgba(255, 82, 99, 0.32);
+  --info: #69a9ff;
+  --info-soft: rgba(105, 169, 255, 0.12);
+  --info-border: rgba(105, 169, 255, 0.3);
+  --unknown: #8a919c;
+  --unknown-soft: rgba(138, 145, 156, 0.12);
+  --unknown-border: rgba(138, 145, 156, 0.26);
+
+  /* ------------------------------------------- Séries de gráfico (F3.3) */
+  --chart-series-1: #ff781f;
+  --chart-series-2: #69a9ff;
+  --chart-series-3: #32d583;
+  --chart-series-4: #f5b942;
+  --chart-series-5: #b58cff;
+  --chart-series-6: #ff5263;
+  --chart-grid: rgba(255, 255, 255, 0.06);
+  --chart-axis: rgba(255, 255, 255, 0.18);
+  --chart-tooltip-bg: rgba(29, 34, 42, 0.96);
+  --chart-tooltip-border: rgba(255, 255, 255, 0.14);
+  --chart-area-opacity: 0.16;
+  --chart-height-sm: 96px;
+  --chart-height-md: 180px;
+  --chart-height-lg: 260px;
+
+  /* ----------------------------------------------------------- Tipografia */
+  --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  --font-display: 'Segoe UI Variable Display', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'Cascadia Mono', 'Cascadia Code', Consolas, ui-monospace, 'Courier New', monospace;
+
+  --text-2xs: 11px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 15px;
+  --text-lg: 18px;
+  --text-xl: 24px;
+  --text-2xl: 30px;
+
+  --leading-tight: 1.2;
+  --leading-snug: 1.35;
+  --leading-normal: 1.55;
+
+  --weight-normal: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  --tracking-tight: -0.02em;
+  --tracking-caps: 0.08em;
+
+  /* ------------------------------------------------------------ Espaçamento */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  /* ------------------------------------------------------------------ Raios */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --radius-pill: 999px;
+
+  /* -------------------------------------------------------------- Controles */
+  --control-sm: 28px;
+  --control: 34px;
+  --control-lg: 40px;
+
+  /* ----------------------------------------------------------------- Layout */
+  --sidebar-width: 248px;
+  --topbar-height: 64px;
+  --content-max: 1520px;
+  --card-padding: 18px;
+  --grid-gap: 16px;
+  --page-gap: 20px;
+
+  /* --------------------------------------------------------------- Elevação */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 10px 30px rgba(0, 0, 0, 0.38);
+  --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.48);
+  --inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+
+  /* --------------------------------------------------------------- Movimento */
+  --duration-fast: 120ms;
+  --duration: 180ms;
+  --duration-slow: 260ms;
+  --ease: cubic-bezier(0.2, 0.7, 0.3, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* -------------------------------------------------------------- Foco */
+  --focus-color: var(--accent-bright);
+  --focus-width: 2px;
+  --focus-offset: 2px;
+}

@@ -1,0 +1,32 @@
+### INSTALACAO
+dir: %LOCALAPPDATA%\Programs\GasFlow Server
+-rwxr-xr-x 1 marcos gas 197121 246310400 Nov 30 12:32 /c/Users/mathe/AppData/Local/Programs/GasFlow Server/GasFlow Server.exe
+-rw-r--r-- 1 marcos gas 197121  32965000 Nov 30 12:32 /c/Users/mathe/AppData/Local/Programs/GasFlow Server/resources/app.asar
+-rwxr-xr-x 1 marcos gas 197121    171339 Nov 30 12:32 /c/Users/mathe/AppData/Local/Programs/GasFlow Server/Uninstall GasFlow Server.exe
+### HASHES INSTALADOS
+7b3d5e6aa12b6c42d05d5cafb9b00ffcfcba801a6bbc629aa14871604b511df2 */c/Users/mathe/AppData/Local/Programs/GasFlow Server/GasFlow Server.exe
+f9ecb35b60acd8e2930dfc0c83f3442482befb23b9f3281e7df3e991dc8e9073 */c/Users/mathe/AppData/Local/Programs/GasFlow Server/resources/app.asar
+### ATALHOS
+-rwxr-xr-x 1 marcos gas 197121 2527 Nov 30 12:35 /c/Users/mathe/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/GasFlow Server.lnk
+-rwxr-xr-x 1 marcos gas 197121 2525 Nov 30 12:35 /c/Users/mathe/OneDrive/Desktop/GasFlow Server.lnk
+### REGISTRO
+DisplayName=GasFlow Server 0.1.0
+DisplayVersion=0.1.0
+Publisher=GasFlow
+UninstallString="C:\Users\mathe\AppData\Local\Programs\GasFlow Server\Uninstall GasFlow Server.exe" /currentuser
+DisplayIcon=C:\Users\mathe\AppData\Local\Programs\GasFlow Server\GasFlow Server.exe,0
+### METADADOS EXE
+ProductName=GasFlow Server
+FileDescription=GasFlow Server
+FileVersion=0.1.0
+ProductVersion=0.1.0.0
+CompanyName=GasFlow
+OriginalFilename=
+### ASSINATURA
+exe=NotSigned
+setup=NotSigned
+### DADOS DO USUARIO
+{
+  "baseUrl": "http://127.0.0.1:8088"
+}135787efc34cca2b4c600f56c959c2889463f2a9ed7c1e9b30f0fa9f6735824d */c/Users/mathe/AppData/Roaming/gasflow-server/server-config.json
+admin-credential.bin ausente (logout)

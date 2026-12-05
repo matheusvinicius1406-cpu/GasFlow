@@ -1,0 +1,3 @@
+HEAD=0c69834775ad942e0f820f74a31c339481e7e840
+BRANCH=feat/f8-home-server-ui
+REPO=C:/Users/mathe/OneDrive/Desktop/automação zap/GasFlow-f8

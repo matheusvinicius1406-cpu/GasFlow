@@ -1,0 +1,39 @@
+{
+  "step": "logged-out",
+  "renderer": {
+    "bridge_keys": [
+      "getStatus",
+      "getOverview",
+      "getDiagnostics",
+      "getConfig",
+      "setConfig",
+      "getAuthStatus",
+      "login",
+      "logout"
+    ],
+    "bridge_has_tokenish_key": false,
+    "local_storage": "{}",
+    "node_available": false
+  },
+  "auth_logged_out": {
+    "available": true,
+    "configured": false,
+    "source": "none"
+  },
+  "scrolled": 827,
+  "overview_logged_out": {
+    "ok": false,
+    "status": 401,
+    "error": "HTTP 401",
+    "has_data": false,
+    "generated_at": null,
+    "backend_status": null,
+    "database_status": null,
+    "services": null,
+    "keys": []
+  },
+  "dashboard_logged_out": {
+    "unauthorized": true,
+    "text_sample": "G\nGasFlow Server\nHOME SERVER\nVISÃO GERAL\nDashboard\nOPERAÇÃO\nInfraestrutura\nPostgreSQL\nBackups\nWhatsApp\nSISTEMA\nRede\nLogs\nConfigurações\nSomente leitura\nv0.1.0\nGasFlow Server\nElectron\nVisão geral\nEstado consolidado do Home Server\nhttp://127.0.0.1:8088\nConectado\nAtualizado 12:40:26\nOPERAÇÃO\nSaúde do Home Server\n\nLeitura contínua do backend e da visão consolidada. Esta aplicação não altera o ambiente do servidor.\n\nÚltima leitura 12:40:26\n·\nAtualização automática a cada 30 s\n·\n4 serviços observados\nESTADO DO SERVIDOR\nOperacional\n\nBackend, banco de dados e serviços monitorados responderam dentro do esperado.\n\nUPTIME DO BACKEND\n23h 54m\ndesde o último start\nLATÊNCIA /READY\n44 ms\nida e volta\nREADINESS\nPronto\nstatus de /ready\nGET /health · GET /ready\nserviço gasflow-backend\nBACKEND\nOperacional\nHTTP 200 · resposta de GET /health\nPOSTGRESQL\nOperacional\nchecks.database · OK\nWHATSAPP\nOperacional\nchecks.whatsapp · OK\nUPTIME\n23h 54m\nProcesso do backend, medido pelo servidor\nServiços monitorados\n\nCada linha vem de GET /health ou de um item de checks em GET /ready.\n\n4\nBackend\nHTTP 200\nOperacional\nPostgreSQL\nOK\nOperacional\nRedis\nOK\nOperacional\nServiço WhatsApp\nOK\nOperacional\nLatência da sondagem\n\nMedições reais desta sessão, uma por ciclo de atualização.\n\n2 leituras\n12:40:22\n12:40:26\nMÍNIMA\n44 ms\nMÉDIA\n80 ms\nMÁXIMA\n116 ms\nRecursos do servidor (WSL2)\n\nCPU, memória e disco medidos pelo node-exporter no WSL2 do Home Server. Não representam o hardware Windows.\n\nNão disponível\nA visão consolidada exige credencial administrativa (HTTP 401).\nVisão consolidada\n\nAlertas, destinos de backup e rede depe"
+  }
+}
