@@ -92,6 +92,20 @@ services:
       # sem auth se METRICS_PUBLIC=true — em produção deve ficar false e o
       # Prometheus autentica via Bearer/MARCOS_GAS_API_KEY (ver secrets).
       - METRICS_PUBLIC=${METRICS_PUBLIC:-false}
+      # ── IA (LLM) ──────────────────────────────────────────────
+      # Sem estas linhas o `--env-file` alimenta só a interpolação do
+      # Compose: o container nunca recebe AI_PROVIDER/OLLAMA_* e o backend
+      # cai no default mock — a IA fica desligada em produção sem aviso.
+      # Política de custo US$ 0,00: apenas mock/ollama (locais e gratuitos).
+      # Credenciais de provedores pagos NÃO são propagadas de propósito.
+      - AI_PROVIDER=${AI_PROVIDER:-mock}
+      - AI_ENABLED=${AI_ENABLED:-true}
+      - AI_TIMEOUT_SECONDS=${AI_TIMEOUT_SECONDS:-60}
+      - AI_MAX_TOKENS=${AI_MAX_TOKENS:-2048}
+      - AI_TEMPERATURE=${AI_TEMPERATURE:-0.3}
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-llama3.2}
+      - OLLAMA_THINK=${OLLAMA_THINK:-false}
     # Migrations são executadas pelo pg_deploy_gate.py somente após backup
     # verificado em filesystem off-host. O boot da API nunca migra implicitamente.
     command: >

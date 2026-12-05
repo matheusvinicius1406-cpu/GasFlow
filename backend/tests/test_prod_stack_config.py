@@ -104,6 +104,47 @@ def test_env_example_metrics_and_passwords_defaults() -> None:
 # ── O2: métricas autenticadas na origem e bloqueadas na borda ───────
 
 
+# ── IA: a configuração chega ao container do backend ───────────────
+
+
+def test_backend_receives_ai_configuration() -> None:
+    """Regressão: `--env-file` interpola o Compose, não popula o container.
+
+    Sem o `environment:` explícito o backend cai no default `mock` e a IA
+    fica desligada em produção sem nenhum aviso (defeito reportado: `.env.lab`
+    tinha configuração de IA que nunca chegava ao processo).
+    """
+    backend = _service_block(_read(COMPOSE), "backend")
+    for var in (
+        "AI_PROVIDER",
+        "AI_ENABLED",
+        "AI_TIMEOUT_SECONDS",
+        "AI_MAX_TOKENS",
+        "AI_TEMPERATURE",
+        "OLLAMA_BASE_URL",
+        "OLLAMA_MODEL",
+        "OLLAMA_THINK",
+    ):
+        assert f"- {var}=${{{var}" in backend, f"backend não recebe {var} via environment do Compose"
+
+
+def test_env_example_declares_ai_configuration() -> None:
+    env = _env_vars(_read(ENV_EXAMPLE))
+    for var in ("AI_PROVIDER", "AI_ENABLED", "OLLAMA_BASE_URL", "OLLAMA_MODEL", "OLLAMA_THINK"):
+        assert var in env, f"{var} ausente no .env.production.example"
+
+
+def test_compose_does_not_wire_paid_ai_providers() -> None:
+    """Política de custo US$ 0,00: nada de provedor potencialmente pago.
+
+    OpenAI e Hugging Face continuam implementados no backend, mas sem
+    credencial no container a rota fica fail-closed (AI_PROVIDER=mock/ollama).
+    """
+    compose = _read(COMPOSE)
+    assert "OPENAI_API_KEY" not in compose, "credencial de provedor pago não pode ser propagada"
+    assert "HF_TOKEN" not in compose, "credencial de provedor pago não pode ser propagada"
+
+
 def test_compose_wires_metrics_secret() -> None:
     compose = _read(COMPOSE)
     secrets = compose[compose.index("\nsecrets:") :]
