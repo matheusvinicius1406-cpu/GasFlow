@@ -46,6 +46,7 @@ MOBILE_SRC = REPO_ROOT / "mobile" / "src"
 API_TS = MOBILE_SRC / "logic" / "api.ts"
 UPDATE_TS = MOBILE_SRC / "logic" / "mobileUpdate.ts"
 LOGIN_SCREEN = MOBILE_SRC / "screens" / "LoginScreen.tsx"
+ENDPOINTS_TS = MOBILE_SRC / "logic" / "endpoints.ts"
 PUBLIC_TRACKING = REPO_ROOT / "backend" / "app" / "presentation" / "api" / "public_tracking.py"
 DELIVERY_MODEL = REPO_ROOT / "backend" / "app" / "infrastructure" / "repositories" / "delivery_persistence_model.py"
 DELIVERY_DOC = REPO_ROOT / "docs" / "delivery" / "PENDENCIAS_BLOQUEANTES.md"
@@ -242,12 +243,18 @@ def test_home_server_url_guidance_is_documented() -> None:
     status = _read(STATUS_DOC)
     assert "http://<ip>" in demo and "sem `:8000`" in demo, "demo precisa ensinar a URL do Home Server (porta 80)"
     assert "8000" in status, "status precisa registrar a incompatibilidade de :8000 com o Home Server"
-    # Frente MOBILE-P0: placeholder e hint do app apontam para a porta 80 do
-    # Home Server; `:8000` só aparece como orientação de emulador.
+    # Nova politica (v1.2.3): o entregador NAO digita endereco. O endpoint
+    # publico e o fallback LAN homologado vivem em mobile/src/logic/endpoints.ts;
+    # a tela de login nao expoe campo/placeholder de servidor.
     login = _read(LOGIN_SCREEN)
-    assert "http://IP_DO_SERVIDOR" in login, "placeholder do login deve orientar a URL do Home Server (porta 80)"
-    assert "http://ip:8000" not in login, "placeholder :8000 induz o operador a publicar o backend direto"
-    assert "10.0.2.2:8000" in login, "orientação de emulador (10.0.2.2) deve seguir documentada no app"
+    assert "initialServerUrl" not in login, "login voltou a pedir servidor ao entregador"
+    assert "IP_DO_SERVIDOR" not in login, "placeholder antigo de servidor nao deve voltar"
+    assert "10.0.2.2:8000" not in login, "emulador nao e mais configuracao do app"
+
+    endpoints = _read(ENDPOINTS_TS)
+    assert "https://gasflow-server.shares.zrok.io" in endpoints, "endpoint publico oficial ausente"
+    assert "getConnectionCandidates" in endpoints, "resolucao automatica de conexao ausente"
+    assert "lanFallbackBaseUrl" in endpoints, "fallback LAN deixou de ser opcional por build"
 
 
 # ── Lacunas de contrato conhecidas (documentadas, não corrigidas) ──
