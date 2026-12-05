@@ -54,8 +54,8 @@ docker compose -p gasflow-hs-lab -f docker-compose.prod.yml -f docker-compose.ho
 | `grafana` | dashboards (provisioning as code) |
 
 **Fora do perfil:** IA local (Ollama) e OSRM **não** são serviços deste compose
-e não são dependência de nada. O overlay não os adiciona; o laboratório usa
-`AI_PROVIDER=mock`.
+e não são dependência de nada. O Ollama foi removido da operação; o laboratório
+usa `AI_PROVIDER=multi` (custo zero, fail-closed quando não há provedor).
 
 ## 4. Limites de recursos (overlay Home Server)
 
@@ -245,6 +245,18 @@ Critérios de aceite do laboratório:
   boot lento do HDD.
 - **Shutdown**: `stop_grace_period` explícito (Postgres 60s) para não matar
   checkpoint em disco lento.
+- **Banco sem superusuário no runtime**: o backend conecta como
+  `gasflow_runtime` (`NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`), dono das
+  tabelas/sequências de `public`; roda `alembic upgrade head` no boot com esse
+  role. O usuário bootstrap `gasflow_lab` permanece superusuário **apenas**
+  para manutenção (o PostgreSQL 16 recusa remover SUPERUSER do bootstrap).
+  Credenciais em `.env.lab` (`POSTGRES_RUNTIME_*`) e a senha administrativa
+  em `/etc/gasflow/pg-admin.env` (600).
+- **Backup externo com identidade**: a réplica no SSD só é gravada se o
+  marcador `.gasflow-ssd-id` bater com `/etc/gasflow/ssd-id`; ausência do SSD
+  é registrada em prioridade `err` no journal e não interrompe o backup local.
+- **WhatsApp**: sessão pareada é retomada automaticamente por
+  `gasflow-whatsapp-keepalive.timer` (boot + 10 min); `WA_SEND_MODE=dry-run`.
 
 ## 10. Riscos restantes (para o integrador)
 
@@ -278,6 +290,27 @@ Critérios de aceite do laboratório:
 9. **Postgres com 640 MB**: consultas muito pesadas/paralelas podem ser
    OOM-killed (restart automático; banco transacional recupera). É o preço de
    caber em 12 GB divididos com o Windows — monitorar no piloto.
-10. **Backup off-host** e **domínio/URL fixa** seguem pendentes de decisão
-   humana (OPS-01C/01D).
+10. **Backup off-host**: resolvido em laboratório com SSD USB (NTFS, letra
+   `Z:`) + réplica secundária em `C:\GasFlowBackups`. Pendente apenas a
+   **cópia cifrada da chave** para fora da máquina (exige senha do dono —
+   `gasflow-backup-key-export.sh`) e a decisão sobre domínio/URL fixa
+   (OPS-01D).
 11. **PDF/impressão, relay e desktop** não foram tocados nesta fase.
+
+## 11. Operação contínua (esta rodada)
+
+- **SSD externo**: formatado em NTFS (`GASFLOW-BACKUP`, 112 GB), montado em
+  `/mnt/z`. `prepare-ssd-backup.sh` cria a identidade e as pastas;
+  `backup-lab.sh` grava `daily/weekly` cifrados e valida o hash na cópia.
+  Se o WSL subir antes do USB, o próprio backup tenta montar o `drvfs`.
+- **Retenção**: `prune` corrigido (a guarda comparava `total-keep` e travava a
+  limpeza); agora mantém exatamente `DAILY_KEEP=7` / `WEEKLY_KEEP=4` e só
+  apaga arquivo com hash conferido.
+- **Chave de recuperação**: `gasflow-backup-key-export.sh` grava
+  `Z:\GasFlowRecovery\backup.key.gpg` (AES-256, S2K SHA-512) e valida a
+  decifragem na hora; a senha nunca é gravada no servidor.
+- **WhatsApp**: `gasflow-whatsapp-keepalive.{service,timer}` retoma a sessão
+  após boot/restart sem novo QR (credenciais Baileys persistidas no volume).
+- **Rede**: o IP da LAN é dinâmico; `GASFLOW_LAN_IP` é reavaliado no boot.
+  Perfil de rede "Pública" no Windows bloqueia a porta 443 — manter a rede da
+  empresa como "Privada".

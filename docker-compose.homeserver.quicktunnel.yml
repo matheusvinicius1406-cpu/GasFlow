@@ -5,7 +5,7 @@
 # autorizado; NUNCA sobe junto do `up -d` padrão:
 #
 #   docker compose \
-#     -p gasflow-hs-lab \
+#     -p gasflow-m2-lab \
 #     -f docker-compose.prod.yml \
 #     -f docker-compose.homeserver.yml \
 #     -f docker-compose.homeserver.lab.yml \
@@ -53,7 +53,7 @@ services:
       # Somente leitura, e somente a árvore de PKI: o cloudflared enxerga o
       # certificado raiz e nada mais. A chave privada da CA continua no
       # volume do Caddy (gasflow-m2-lab_caddy_data, criado pelo overlay LAN).
-      - gasflow-m2-lab_caddy_data:/caddy-data:ro
+      - caddy_data:/caddy-data:ro
     # Resolver público elimina dependência do stub DNS do WSL2
     dns:
       - 1.1.1.1
@@ -80,19 +80,24 @@ services:
           memory: 128M
           cpus: "0.5"
 
-# O volume `gasflow-m2-lab_caddy_data` é declarado no docker-compose.homeserver.lan.yml
-# com project name `gasflow-m2-lab` e compartilhado aqui como external.
+# O volume `caddy_data` pertence ao projeto `gasflow-m2-lab`; declarado aqui
+# com o mesmo nome para o overlay funcionar mesmo se aplicado isoladamente.
 
 volumes:
-  gasflow-m2-lab_caddy_data:
-    external: true
+  # Mesmo projeto do restante da pilha: resolve para gasflow-m2-lab_caddy_data,
+  # o volume já usado pelo Caddy. Não cria uma CA paralela.
+  caddy_data:
+    driver: local
 
 networks:
   # Rede de borda (já existe como gasflow-m2-lab_edge, criada pelo overlay LAN)
   edge:
     external: true
     name: gasflow-m2-lab_edge
-  # Rede de saída exclusiva do túnel (já existe como gasflow-hs-lab_tunnel_egress)
+  # Rede de saída exclusiva do túnel. Definida aqui (não external) para ser
+  # criada sob o mesmo projeto gasflow-m2-lab, em vez de um projeto separado.
   tunnel_egress:
-    external: true
-    name: gasflow-hs-lab_tunnel_egress
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.31.0.0/24
