@@ -1,0 +1,79 @@
+{
+  "step": "session",
+  "renderer": {
+    "bridge_keys": [
+      "getStatus",
+      "getOverview",
+      "getDiagnostics",
+      "getConfig",
+      "setConfig",
+      "getAuthStatus",
+      "login",
+      "logout"
+    ],
+    "bridge_has_tokenish_key": false,
+    "local_storage": "{}",
+    "node_available": false
+  },
+  "persisted_auth": {
+    "available": true,
+    "configured": true,
+    "source": "safeStorage"
+  },
+  "persisted_overview": {
+    "ok": true,
+    "status": 200,
+    "error": null,
+    "has_data": true,
+    "generated_at": "2026-11-30T15:47:20.684822Z",
+    "backend_status": "healthy",
+    "database_status": "healthy",
+    "services": 4,
+    "keys": [
+      "backend",
+      "backups",
+      "containers",
+      "database",
+      "generated_at",
+      "logs",
+      "monitoring",
+      "network",
+      "services",
+      "settings",
+      "whatsapp"
+    ]
+  },
+  "dashboard_persisted": {
+    "connected": true,
+    "operational": true,
+    "unauthorized": false,
+    "text_sample": "G\nGasFlow Server\nHOME SERVER\nVISÃO GERAL\nDashboard\nOPERAÇÃO\nInfraestrutura\nPostgreSQL\nBackups\nWhatsApp\nSISTEMA\nRede\nLogs\nConfigurações\nSomente leitura\nv0.1.0\nGasFlow Server\nElectron\nVisão geral\nEstado consolidado do Home Server\nhttp://127.0.0.1:8088\nConectado\nAtualizado 12:47:17\nOPERAÇÃO\nSaúde do Home Server\n\nLeitura contínua do backend e da visão consolidada. Esta aplicação não altera o ambiente do servidor.\n\nÚltima leitura 12:47:17\n·\nAtualização automática a cada 30 s\n·\n4 serviços observados\nESTADO DO SERVIDOR\nOperacional\n\nBackend, banco de dados e serviços monitorados responderam dentro do esperado.\n\nUPTIME DO BACKEND\n1d 0h\ndesde o último start\nLATÊNCIA /READY\n196 ms\nida e volta\nREADINESS\nPronto\nstatus de /ready\nGET /health · GET /ready\nserviço gasflow-backend\nBACKEND\nOperacional\nHTTP 200 · resposta de GET /health\nPOSTGRESQL\nOperacional\nchecks.database · OK\nWHATSAPP\nOperacional\nchecks.whatsapp · OK\nUPTIME\n1d 0h\nProcesso do backend, medido pelo servidor\nServiços monitorados\n\nCada linha vem de GET /health ou de um item de checks em GET /ready.\n\n4\nBackend\nHTTP 200\nOperacional\nPostgreSQL\nOK\nOperacional\nRedis\nOK\nOperacional\nServiço WhatsApp\nOK\nOperacional\nContainers: O socket Docker não é exposto ao backend; o healthcheck por container não está disponível.\nLatência da sondagem\n\nMedições reais desta sessão, uma por ciclo de atualização.\n\n1 leitura\nAmostra insuficiente\nA primeira medição real foi registrada. A série começa a ser desenhada na segunda leitura (30 s).\nRecursos do servidor (WSL2)\n\nCPU, memória e disco medidos pelo node-exporter no WSL2 do Home Server. Não representam o hardware Windows.\n\nCPU\n-1.9%\nprometheus/node-exporter · 12:47:17 · 3 núcleos\nMemória\n24%\nprometheus/node-exporter · 12:47:17 · 1.4 GB de 5.8 GB\nArmazenamento\n6.5%\nprometheus/node-exporter · 12:47:18 · 941 GB livres · /dev/sdd\nBanco de dados\nDisponibilidade\nOperacional\nMotor\npostgresql\nLatência\n3.4 ms\nÚltimo backup\n—\nBackups\n\nNenhum backup registrado · Nenhum metadado de backup (status.json) encontrado no diretório monitorado.\n\nNenhum backup registrado\nNenhum metadado de backup (status.json) encontrado no diretório monitorado.\nRede e acesso remoto\nRede local\nOK\nCaddy\nDesconhecido\nA API adm"
+  },
+  "logout_ui": true,
+  "after_logout": {
+    "available": true,
+    "configured": false,
+    "source": "none"
+  },
+  "after_logout_file": {
+    "exists": false,
+    "bytes": 0,
+    "contains_plaintext_marker": false
+  },
+  "overview_after_logout": {
+    "ok": false,
+    "status": 401,
+    "error": "HTTP 401",
+    "has_data": false,
+    "generated_at": null,
+    "backend_status": null,
+    "database_status": null,
+    "services": null,
+    "keys": []
+  },
+  "dashboard_after_logout": {
+    "unauthorized": true,
+    "connected": true,
+    "text_sample": "G\nGasFlow Server\nHOME SERVER\nVISÃO GERAL\nDashboard\nOPERAÇÃO\nInfraestrutura\nPostgreSQL\nBackups\nWhatsApp\nSISTEMA\nRede\nLogs\nConfigurações\nSomente leitura\nv0.1.0\nGasFlow Server\nElectron\nVisão geral\nEstado consolidado do Home Server\nhttp://127.0.0.1:8088\nConectado\nAtualizado 12:47:23\nOPERAÇÃO\nSaúde do Home Server\n\nLeitura contínua do backend e da visão consolidada. Esta aplicação não altera o ambiente do servidor.\n\nÚltima leitura 12:47:23\n·\nAtualização automática a cada 30 s\n·\n4 serviços observados\nESTADO DO SERVIDOR\nOperacional\n\nBackend, banco de dados e serviços monitorados responderam dentro do esperado.\n\nUPTIME DO BACKEND\n1d 0h\ndesde o último start\nLATÊNCIA /READY\n55 ms\nida e volta\nREADINESS\nPronto\nstatus de /ready\nGET /health · GET /ready\nserviço gasflow-backend\nBACKEND\nOperacional\nHTTP 200 · resposta de GET /health\nPOSTGRESQL\nOperacional\nchecks.database · OK\nWHATSAPP\nOperacional\nchecks.whatsapp · OK\nUPTIME\n1d 0h\nProcesso do backend, medido pelo servidor\nServiços monitorados\n\nCada linha vem de GET /health ou de um item de checks em GET /ready.\n\n4\nBackend\nHTTP 200\nOperacional\nPostgreSQL\nOK\nOperacional\nRedis\nOK\nOperacional\nServiço WhatsApp\nOK\nOperacional\nLatência da sondagem\n\nMedições reais desta sessão, uma por ciclo de atualização.\n\n2 leituras\n12:47:17\n12:47:23\nMÍNIMA\n55 ms\nMÉDIA\n126 ms\nMÁXIMA\n196 ms\nRecursos do servidor (WSL2)\n\nCPU, memória e disco medidos pelo node-exporter no WSL2 do Home Server. Não representam o hardware Windows.\n\nNão disponível\nA visão consolidada exige credencial administrativa (HTTP 401).\nVisão consolidada\n\nAlertas, destinos de backup e rede dependem deste endpoint.\n\nEndpoint não implementado\nA visão consolidada exige credencial administrativa (HTTP 401).\n\nA rota exige uma sessão administrativa. Defina GASFLOW_SERVER_ADMIN_TOKEN no processo prin"
+  }
+}

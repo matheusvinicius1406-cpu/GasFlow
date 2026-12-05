@@ -1,0 +1,16 @@
+appId: com.gasflow.server
+productName: GasFlow Server
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**
+  - package.json
+win:
+  target:
+    - nsis
+# Sem auto-update nesta fase: o GasFlow Server é instalado manualmente.
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false

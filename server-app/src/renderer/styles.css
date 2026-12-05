@@ -1,0 +1,9 @@
+/**
+ * Entrada de estilos do renderer.
+ *
+ * A ordem importa: tokens → base → layout → componentes.
+ */
+@import './styles/tokens.css';
+@import './styles/base.css';
+@import './styles/layout.css';
+@import './styles/components.css';

@@ -1,0 +1,7 @@
+node=v24.17.0
+npm=11.13.0
+electron=44.11.6
+electron-builder=26.18.0
+typescript=6.0.3
+vite=8.4.0
+react=19.3.1

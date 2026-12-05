@@ -1,0 +1,5 @@
+data=2026-11-30T10:04:18-03:00
+ M .gitignore
+?? docs/server-app/
+?? server-app/
+HEAD=0c69834775ad942e0f820f74a31c339481e7e840

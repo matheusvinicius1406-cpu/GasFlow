@@ -1,0 +1,9 @@
+### ARTIFACTS
+-rwxr-xr-x 1 marcos gas 197121 122811496 Nov 30 12:33 GasFlow Server Setup 0.1.0.exe
+-rw-r--r-- 1 marcos gas 197121    129379 Nov 30 12:33 GasFlow Server Setup 0.1.0.exe.blockmap
+-rwxr-xr-x 1 marcos gas 197121 246310400 Nov 30 12:31 win-unpacked/GasFlow Server.exe
+-rw-r--r-- 1 marcos gas 197121  32965000 Nov 30 12:30 win-unpacked/resources/app.asar
+### SHA256
+2e0f4e4506aa2d68780f18db66a39ac5401d3a79fcf0e6308a37f6773352be0e *GasFlow Server Setup 0.1.0.exe
+7b3d5e6aa12b6c42d05d5cafb9b00ffcfcba801a6bbc629aa14871604b511df2 *win-unpacked/GasFlow Server.exe
+f9ecb35b60acd8e2930dfc0c83f3442482befb23b9f3281e7df3e991dc8e9073 *win-unpacked/resources/app.asar
