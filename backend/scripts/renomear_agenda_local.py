@@ -29,9 +29,9 @@ Uso:
 
 Sobre ``--ia``: só consulta IA os contatos SEM endereço nenhum (o determinístico
 continua obrigatório e faz a maioria). O provider vem de
-``RENOMEADOR_IA_PROVIDER`` (default ``ollama`` = local, nada sai do PC). Para
-usar a Hugging Face é preciso ``--ia-provider hf --confirmar-hf`` — sem a
-confirmação o script avisa e não envia nada.
+``RENOMEADOR_IA_PROVIDER=hf`` (opt-in). O Ollama local foi removido; sem
+``--ia-provider hf --confirmar-hf`` nada sai do PC e o parser determinístico
+segue sozinho.
 
 Sobre ``--from-file``: mesma ideia, mas a resposta de cada nome bruto veio de
 um provider offline (um modelo rodado antes, ou um humano revisando lote a
@@ -226,7 +226,7 @@ def _rodar_ia(args: argparse.Namespace, dados: Dict[str, Any]) -> Dict[str, Any]
         print(
             "AVISO: --ia-provider hf enviaria nomes/endereços para fora do PC. "
             "NADA foi enviado. Repita com --confirmar-hf para autorizar, "
-            "ou use o default local (--ia-provider ollama)."
+            "ou rode sem --ia (apenas o parser determinístico)."
         )
         stats["provider"] = "hf (bloqueado: falta --confirmar-hf)"
         return stats
@@ -293,8 +293,8 @@ def main() -> int:
     parser.add_argument(
         "--ia-provider",
         default=None,
-        choices=["ollama", "hf"],
-        help="provider da IA (default: env RENOMEADOR_IA_PROVIDER, ollama local)",
+        choices=["hf"],
+        help="provider da IA (env RENOMEADOR_IA_PROVIDER=hf); Ollama foi removido",
     )
     parser.add_argument(
         "--confirmar-hf",
