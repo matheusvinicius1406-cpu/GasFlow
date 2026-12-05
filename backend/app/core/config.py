@@ -58,7 +58,7 @@ def env_flag(name: str, default: bool) -> bool:
 
 class Settings(BaseModel):
     app_name: str = "GasFlow"
-    app_version: str = "1.1.7"
+    app_version: str = "1.2.1"
 
     # Environment
     environment: str = os.getenv("ENVIRONMENT", "development")
