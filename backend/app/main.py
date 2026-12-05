@@ -40,6 +40,7 @@ from app.presentation.api.finance.payments import router as payments_router
 from app.presentation.api.finance.reports import router as reports_router
 from app.presentation.api.core.settings import router as settings_router
 from app.presentation.api.core.admin import router as admin_router
+from app.presentation.api.core.guardian import router as guardian_router
 from app.presentation.api.coupons import router as coupons_router
 from app.presentation.api.public_signup import router as public_signup_router
 from app.presentation.api.public_tracking import router as public_tracking_router
@@ -55,7 +56,7 @@ from app.presentation.api.reorder import router as reorder_router
 from app.presentation.api.whatsapp.automation import router as whatsapp_automation_router
 from app.presentation.api.mobile_version import router as mobile_version_router
 from app.api.v1.router import api_v1_router
-from app.core.config import settings
+from app.core.config import env_flag, settings
 from app.core.logging import LoggingMiddleware, setup_logging
 from app.core.security_headers import SecurityHeadersMiddleware
 from app.core.rate_limit import RateLimitMiddleware
@@ -168,15 +169,23 @@ async def _automation_poller(poll_seconds: int) -> None:
     )
     from app.application.whatsapp_automation.executor import ExecutionProcessor
 
+    from app.application.guardian.service import is_shedding
+
     while True:
         try:
-            session = sqlalchemy.orm.Session(bind=_poll_engine)
-            try:
-                repo = SQLAlchemyAutomationRepository(session, "default")
-                processor = ExecutionProcessor(repo)
-                await processor.process_pending_executions(limit=10)
-            finally:
-                session.close()
+            if is_shedding():
+                # Prioridade da Missão C: sob sobrecarga crítica, o primeiro
+                # a ceder é o não essencial. A execução fica na fila do banco
+                # (nada é descartado); o poller só pausa o processamento.
+                logger.info("automation poller pausado pelo Guardian (shedding não crítico)")
+            else:
+                session = sqlalchemy.orm.Session(bind=_poll_engine)
+                try:
+                    repo = SQLAlchemyAutomationRepository(session, "default")
+                    processor = ExecutionProcessor(repo)
+                    await processor.process_pending_executions(limit=10)
+                finally:
+                    session.close()
         except Exception as exc:  # pragma: no cover — nunca derruba a API
             logger.warning(f"automation poller falhou: {exc}")
         await asyncio.sleep(poll_seconds)
@@ -188,6 +197,30 @@ def _criar_poller_automacao(poll_seconds: int):
     task = asyncio.create_task(_automation_poller(poll_seconds))
     logger.info(
         f"automation poller iniciado (intervalo={poll_seconds}s)",
+        extra={"service": "gasflow-backend"},
+    )
+    return task
+
+
+# ── Guardian: autorregulação determinística (Missão C) ────
+# Ciclo periódico em thread (coleta /proc + sondas) com decisões somente
+# leitura: registra incidente, publica métrica e sinaliza shedding do NÃO
+# essencial. Nunca reinicia serviço, nunca roda migration, nunca apaga dado.
+# Desligado em testes e por GUARDIAN_ENABLED=0; intervalo em
+# GUARDIAN_INTERVAL_SECONDS (default 60s).
+def _criar_poller_guardian(interval_seconds: int):
+    if os.getenv("TESTING") or settings.environment in ("test", "testing"):
+        return None
+    if not env_flag("GUARDIAN_ENABLED", True):
+        logger.info("guardian desligado (GUARDIAN_ENABLED=0)")
+        return None
+    if interval_seconds <= 0:
+        return None
+    from app.application.guardian.service import run_forever
+
+    task = asyncio.create_task(run_forever(float(interval_seconds)))
+    logger.info(
+        f"guardian iniciado (intervalo={interval_seconds}s)",
         extra={"service": "gasflow-backend"},
     )
     return task
@@ -209,14 +242,17 @@ async def lifespan(_app: FastAPI):
     setup_realtime_bridge()
     _ws_listener_task = _iniciar_ws_listener()
     _automation_poll_seconds = int(os.getenv("AUTOMATION_POLL_SECONDS", "0"))
+    _guardian_poll_seconds = int(os.getenv("GUARDIAN_INTERVAL_SECONDS", "60"))
     _inicializar_snapshot_diario()
     _inicializar_purge_lgpd()
     _snapshot_poll_task = _criar_poller_snapshot(_automation_poll_seconds)
     _automation_poll_task = _criar_poller_automacao(_automation_poll_seconds)
+    _guardian_poll_task = _criar_poller_guardian(_guardian_poll_seconds)
     yield
     await _encerrar_tarefa(_ws_listener_task)
     await _encerrar_tarefa(_automation_poll_task)
     await _encerrar_tarefa(_snapshot_poll_task)
+    await _encerrar_tarefa(_guardian_poll_task)
 
 
 app = FastAPI(
@@ -344,6 +380,7 @@ app.include_router(reorder_router)
 app.include_router(whatsapp_automation_router)
 app.include_router(settings_router)
 app.include_router(admin_router)
+app.include_router(guardian_router)
 app.include_router(coupons_router)
 app.include_router(public_signup_router)
 app.include_router(public_tracking_router)
