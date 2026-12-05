@@ -4,12 +4,17 @@
  * Fonte unica: mobile/version.json
  */
 export const APP_VERSION = {
-  versionName: "1.2.2",
-  versionCode: 5,
+  versionName: "1.2.3",
+  versionCode: 6,
   runtimeVersion: "gasflow-rn076-1",
   releaseChannel: "stable",
   minimumSupportedVersionCode: 4,
   minimumSupportedAndroid: 24,
+  /**
+   * Fallback LAN opcional, definido no version.json do build. Vazio em builds
+   * de producao; usado apenas quando o endpoint publico estiver indisponivel.
+   */
+  lanFallbackBaseUrl: "",
 } as const;
 
 export type AppVersion = typeof APP_VERSION;

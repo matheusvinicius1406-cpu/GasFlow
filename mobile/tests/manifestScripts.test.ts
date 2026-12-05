@@ -12,8 +12,11 @@ import { fileURLToPath } from "node:url";
 
 const MOBILE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const NODE_FLAGS = ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON"];
-const APK_URL =
-  "https://github.com/matheusvinicius1406-cpu/GasFlow/releases/download/mobile-v1.2.2/GasFlowDriver-1.2.2.apk";
+const VERSION = JSON.parse(readFileSync(join(MOBILE_ROOT, "version.json"), "utf8")) as {
+  versionName: string;
+  versionCode: number;
+};
+const APK_URL = `https://github.com/matheusvinicius1406-cpu/GasFlow/releases/download/mobile-v${VERSION.versionName}/GasFlowDriver-${VERSION.versionName}.apk`;
 
 function run(script: string, args: string[]): string {
   return execFileSync(process.execPath, [...NODE_FLAGS, join(MOBILE_ROOT, "scripts", script), ...args], {
@@ -54,12 +57,12 @@ test("generate-manifest calcula hash/tamanho e validate aceita", () => {
     "--out",
     manifest,
   ]);
-  assert.match(output, /1\.2\.2 \(5\)/);
+  assert.match(output, new RegExp(`${VERSION.versionName.replace(/\./g, "\\.")} \\(${VERSION.versionCode}\\)`));
 
   const parsed = JSON.parse(readFileSync(manifest, "utf8"));
   assert.equal(parsed.application_id, "com.gasflowdriver");
-  assert.equal(parsed.version_name, "1.2.2");
-  assert.equal(parsed.version_code, 5);
+  assert.equal(parsed.version_name, VERSION.versionName);
+  assert.equal(parsed.version_code, VERSION.versionCode);
   assert.equal(parsed.channel, "stable");
   assert.equal(parsed.apk_size_bytes, 6 * 1024 * 1024);
   assert.match(parsed.apk_sha256, /^[0-9a-f]{64}$/);
@@ -71,7 +74,7 @@ test("generate-manifest calcula hash/tamanho e validate aceita", () => {
 test("validate recusa downgrade/republicação", () => {
   const { apk, manifest } = fixture();
   run("generate-manifest.mjs", ["--apk", apk, "--apk-url", APK_URL, "--out", manifest]);
-  const output = runFails("validate-manifest.mjs", [manifest, "--current-version-code", "5"]);
+  const output = runFails("validate-manifest.mjs", [manifest, "--current-version-code", String(VERSION.versionCode)]);
   assert.match(output, /downgrade/);
 });
 
