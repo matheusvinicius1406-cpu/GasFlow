@@ -1,18 +1,30 @@
 /**
- * RouteTodayScreen — rota do dia ordenada, progresso do dia e botão
- * "Iniciar Rota" (ativa background location só dentro do horário —
- * src/logic/workHours.ts decide; o serviço nativo entra na Fase 2).
+ * RouteTodayScreen — dashboard operacional do entregador.
  *
- * Visual: hero com progresso + km do dia, lista em cards com chip de status.
+ * Mostra o progresso do dia, o estado confirmado de disponibilidade, a
+ * conexão real com o Home Server e a fila de entregas. O layout é pensado
+ * para leitura rápida em pé: número grande, hierarquia clara e alvos >= 44dp.
  */
 
 import React from "react";
-import { FlatList, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import {
+  FlatList,
+  Pressable,
+  RefreshControl,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
+import ConnectionPill from "../components/ui/ConnectionPill";
 import EmptyState from "../components/ui/EmptyState";
+import SectionLabel from "../components/ui/SectionLabel";
 import StatusChip from "../components/ui/StatusChip";
+import type { ConnectionDisplay } from "../logic/connectionManager";
 import {
   type DriverAvailability,
   availabilityActionLabel,
@@ -40,6 +52,20 @@ interface Props {
   availability?: DriverAvailability;
   onToggleAvailability: () => void;
   availabilityBusy?: boolean;
+  /** Estado real do canal (público/LAN/offline). */
+  connection?: ConnectionDisplay;
+  onRetryConnection?: () => void;
+  refreshing?: boolean;
+  onRefresh?: () => void;
+}
+
+function statusBarColor(status: string): string {
+  if (status === "DELIVERED") return colors.success;
+  if (status === "FAILED") return colors.danger;
+  if (status === "EN_ROUTE") return colors.brand;
+  if (status === "ARRIVED") return colors.warning;
+  if (status === "ASSIGNED" || status === "DISPATCHED") return colors.info;
+  return colors.borderStrong;
 }
 
 export default function RouteTodayScreen({
@@ -51,31 +77,79 @@ export default function RouteTodayScreen({
   availability = "AVAILABLE",
   onToggleAvailability,
   availabilityBusy = false,
+  connection,
+  onRetryConnection,
+  refreshing = false,
+  onRefresh,
 }: Props) {
+  const insets = useSafeAreaInsets();
   const total = deliveries.length;
   const done = deliveries.filter((d) => d.status === "DELIVERED").length;
+  const remaining = Math.max(total - done, 0);
   const percent = total > 0 ? Math.round((done / total) * 100) : 0;
+  const paused = isPaused(availability);
 
   return (
     <View style={styles.screen}>
       <FlatList
         data={deliveries}
         keyExtractor={(d) => d.delivery_id}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + spacing.xxxl }]}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          onRefresh ? (
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              tintColor={colors.brand}
+              colors={[colors.brand]}
+              progressBackgroundColor={colors.surfaceRaised}
+            />
+          ) : undefined
+        }
         ListHeaderComponent={
-          <View style={styles.hero}>
-            <Card style={styles.heroCard}>
+          <View style={{ paddingTop: insets.top + spacing.md }}>
+            <View style={styles.topBar}>
+              <View style={styles.topText}>
+                <Text style={styles.eyebrow}>Rota do dia</Text>
+                <Text style={styles.title}>Olá, entregador.</Text>
+              </View>
+              {onOpenAssistant ? (
+                <Pressable
+                  onPress={onOpenAssistant}
+                  accessibilityRole="button"
+                  accessibilityLabel="Abrir assistente de IA"
+                  testID="open-assistant"
+                  style={({ pressed }) => [styles.assistantButton, pressed && styles.pressed]}
+                >
+                  <Text style={styles.assistantGlyph}>✦</Text>
+                  <Text style={styles.assistantLabel}>IA</Text>
+                </Pressable>
+              ) : null}
+            </View>
+
+            {connection ? (
+              <View style={styles.connectionRow}>
+                <ConnectionPill display={connection} onRetry={onRetryConnection} compact />
+              </View>
+            ) : null}
+
+            <Card highlighted style={styles.heroCard}>
               <View style={styles.heroTop}>
-                <View style={styles.heroText}>
-                  <Text style={styles.heroLabel}>Progresso de hoje</Text>
-                  <Text style={styles.heroValue}>
-                    {done}
-                    <Text style={styles.heroTotal}> de {total} entregas</Text>
+                <View>
+                  <Text style={styles.heroLabel}>Concluídas hoje</Text>
+                  <View style={styles.percentRow}>
+                    <Text style={styles.percent}>{percent}</Text>
+                    <Text style={styles.percentSign}>%</Text>
+                  </View>
+                  <Text style={styles.heroSub}>
+                    {done} de {total} {total === 1 ? "entrega" : "entregas"}
                   </Text>
                 </View>
-                <View style={styles.percentBadge}>
-                  <Text style={styles.percentText}>{percent}%</Text>
+
+                <View style={styles.heroRight}>
+                  <Text style={styles.heroRightValue}>{remaining}</Text>
+                  <Text style={styles.heroRightLabel}>restantes</Text>
                 </View>
               </View>
 
@@ -83,36 +157,60 @@ export default function RouteTodayScreen({
                 <View style={[styles.trackFill, { width: `${percent}%` }]} />
               </View>
 
+              <View style={styles.statsRow}>
+                <View style={styles.stat}>
+                  <Text style={styles.statValue}>{total}</Text>
+                  <Text style={styles.statLabel}>total</Text>
+                </View>
+                <View style={styles.statDivider} />
+                <View style={styles.stat}>
+                  <Text style={styles.statValue}>{done}</Text>
+                  <Text style={styles.statLabel}>concluídas</Text>
+                </View>
+                <View style={styles.statDivider} />
+                <View style={styles.stat}>
+                  <Text style={styles.statValue}>
+                    {typeof todayDistanceKm === "number" ? todayDistanceKm.toFixed(1) : "—"}
+                  </Text>
+                  <Text style={styles.statLabel}>km hoje</Text>
+                </View>
+              </View>
+
               <View style={styles.availabilityRow}>
                 <View
                   style={[
-                    styles.availabilityDot,
-                    isPaused(availability) ? styles.availabilityDotPaused : styles.availabilityDotOnline,
+                    styles.availabilityChip,
+                    { backgroundColor: paused ? colors.warningSoft : colors.successSoft },
                   ]}
-                />
-                <Text style={styles.availabilityText}>{availabilityLabel(availability)}</Text>
+                >
+                  <View
+                    style={[
+                      styles.availabilityDot,
+                      { backgroundColor: paused ? colors.warning : colors.success },
+                    ]}
+                  />
+                  <Text
+                    style={[
+                      styles.availabilityText,
+                      { color: paused ? colors.warning : colors.success },
+                    ]}
+                  >
+                    {availabilityLabel(availability)}
+                  </Text>
+                </View>
                 <TouchableOpacity
                   onPress={onToggleAvailability}
                   disabled={availabilityBusy}
                   testID="toggle-availability"
                   accessibilityRole="button"
                   accessibilityLabel={availabilityActionLabel(availability)}
-                  style={[styles.availabilityButton, availabilityBusy ? styles.availabilityButtonBusy : null]}
+                  style={[styles.availabilityButton, availabilityBusy ? styles.busy : null]}
                 >
                   <Text style={styles.availabilityButtonText}>
-                    {availabilityActionLabel(availability)}
+                    {availabilityBusy ? "Atualizando…" : availabilityActionLabel(availability)}
                   </Text>
                 </TouchableOpacity>
               </View>
-
-              {typeof todayDistanceKm === "number" ? (
-                <View style={styles.kmRow}>
-                  <View style={styles.kmDot} />
-                  <Text style={styles.kmText}>
-                    Hoje: <Text style={styles.kmValue}>{todayDistanceKm.toFixed(1)} km</Text> percorridos
-                  </Text>
-                </View>
-              ) : null}
 
               <View style={styles.heroAction}>
                 <Button
@@ -121,23 +219,13 @@ export default function RouteTodayScreen({
                   testID="start-route"
                   accessibilityLabel="Iniciar rota do dia"
                 />
-                {onOpenAssistant ? (
-                  <View style={styles.assistantAction}>
-                    <Button
-                      title="Assistente"
-                      variant="ghost"
-                      onPress={onOpenAssistant}
-                      testID="open-assistant"
-                      accessibilityLabel="Abrir assistente de IA"
-                    />
-                  </View>
-                ) : null}
               </View>
             </Card>
 
-            <Text style={styles.sectionTitle}>
-              Entregas {total > 0 ? `(${total})` : ""}
-            </Text>
+            <SectionLabel
+              title={total > 0 ? `Entregas (${total})` : "Entregas"}
+              style={styles.sectionLabel}
+            />
           </View>
         }
         ListEmptyComponent={
@@ -153,8 +241,9 @@ export default function RouteTodayScreen({
             onPress={() => onOpenDelivery(item.delivery_id)}
             accessibilityRole="button"
             accessibilityLabel={`Entrega para ${item.customer_name}`}
-            activeOpacity={0.7}
+            activeOpacity={0.75}
           >
+            <View style={[styles.statusBar, { backgroundColor: statusBarColor(item.status) }]} />
             <View style={styles.itemIndex}>
               <Text style={styles.itemIndexText}>{index + 1}</Text>
             </View>
@@ -165,7 +254,9 @@ export default function RouteTodayScreen({
               <Text style={styles.address} numberOfLines={2}>
                 {item.address}
               </Text>
-              <StatusChip status={item.status} />
+              <View style={styles.itemFooter}>
+                <StatusChip status={item.status} />
+              </View>
             </View>
             <Text style={styles.chevron}>›</Text>
           </TouchableOpacity>
@@ -178,79 +269,120 @@ export default function RouteTodayScreen({
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
-  list: { paddingHorizontal: spacing.lg, paddingBottom: spacing.xxxl },
-  hero: { paddingTop: spacing.lg, paddingBottom: spacing.sm },
+  list: { paddingHorizontal: spacing.lg },
+  topBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: spacing.md,
+  },
+  topText: { flex: 1 },
+  eyebrow: {
+    color: colors.brand,
+    fontSize: 11,
+    fontWeight: "900",
+    letterSpacing: 2.2,
+    textTransform: "uppercase",
+  },
+  title: {
+    color: colors.foreground,
+    fontSize: typography.h1,
+    fontWeight: "900",
+    letterSpacing: -0.7,
+    marginTop: 2,
+  },
+  assistantButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.surface,
+    borderRadius: radius.full,
+    paddingHorizontal: spacing.md,
+    height: 40,
+  },
+  assistantGlyph: { color: colors.brand, fontSize: 14 },
+  assistantLabel: { color: colors.foreground, fontSize: typography.caption, fontWeight: "800" },
+  pressed: { opacity: 0.7 },
+  connectionRow: { marginBottom: spacing.md },
   heroCard: { padding: spacing.lg },
-  heroTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  heroText: { flex: 1 },
+  heroTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" },
   heroLabel: {
     color: colors.mutedForeground,
     fontSize: typography.caption,
-    fontWeight: "600",
-    textTransform: "uppercase",
-    letterSpacing: 0.6,
+    fontWeight: "700",
+    letterSpacing: 0.4,
   },
-  heroValue: { color: colors.foreground, fontSize: 32, fontWeight: "800", marginTop: spacing.xs },
-  heroTotal: { color: colors.mutedForeground, fontSize: typography.h3, fontWeight: "600" },
-  percentBadge: {
-    backgroundColor: colors.brandSoft,
-    borderRadius: radius.full,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs + 2,
-    borderWidth: 1,
-    borderColor: colors.brand,
-  },
-  percentText: { color: colors.brand, fontSize: typography.label, fontWeight: "800" },
-  availabilityRow: {
-    flexDirection: "row",
+  percentRow: { flexDirection: "row", alignItems: "flex-end", marginTop: 2 },
+  percent: { color: colors.foreground, fontSize: 46, fontWeight: "900", letterSpacing: -2 },
+  percentSign: { color: colors.brand, fontSize: typography.h2, fontWeight: "900", marginBottom: 8, marginLeft: 2 },
+  heroSub: { color: colors.mutedForeground, fontSize: typography.label, marginTop: 2 },
+  heroRight: {
     alignItems: "center",
-    marginTop: spacing.md,
-    paddingTop: spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-  },
-  availabilityDot: { width: 8, height: 8, borderRadius: 4, marginRight: spacing.sm },
-  availabilityDotOnline: { backgroundColor: colors.success },
-  availabilityDotPaused: { backgroundColor: colors.warning },
-  availabilityText: {
-    flex: 1,
-    color: colors.foreground,
-    fontSize: typography.caption,
-    fontWeight: "600",
-  },
-  availabilityButton: {
+    backgroundColor: colors.backgroundSecondary,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: radius.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+    borderRadius: radius.lg,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    minWidth: 78,
   },
-  availabilityButtonBusy: { opacity: 0.5 },
-  availabilityButtonText: {
-    color: colors.brand,
-    fontSize: typography.caption,
-    fontWeight: "700",
-  },
+  heroRightValue: { color: colors.brand, fontSize: typography.h1, fontWeight: "900" },
+  heroRightLabel: { color: colors.textSubtle, fontSize: 10, fontWeight: "700", letterSpacing: 0.6, textTransform: "uppercase" },
   track: {
-    height: 8,
+    height: 10,
     borderRadius: radius.full,
     backgroundColor: colors.surfaceMuted,
     overflow: "hidden",
     marginTop: spacing.lg,
   },
   trackFill: { height: "100%", borderRadius: radius.full, backgroundColor: colors.brand },
-  kmRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: spacing.md },
-  kmDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.info },
-  kmText: { color: colors.mutedForeground, fontSize: typography.label },
-  kmValue: { color: colors.foreground, fontWeight: "700" },
-  heroAction: { marginTop: spacing.lg, gap: spacing.sm },
-  sectionTitle: {
-    color: colors.foreground,
-    fontSize: typography.h3,
-    fontWeight: "700",
-    marginTop: spacing.xl,
-    marginBottom: spacing.md,
+  statsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginTop: spacing.lg,
+    paddingTop: spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: colors.hairline,
   },
+  stat: { flex: 1, alignItems: "center" },
+  statValue: { color: colors.foreground, fontSize: typography.h3, fontWeight: "900" },
+  statLabel: { color: colors.textSubtle, fontSize: 10, fontWeight: "700", letterSpacing: 0.6, textTransform: "uppercase", marginTop: 2 },
+  statDivider: { width: 1, height: 24, backgroundColor: colors.hairline },
+  availabilityRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: spacing.lg,
+    paddingTop: spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: colors.hairline,
+    gap: spacing.md,
+  },
+  availabilityChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    borderRadius: radius.full,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+  },
+  availabilityDot: { width: 7, height: 7, borderRadius: 4 },
+  availabilityText: { fontSize: 11, fontWeight: "800", letterSpacing: 0.4, textTransform: "uppercase" },
+  availabilityButton: {
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    minHeight: 40,
+    justifyContent: "center",
+  },
+  availabilityButtonText: { color: colors.foreground, fontSize: typography.caption, fontWeight: "800" },
+  busy: { opacity: 0.5 },
+  heroAction: { marginTop: spacing.lg },
+  sectionLabel: { marginTop: spacing.xxl },
   item: {
     flexDirection: "row",
     alignItems: "center",
@@ -259,20 +391,27 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.xl,
-    padding: spacing.lg,
+    paddingVertical: spacing.lg,
+    paddingLeft: spacing.lg,
+    paddingRight: spacing.md,
+    overflow: "hidden",
   },
+  statusBar: { position: "absolute", left: 0, top: 0, bottom: 0, width: 3 },
   itemIndex: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: colors.surfaceMuted,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: colors.backgroundSecondary,
+    borderWidth: 1,
+    borderColor: colors.border,
     alignItems: "center",
     justifyContent: "center",
   },
-  itemIndexText: { color: colors.foreground, fontSize: typography.label, fontWeight: "800" },
-  itemBody: { flex: 1, gap: spacing.xs },
-  customer: { color: colors.foreground, fontSize: typography.h3, fontWeight: "700" },
-  address: { color: colors.mutedForeground, fontSize: typography.bodySm, lineHeight: 19 },
-  chevron: { color: colors.mutedForeground, fontSize: 26, fontWeight: "400", marginTop: -2 },
+  itemIndexText: { color: colors.foreground, fontSize: typography.label, fontWeight: "900" },
+  itemBody: { flex: 1 },
+  customer: { color: colors.foreground, fontSize: typography.h3, fontWeight: "800", letterSpacing: -0.2 },
+  address: { color: colors.mutedForeground, fontSize: typography.bodySm, lineHeight: 19, marginTop: 3 },
+  itemFooter: { marginTop: spacing.sm },
+  chevron: { color: colors.textSubtle, fontSize: 26, fontWeight: "300", marginLeft: 2 },
   separator: { height: spacing.sm },
 });

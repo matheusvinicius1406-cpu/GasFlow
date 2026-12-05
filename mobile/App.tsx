@@ -1,17 +1,18 @@
 /**
- * GasFlow App do Entregador — entry RN (F2 do spec).
+ * GasFlow App do Entregador — entry RN.
  *
  * Responsabilidades do container:
- * 1. Animacao de splash no boot (AnimatedSplash com fade/scale/pulse).
- * 2. Carregar o consentimento LGPD persistido ANTES de decidir a rota inicial.
- * 3. Resolver a conexao ativa (LAN → nuvem → offline) e publicar no connection store.
- * 4. Montar o RootNavigator (gates de login/consentimento nas telas).
+ * 1. Splash animada curta.
+ * 2. Hidratar consentimento, sessão e fila offline COM TIMEOUT: nenhuma etapa
+ *    pode segurar a UI para sempre (causa do travamento na splash no release).
+ * 3. Resolver o Home Server automaticamente (público → LAN homologada).
+ * 4. Monitorar a conexão e sincronizar a fila quando o canal voltar.
  *
- * Compila com o toolchain RN (React Native 0.76). A logica de negocio continua
- * em src/logic/*, testada em CI via node --test (sem toolchain RN).
+ * A lógica de negócio continua em src/logic/*, testada via node --test.
  */
 
 import React, { useEffect, useState } from "react";
+import { AppState, SafeAreaView, StatusBar } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import * as Keychain from "react-native-keychain";
@@ -33,16 +34,19 @@ import {
   createMemoryInstallationStorage,
   setInstallationStorage,
 } from "./src/logic/installationId";
-import { setServerUrlStorage, createKeychainServerUrlStorage, getServerUrlStorage, normalizeServerUrl } from "./src/logic/serverConfig";
-import { resolveConnection } from "./src/logic/connection";
-import { getConnectionTargets, setConnectionConfig } from "./src/logic/config";
-import { useConnectionStore, hydrateOfflineQueue } from "./src/containers/wired";
+import { setServerUrlStorage, createKeychainServerUrlStorage } from "./src/logic/serverConfig";
+import { useConnectionStore } from "./src/logic/connectionStore";
+import { useSessionStore } from "./src/logic/session";
+import { refreshConnection } from "./src/logic/connectionManager";
+import { withTimeout, safeStep } from "./src/logic/async";
+import { hydrateOfflineQueue, flushPendingQueue } from "./src/containers/wired";
 import { requestLocationPermission } from "./src/logic/permissions";
+import { colors } from "./src/theme";
 import UpdateScreen from "./src/screens/UpdateScreen";
 
 /**
- * Storage do consentimento no RN: AsyncStorage (persiste entre reinicios).
- * Se o modulo nativo falhar no boot, cai no storage em memoria — o app continua
+ * Storage do consentimento no RN: AsyncStorage (persiste entre reinícios).
+ * Se o módulo nativo falhar no boot, cai no storage em memória — o app continua
  * operando e apenas volta a pedir o aceite ao reabrir (nunca presume aceite).
  */
 try {
@@ -54,8 +58,8 @@ try {
 }
 
 /**
- * Identidade da instalacao (app_installation_id) usada na vinculacao por QR.
- * Nao e segredo: serve para o backend distinguir reinstalacoes do aparelho.
+ * Identidade da instalação (app_installation_id) usada na vinculação por QR.
+ * Não é segredo: serve para o backend distinguir reinstalações do aparelho.
  */
 try {
   setInstallationStorage(
@@ -66,61 +70,98 @@ try {
 }
 
 /**
- * Sessao: o token vive no Keystore do Android (EncryptedSharedPreferences) via
- * react-native-keychain — NUNCA em AsyncStorage em texto puro. E o que faz a
- * sessao persistir ao fechar/reabrir o app.
+ * Sessão: o token vive no Keystore do Android (EncryptedSharedPreferences) via
+ * react-native-keychain — nunca em AsyncStorage em texto puro.
  */
 setTokenStorage(createKeychainTokenStorage(Keychain as unknown as KeychainLike));
 
 /**
- * URL do servidor: mesma custódia Keystore do token — o que o entregador
- * digitou na tela de login vale no boot seguinte (sem ele o app nasce em
- * offline e o login não tem baseUrl).
+ * Compatibilidade: o endereço do servidor deixou de ser digitado pelo
+ * entregador, mas o storage permanece registrado para builds antigos não
+ * quebrarem ao ler a custódia. Nenhum valor localhost é usado como endpoint.
  */
 setServerUrlStorage(createKeychainServerUrlStorage(Keychain as unknown as KeychainLike));
+
+/** Tempo máximo de hidratação antes de abrir a UI em modo degradado. */
+const BOOT_BUDGET_MS = 4_000;
+const CHECK_INTERVAL_MS = 20_000;
 
 export default function App() {
   const [booted, setBooted] = useState(false);
   const [splashVisible, setSplashVisible] = useState(true);
-  const setConnection = useConnectionStore((s) => s.setConnection);
 
   useEffect(() => {
+    let cancelled = false;
+
     void (async () => {
-      // 1. Solicitar permissao de GPS antes de qualquer coisa
-      await requestLocationPermission();
+      // Hidratações independentes em paralelo: uma etapa lenta (Keychain,
+      // storage, rede) não bloqueia as outras nem a abertura do app.
+      await withTimeout(
+        Promise.all([
+          safeStep(() => loadPersistedConsent(), 1_500),
+          safeStep(() => restorePersistedSession(), 1_500),
+          safeStep(() => hydrateOfflineQueue(AsyncStorage), 2_000),
+          safeStep(() => refreshConnection(), 3_500),
+        ]),
+        BOOT_BUDGET_MS,
+        undefined,
+      );
 
-      // 2. Carregar consentimento persistido
-      await loadPersistedConsent();
+      if (cancelled) return;
 
-      // 3. Restaurar sessao persistida (Keystore)
-      await restorePersistedSession();
-
-      // 3.5. Servidor salvo pelo entregador vira o alvo do probe de conexao
-      const storedServer = await getServerUrlStorage().get();
-      const storedUrl = normalizeServerUrl(storedServer ?? "");
-      if (storedUrl) {
-        setConnectionConfig({ lanBaseUrl: storedUrl });
+      // Garantia de boot: se o storage de consentimento não responder dentro
+      // do orçamento, seguimos sem consentimento registrado (a navegação pede
+      // o aceite). Sem isso, `consentLoaded=false` prenderia a splash.
+      if (!useSessionStore.getState().consentLoaded) {
+        useSessionStore.getState().setConsentLoaded();
       }
 
-      // 3.6. Filtrar a fila offline persistida ANTES de qualquer replay: sem
-      // isso, ações enfileiradas na sessão anterior morrem com o processo.
-      await hydrateOfflineQueue(AsyncStorage);
-
-      // 4. Resolver conexao ativa (LAN → relay → cloud)
-      const targets = getConnectionTargets();
-      const resolved = await resolveConnection(targets, fetch);
-      setConnection(resolved, targets.cloud?.relayToken ?? "");
-
-      // 5. Boot concluido — marcar para splash sair
       setBooted(true);
 
-      // Splash fica visivel por mais 600ms apos o boot para a animacao completar
-      setTimeout(() => setSplashVisible(false), 600);
+      // Splash curta depois do boot para a animação completar.
+      setTimeout(() => {
+        if (!cancelled) setSplashVisible(false);
+      }, 450);
+
+      // Permissão de GPS DEPOIS da UI: o diálogo do Android não pode segurar
+      // o boot (era o segundo suspeito do travamento na splash).
+      void requestLocationPermission();
     })();
-  }, [setConnection]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Monitor de conexão: revalida periodicamente e ao voltar para o app.
+  useEffect(() => {
+    let cancelled = false;
+
+    const tick = async () => {
+      const before = useConnectionStore.getState().connection.mode;
+      const resolved = await refreshConnection();
+      if (cancelled) return;
+      const hasSession = Boolean(useSessionStore.getState().accessToken);
+      if (before === "offline" && resolved.mode !== "offline" && hasSession) {
+        void flushPendingQueue();
+      }
+    };
+
+    const timer = setInterval(() => void tick(), CHECK_INTERVAL_MS);
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") void tick();
+    });
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      subscription.remove();
+    };
+  }, []);
 
   return (
     <>
+      <StatusBar barStyle="light-content" backgroundColor={colors.background} />
       <AnimatedSplash visible={splashVisible} />
       {booted && (
         <SafeAreaProvider>

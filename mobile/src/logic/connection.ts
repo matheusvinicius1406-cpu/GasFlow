@@ -1,10 +1,11 @@
 /**
- * connection — fallback de conexão do App do Entregador (prompt 2.2):
- *   1. LAN (WiFi do depósito)  → http://{ip}:{port}
- *   2. Nuvem (relay Fly.io)    → https://relay
- *   3. Offline                 → fila local
+ * connection — resolução do canal ativo do App do Entregador.
  *
- * Módulo puro: fetch injetado. Decisão baseada em health check (3s timeout).
+ * Ordem de produto: endpoint público (HTTPS) → fallback LAN comprovado →
+ * offline (fila local). O probe tem timeout curto e roda em paralelo, para o
+ * boot não ficar refém de um host fora do ar.
+ *
+ * Módulo puro: fetch injetado, testável via node --test.
  */
 
 export interface ConnectionTargets {
@@ -18,6 +19,13 @@ export type ConnectionMode = "lan" | "cloud" | "offline";
 export interface ResolvedConnection {
   mode: ConnectionMode;
   baseUrl: string | null;
+}
+
+/** Um endpoint candidato já com o modo que ele representa. */
+export interface ConnectionCandidate {
+  baseUrl: string;
+  mode: Exclude<ConnectionMode, "offline">;
+  relayToken?: string;
 }
 
 const PROBE_TIMEOUT_MS = 3_000;
@@ -36,8 +44,8 @@ async function probe(baseUrl: string, fetchFn: typeof fetch): Promise<boolean> {
 }
 
 /**
- * Resolve o alvo ativo: tenta LAN → nuvem → offline.
- * `prefer` permite re-tentar LAN periodicamente sem degradar a UX.
+ * Resolve o alvo ativo tentando LAN → nuvem (compatibilidade com chamadas
+ * antigas). Prefira `resolveCandidates` para a ordem pública → LAN.
  */
 export async function resolveConnection(
   targets: ConnectionTargets,
@@ -50,4 +58,27 @@ export async function resolveConnection(
     return { mode: "cloud", baseUrl: targets.cloud.baseUrl };
   }
   return { mode: "offline", baseUrl: null };
+}
+
+/**
+ * Sonda todos os candidatos em paralelo e devolve o primeiro que responder
+ * `health` 200, respeitando a ordem de preferência da lista. O tempo total é
+ * limitado a um único timeout (não soma por candidato).
+ */
+export async function resolveCandidates(
+  candidates: ConnectionCandidate[],
+  fetchFn: typeof fetch,
+): Promise<ResolvedConnection> {
+  if (candidates.length === 0) return { mode: "offline", baseUrl: null };
+
+  const results = await Promise.all(
+    candidates.map(async (candidate) => ({
+      candidate,
+      ok: await probe(candidate.baseUrl, fetchFn),
+    })),
+  );
+
+  const winner = results.find((r) => r.ok);
+  if (!winner) return { mode: "offline", baseUrl: null };
+  return { mode: winner.candidate.mode, baseUrl: winner.candidate.baseUrl };
 }

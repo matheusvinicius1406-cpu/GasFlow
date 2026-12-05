@@ -37,9 +37,9 @@ const styles = StyleSheet.create({
     alignSelf: "flex-start",
     borderRadius: radius.full,
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
+    paddingVertical: 5,
     gap: 6,
   },
   dot: { width: 6, height: 6, borderRadius: 3 },
-  label: { fontSize: typography.caption, fontWeight: "700", letterSpacing: 0.2 },
+  label: { fontSize: 11, fontWeight: "800", letterSpacing: 0.4, textTransform: "uppercase" },
 });

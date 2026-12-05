@@ -1,8 +1,8 @@
 /**
- * Input — campo de formulário com label, erro e olho de senha.
+ * Input — campo do design system.
  *
- * Borda muda de cor no foco (estado interno) para dar o mesmo feedback visual
- * do input do web (`--ring` laranja).
+ * Altura generosa (56) para uso em pé/na rua, rótulo em caixa alta discreta,
+ * anel laranja no foco e erro em vermelho. O olho da senha é um alvo grande.
  */
 
 import React, { useState } from "react";
@@ -41,7 +41,8 @@ export default function Input({ label, error, hint, secureTextEntry, ...rest }: 
             setFocused(false);
             rest.onBlur?.(e);
           }}
-          placeholderTextColor={colors.mutedForeground}
+          placeholderTextColor={colors.textSubtle}
+          selectionColor={colors.brand}
           style={styles.input}
         />
         {secureTextEntry ? (
@@ -49,10 +50,10 @@ export default function Input({ label, error, hint, secureTextEntry, ...rest }: 
             accessibilityRole="button"
             accessibilityLabel={hidden ? "Mostrar senha" : "Ocultar senha"}
             onPress={() => setHidden((v) => !v)}
-            hitSlop={8}
+            hitSlop={10}
             style={styles.toggle}
           >
-            <Text style={styles.toggleText}>{hidden ? "Mostrar" : "Ocultar"}</Text>
+            <Text style={styles.toggleText}>{hidden ? "Ver" : "Ocultar"}</Text>
           </Pressable>
         ) : null}
       </View>
@@ -65,22 +66,24 @@ export default function Input({ label, error, hint, secureTextEntry, ...rest }: 
 const styles = StyleSheet.create({
   wrap: { marginBottom: spacing.lg },
   label: {
-    color: colors.foreground,
-    fontSize: typography.label,
-    fontWeight: "600",
-    marginBottom: spacing.xs + 2,
+    color: colors.textSubtle,
+    fontSize: typography.caption,
+    fontWeight: "800",
+    letterSpacing: 1.1,
+    textTransform: "uppercase",
+    marginBottom: spacing.sm,
   },
   field: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: colors.surface,
+    backgroundColor: colors.backgroundSecondary,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: radius.lg,
-    minHeight: 48,
+    borderRadius: radius.md,
+    minHeight: 56,
     paddingHorizontal: spacing.lg,
   },
-  fieldFocused: { borderColor: colors.brand },
+  fieldFocused: { borderColor: colors.brand, backgroundColor: colors.surface },
   fieldError: { borderColor: colors.danger },
   input: {
     flex: 1,
@@ -89,7 +92,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md,
   },
   toggle: { paddingLeft: spacing.md, height: "100%", justifyContent: "center" },
-  toggleText: { color: colors.brand, fontSize: typography.label, fontWeight: "600" },
-  error: { color: colors.danger, fontSize: typography.label, marginTop: spacing.xs },
-  hint: { color: colors.mutedForeground, fontSize: typography.caption, marginTop: spacing.xs },
+  toggleText: { color: colors.brand, fontSize: typography.label, fontWeight: "800" },
+  error: { color: colors.danger, fontSize: typography.label, marginTop: spacing.sm },
+  hint: { color: colors.textSubtle, fontSize: typography.caption, marginTop: spacing.sm, lineHeight: 16 },
 });

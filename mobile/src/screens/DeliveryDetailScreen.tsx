@@ -1,19 +1,18 @@
 /**
- * DeliveryDetailScreen — dados do cliente, ações rápidas (Navegar/Ligar) e as
- * ações do fluxo start/arrive/complete/fail (todas passam pela fila offline —
- * src/logic/offlineQueue.ts).
+ * DeliveryDetailScreen — dados do cliente, ações rápidas e o fluxo da entrega.
  *
- * Cada ação só habilita no status em que ela é válida — a mesma matriz de
- * validação do backend (driver_api.can_*) via src/logic/deliveryFlow.ts —, e o
- * rodapé explica que sem sinal a ação é salva e sincroniza sozinha.
+ * Toda ação passa pela fila offline (src/logic/offlineQueue.ts) e só habilita
+ * no status correto (matriz de deliveryFlow.ts). O rodapé deixa explícito que
+ * sem sinal a ação é salva e sincronizada depois.
  */
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Linking, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import EmptyState from "../components/ui/EmptyState";
+import SectionLabel from "../components/ui/SectionLabel";
 import StatusChip from "../components/ui/StatusChip";
 import {
   FAILURE_REASONS,
@@ -46,6 +45,56 @@ interface Props {
   notice?: string | null;
 }
 
+function initials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function activeStep(status: string): number {
+  if (status === "DELIVERED" || status === "FAILED") return 3;
+  if (status === "ARRIVED") return 2;
+  if (status === "EN_ROUTE") return 1;
+  return 0;
+}
+
+interface StepProps {
+  index: number;
+  title: string;
+  description: string;
+  state: "done" | "current" | "todo";
+  last?: boolean;
+  action: React.ReactNode;
+}
+
+function Step({ index, title, description, state, last = false, action }: StepProps) {
+  const circleStyle =
+    state === "done" ? styles.stepCircleDone : state === "current" ? styles.stepCircleCurrent : styles.stepCircleTodo;
+  return (
+    <View style={styles.stepRow}>
+      <View style={styles.stepRail}>
+        <View style={[styles.stepCircle, circleStyle]}>
+          <Text
+            style={[
+              styles.stepNumber,
+              state === "todo" ? styles.stepNumberTodo : null,
+            ]}
+          >
+            {state === "done" ? "✓" : index + 1}
+          </Text>
+        </View>
+        {!last ? <View style={[styles.stepLine, state === "done" ? styles.stepLineDone : null]} /> : null}
+      </View>
+      <View style={styles.stepBody}>
+        <Text style={[styles.stepTitle, state === "todo" ? styles.stepTitleTodo : null]}>{title}</Text>
+        <Text style={styles.stepDescription}>{description}</Text>
+        <View style={styles.stepAction}>{action}</View>
+      </View>
+    </View>
+  );
+}
+
 export default function DeliveryDetailScreen({
   delivery,
   onStart,
@@ -59,6 +108,8 @@ export default function DeliveryDetailScreen({
   const canFail = isActionEnabled(delivery.status, "fail") && pendingAction === null;
   const mapsUrl = `https://waze.com/ul?q=${encodeURIComponent(delivery.address)}`;
   const callUrl = `tel:${delivery.phone.replace(/[^\d+]/g, "")}`;
+  const step = useMemo(() => activeStep(delivery.status), [delivery.status]);
+  const busy = pendingAction !== null;
 
   return (
     <ScrollView
@@ -67,21 +118,35 @@ export default function DeliveryDetailScreen({
       showsVerticalScrollIndicator={false}
     >
       {notice ? (
-        <Card style={styles.card}>
+        <Card style={[styles.card, styles.noticeCard]}>
           <Text style={styles.notice}>{notice}</Text>
         </Card>
       ) : null}
+
       <Card style={styles.card}>
         <View style={styles.cardHead}>
-          <Text style={styles.name}>{delivery.customer_name}</Text>
+          <View style={styles.avatar}>
+            <Text style={styles.avatarText}>{initials(delivery.customer_name)}</Text>
+          </View>
+          <View style={styles.headText}>
+            <Text style={styles.name} numberOfLines={2}>
+              {delivery.customer_name}
+            </Text>
+            <Text style={styles.deliveryId}>#{delivery.delivery_id}</Text>
+          </View>
           <StatusChip status={delivery.status} />
         </View>
+
+        <View style={styles.divider} />
 
         <View style={styles.infoRow}>
           <View style={styles.infoBadge}>
             <Text style={styles.infoGlyph}>⌖</Text>
           </View>
-          <Text style={styles.infoText}>{delivery.address}</Text>
+          <View style={styles.infoTextWrap}>
+            <Text style={styles.infoLabel}>Endereço de entrega</Text>
+            <Text style={styles.infoText}>{delivery.address}</Text>
+          </View>
         </View>
 
         {delivery.phone ? (
@@ -89,70 +154,114 @@ export default function DeliveryDetailScreen({
             <View style={styles.infoBadge}>
               <Text style={styles.infoGlyph}>☎</Text>
             </View>
-            <Text style={styles.infoText}>{delivery.phone}</Text>
+            <View style={styles.infoTextWrap}>
+              <Text style={styles.infoLabel}>Contato</Text>
+              <Text style={styles.infoText}>{delivery.phone}</Text>
+            </View>
           </View>
         ) : null}
 
         <View style={styles.quickActions}>
-          <Button
-            title="Navegar"
-            variant="secondary"
-            fullWidth={false}
-            style={styles.quickButton}
-            onPress={() => void Linking.openURL(mapsUrl)}
-            accessibilityLabel="Abrir rota no Waze"
-          />
-          <Button
-            title="Ligar"
-            variant="secondary"
-            fullWidth={false}
-            style={styles.quickButton}
-            onPress={() => void Linking.openURL(callUrl)}
-            accessibilityLabel="Ligar para o cliente"
-          />
+          <View style={styles.quickItem}>
+            <Button
+              title="Navegar"
+              variant="secondary"
+              compact
+              onPress={() => void Linking.openURL(mapsUrl)}
+              accessibilityLabel="Abrir rota no Waze"
+            />
+          </View>
+          <View style={styles.quickItem}>
+            <Button
+              title="Ligar"
+              variant="secondary"
+              compact
+              onPress={() => void Linking.openURL(callUrl)}
+              accessibilityLabel="Ligar para o cliente"
+              disabled={!delivery.phone}
+            />
+          </View>
         </View>
       </Card>
 
-      <Text style={styles.sectionTitle}>Andamento da entrega</Text>
+      <SectionLabel title="Andamento da entrega" style={styles.section} />
+
       <Card style={styles.card}>
-        <Button
+        <Step
+          index={0}
           title="Iniciar entrega"
-          onPress={onStart}
-          disabled={!isActionEnabled(delivery.status, "start") || pendingAction !== null}
-          testID="delivery-start"
+          description="Avisa a base que você saiu para o destino."
+          state={step > 0 ? "done" : "current"}
+          action={
+            <Button
+              title={pendingAction === "start" ? "Enviando…" : "Iniciar"}
+              compact
+              onPress={onStart}
+              disabled={!isActionEnabled(delivery.status, "start") || busy}
+              testID="delivery-start"
+            />
+          }
         />
-        <View style={styles.gap} />
-        <Button
+        <Step
+          index={1}
           title="Cheguei ao destino"
-          variant="secondary"
-          onPress={onArrive}
-          disabled={!isActionEnabled(delivery.status, "arrive") || pendingAction !== null}
-          testID="delivery-arrive"
+          description="Marca a chegada no endereço do cliente."
+          state={step > 1 ? "done" : step === 1 ? "current" : "todo"}
+          action={
+            <Button
+              title={pendingAction === "arrive" ? "Enviando…" : "Cheguei"}
+              variant="secondary"
+              compact
+              onPress={onArrive}
+              disabled={!isActionEnabled(delivery.status, "arrive") || busy}
+              testID="delivery-arrive"
+            />
+          }
         />
-        <View style={styles.gap} />
-        <Button
+        <Step
+          index={2}
           title="Concluir entrega"
-          variant="success"
-          onPress={onComplete}
-          disabled={!isActionEnabled(delivery.status, "complete") || pendingAction !== null}
-          testID="delivery-complete"
+          description="Confirma a entrega e libera o comprovante."
+          state={step > 2 ? "done" : step === 2 ? "current" : "todo"}
+          last
+          action={
+            <Button
+              title={pendingAction === "complete" ? "Enviando…" : "Concluir"}
+              variant="success"
+              compact
+              onPress={onComplete}
+              disabled={!isActionEnabled(delivery.status, "complete") || busy}
+              testID="delivery-complete"
+            />
+          }
         />
-        <View style={styles.gap} />
-        <Button
-          title="Reportar problema"
-          variant="danger"
-          onPress={() => setPickingReason((open) => !open)}
-          disabled={!canFail}
-          testID="delivery-fail"
-        />
+      </Card>
+
+      <Card style={[styles.card, styles.problemCard]}>
+        <View style={styles.problemHead}>
+          <View style={styles.problemText}>
+            <Text style={styles.problemTitle}>Problema na entrega?</Text>
+            <Text style={styles.problemSub}>Registre o motivo para a base reagir.</Text>
+          </View>
+          <Button
+            title={pickingReason ? "Fechar" : "Reportar"}
+            variant="danger"
+            compact
+            onPress={() => setPickingReason((open) => !open)}
+            disabled={!canFail}
+            testID="delivery-fail"
+          />
+        </View>
+
         {pickingReason && canFail ? (
           <View style={styles.reasonBox} testID="delivery-fail-reasons">
             <Text style={styles.reasonTitle}>Qual foi o impedimento?</Text>
             {FAILURE_REASONS.map((reason) => (
-              <View key={reason.value} style={styles.gap}>
+              <View key={reason.value} style={styles.reasonItem}>
                 <Button
                   title={reason.label}
                   variant="secondary"
+                  compact
                   onPress={() => {
                     setPickingReason(false);
                     onFail(reason.value);
@@ -185,67 +294,95 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   content: { padding: spacing.lg, paddingBottom: spacing.xxxl },
   card: { padding: spacing.lg },
-  /** Aviso de falha de gravação — precisa saltar aos olhos, não sumir. */
+  noticeCard: { borderColor: "rgba(255, 90, 95, 0.5)", marginBottom: spacing.md },
   notice: {
     color: colors.danger,
     fontSize: typography.body,
     lineHeight: 21,
-    fontWeight: "600",
+    fontWeight: "700",
   },
-  cardHead: {
-    flexDirection: "row",
+  cardHead: { flexDirection: "row", alignItems: "center", gap: spacing.md },
+  avatar: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: colors.brandSoft,
+    borderWidth: 1,
+    borderColor: "rgba(255, 107, 26, 0.4)",
     alignItems: "center",
-    justifyContent: "space-between",
-    gap: spacing.md,
-    marginBottom: spacing.lg,
+    justifyContent: "center",
   },
-  name: { flex: 1, color: colors.foreground, fontSize: typography.h2, fontWeight: "800" },
+  avatarText: { color: colors.brand, fontSize: typography.body, fontWeight: "900", letterSpacing: 0.5 },
+  headText: { flex: 1 },
+  name: { color: colors.foreground, fontSize: typography.h2, fontWeight: "900", letterSpacing: -0.4 },
+  deliveryId: { color: colors.textSubtle, fontSize: 11, fontWeight: "700", marginTop: 2, letterSpacing: 0.4 },
+  divider: { height: 1, backgroundColor: colors.hairline, marginVertical: spacing.lg },
   infoRow: { flexDirection: "row", gap: spacing.md, marginBottom: spacing.md, alignItems: "flex-start" },
   infoBadge: {
-    width: 32,
-    height: 32,
+    width: 34,
+    height: 34,
     borderRadius: radius.md,
-    backgroundColor: colors.surfaceMuted,
+    backgroundColor: colors.backgroundSecondary,
+    borderWidth: 1,
+    borderColor: colors.border,
     alignItems: "center",
     justifyContent: "center",
   },
   infoGlyph: { color: colors.brand, fontSize: 15, fontWeight: "700" },
-  infoText: {
-    flex: 1,
-    color: colors.foreground,
-    fontSize: typography.body,
-    lineHeight: 21,
-    paddingTop: 5,
+  infoTextWrap: { flex: 1, paddingTop: 1 },
+  infoLabel: {
+    color: colors.textSubtle,
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 0.8,
+    textTransform: "uppercase",
   },
+  infoText: { color: colors.foreground, fontSize: typography.bodySm, lineHeight: 20, marginTop: 2 },
   quickActions: { flexDirection: "row", gap: spacing.md, marginTop: spacing.sm },
-  quickButton: { flex: 1 },
-  sectionTitle: {
-    color: colors.foreground,
-    fontSize: typography.h3,
-    fontWeight: "700",
-    marginTop: spacing.xl,
-    marginBottom: spacing.md,
+  quickItem: { flex: 1 },
+  section: { marginTop: spacing.xxl },
+  stepRow: { flexDirection: "row", gap: spacing.md },
+  stepRail: { alignItems: "center", width: 30 },
+  stepCircle: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
   },
-  /** Lista de motivos de falha: só aparece depois de "Reportar problema". */
-  reasonBox: {
-    marginTop: spacing.md,
-    paddingTop: spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: colors.surfaceMuted,
-  },
+  stepCircleDone: { backgroundColor: colors.successSoft, borderColor: colors.success },
+  stepCircleCurrent: { backgroundColor: colors.brandSoft, borderColor: colors.brand },
+  stepCircleTodo: { backgroundColor: colors.backgroundSecondary, borderColor: colors.border },
+  stepNumber: { color: colors.foreground, fontSize: typography.caption, fontWeight: "900" },
+  stepNumberTodo: { color: colors.textSubtle },
+  stepLine: { width: 2, flex: 1, backgroundColor: colors.hairline, marginVertical: 4 },
+  stepLineDone: { backgroundColor: "rgba(46, 213, 115, 0.35)" },
+  stepBody: { flex: 1, paddingBottom: spacing.xl },
+  stepTitle: { color: colors.foreground, fontSize: typography.body, fontWeight: "800" },
+  stepTitleTodo: { color: colors.mutedForeground },
+  stepDescription: { color: colors.textSubtle, fontSize: typography.caption, lineHeight: 16, marginTop: 2 },
+  stepAction: { marginTop: spacing.sm, alignItems: "flex-start" },
+  problemCard: { marginTop: spacing.lg, borderColor: "rgba(255, 90, 95, 0.25)" },
+  problemHead: { flexDirection: "row", alignItems: "center", gap: spacing.md },
+  problemText: { flex: 1 },
+  problemTitle: { color: colors.foreground, fontSize: typography.body, fontWeight: "800" },
+  problemSub: { color: colors.textSubtle, fontSize: typography.caption, marginTop: 2 },
+  reasonBox: { marginTop: spacing.lg, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: colors.hairline },
   reasonTitle: {
     color: colors.foreground,
-    fontSize: typography.body,
-    fontWeight: "700",
+    fontSize: typography.label,
+    fontWeight: "800",
     marginBottom: spacing.sm,
   },
-  gap: { height: spacing.sm },
+  reasonItem: { marginBottom: spacing.sm },
   footnote: {
-    color: colors.mutedForeground,
+    color: colors.textSubtle,
     fontSize: typography.caption,
     textAlign: "center",
     lineHeight: 17,
-    marginTop: spacing.xl,
+    marginTop: spacing.xxl,
+    paddingHorizontal: spacing.lg,
   },
   loading: { flex: 1, backgroundColor: colors.background, justifyContent: "center" },
 });

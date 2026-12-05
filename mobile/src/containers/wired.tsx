@@ -49,9 +49,8 @@ import {
   type AsyncStorageLike,
 } from "../logic/queuePersistence";
 import type { QueueOwner } from "../logic/offlineQueue";
-import { resolveConnection, type ResolvedConnection } from "../logic/connection";
-import { getConnectionTargets, setConnectionConfig } from "../logic/config";
-import { getServerUrlStorage, normalizeServerUrl } from "../logic/serverConfig";
+import { refreshConnection, connectionDisplay } from "../logic/connectionManager";
+import { useConnectionStore } from "../logic/connectionStore";
 import { nextStatusAfter, type DeliveryFlowAction } from "../logic/deliveryFlow";
 import {
   type DriverAvailability,
@@ -64,25 +63,10 @@ import { createBackgroundTracking } from "../logic/backgroundTracking";
 export type RouteTodayScreenWiredProps = NativeStackScreenProps<RootStackParamList, "RouteToday">;
 export type DeliveryDetailScreenWiredProps = NativeStackScreenProps<RootStackParamList, "DeliveryDetail">;
 
-/** Url de conexão ativa — setada pelo app container a partir do resolveConnection. */
-interface ConnectionStore {
-  connection: ResolvedConnection;
-  /** Token compartilhado do relay (X-Relay-Token) — usado pelo rastreamento na nuvem. */
-  relayToken: string;
-  /**
-   * `true` até o primeiro `resolveConnection` terminar. Sem isso a tela de
-   * login mostraria "Offline" durante o probe inicial, que é um estado falso.
-   */
-  checking: boolean;
-  setConnection: (c: ResolvedConnection, relayToken?: string) => void;
-}
-import { create } from "zustand";
-export const useConnectionStore = create<ConnectionStore>((set) => ({
-  connection: { mode: "offline", baseUrl: null },
-  relayToken: "",
-  checking: true,
-  setConnection: (connection, relayToken = "") => set({ connection, relayToken, checking: false }),
-}));
+// ── Conexão (store) ──────────────────────────────────────────
+// O store vive em `logic/connectionStore.ts` (para evitar ciclos com App).
+// Reexport mantém a API antiga usada por telas e testes.
+export { useConnectionStore } from "../logic/connectionStore";
 
 /**
  * Fila offline persistente (prompt 3.1). O snapshot vive no AsyncStorage e é
@@ -151,6 +135,20 @@ export function persistOfflineQueue(): Promise<void> {
  * são preservadas para a próxima sessão do mesmo motorista e deixam de ser
  * reproduzidas por qualquer outra identidade (filtro por owner no flush).
  */
+/**
+ * Replay da fila offline fora de uma tela (usado pelo monitor de conexão do
+ * App): só roda com canal ativo e identidade conhecida; sem isso a fila fica
+ * intacta para o próximo tick.
+ */
+export async function flushPendingQueue(): Promise<void> {
+  if (useConnectionStore.getState().connection.mode === "offline") return;
+  const owner = currentQueueOwner();
+  if (!owner) return;
+  queuePersistence.setSessionOwner(owner);
+  queuePersistence.claimUnowned(owner);
+  await deliveryQueue.flush(makeTransport(), { owner });
+}
+
 export function onSessionClosed(): { held: number } {
   const held = queuePersistence.heldForOtherOwner(null).length;
   queuePersistence.setSessionOwner(null);
@@ -416,48 +414,52 @@ export function makeTransport() {
 
 export function LoginScreenWired() {
   const setSession = useSessionStore((s) => s.setSession);
-  const [initialServerUrl, setInitialServerUrl] = useState<string | null>(null);
-  // Estado real da conexão (LAN/nuvem/offline) — o login só exibe, não decide.
-  const connectionMode = useConnectionStore((s) =>
-    s.checking ? "checking" : s.connection.mode,
-  );
+  const connection = useConnectionStore((s) => s.connection);
+  const checking = useConnectionStore((s) => s.checking);
+  const reconnecting = useConnectionStore((s) => s.reconnecting);
 
-  useEffect(() => {
-    void getServerUrlStorage()
-      .get()
-      .then((stored) => setInitialServerUrl(normalizeServerUrl(stored ?? "") ?? "http://127.0.0.1:8000"));
+  /**
+   * Garante um canal ativo antes de autenticar. O entregador não configura
+   * endereço: o app sonda o endpoint público e, se o build tiver fallback LAN
+   * homologado, tenta a LAN. Sem resposta, o erro é explícito.
+   */
+  const ensureConnection = useCallback(async () => {
+    const current = useConnectionStore.getState().connection;
+    if (current.baseUrl) return current;
+    return refreshConnection();
   }, []);
 
   const doLogin = useCallback(
-    async (username: string, password: string, serverUrl: string) => {
-      const url = normalizeServerUrl(serverUrl);
-      if (!url) {
+    async (username: string, password: string) => {
+      let active = await ensureConnection();
+      if (!active.baseUrl) {
         throw new Error(
-          "Informe o servidor no formato http://IP_DO_SERVIDOR (Home Server, porta 80) ou http://10.0.2.2:8000 (emulador).",
+          "Home Server inacessível — verifique o Wi-Fi do depósito ou tente novamente.",
         );
       }
-      setConnectionConfig({ lanBaseUrl: url });
-      await getServerUrlStorage().set(url);
-      const targets = getConnectionTargets();
-      const resolved = await resolveConnection(targets, fetch);
-      useConnectionStore.getState().setConnection(resolved, targets.cloud?.relayToken ?? "");
-
-      const { connection } = useConnectionStore.getState();
-      if (!connection.baseUrl) throw new Error("Servidor inacessível — confira o endereço e a rede.");
 
       let result;
       try {
-        result = await operatorLogin(fetch, connection.baseUrl, username, password);
+        result = await operatorLogin(fetch, active.baseUrl, username, password);
       } catch (err) {
         const msg = err instanceof Error ? err.message : "";
         if (err instanceof Error && err.name === "PasswordChangeRequiredError") throw err;
-        if (/Network request failed|timed? ?out/i.test(msg)) {
-          throw new Error("Servidor inacessível — confira o endereço e a rede.");
-        }
-        if (/HTTP 40[01]/i.test(msg) || /credenciais|password|username/i.test(msg)) {
+
+        // Uma revalidação antes de culpar credenciais: o canal pode ter caído
+        // entre o boot e o toque em Entrar.
+        if (/Network request failed|timed? ?out|Failed to fetch/i.test(msg)) {
+          const retry = await refreshConnection();
+          if (!retry.baseUrl) {
+            throw new Error(
+              "Não foi possível falar com o Home Server. Verifique a rede e tente novamente.",
+            );
+          }
+          result = await operatorLogin(fetch, retry.baseUrl, username, password);
+        } else if (/HTTP 40[01]/i.test(msg) || /credenciais|password|username/i.test(msg)) {
           throw new Error("Usuário ou senha inválidos.");
+        } else {
+          throw err instanceof Error ? err : new Error("Falha no login.");
         }
-        throw err instanceof Error ? err : new Error("Falha no login.");
       }
 
       const access = result.access_token || result.token || "";
@@ -469,34 +471,28 @@ export function LoginScreenWired() {
       });
       return { access_token: access, refresh_token: result.refresh_token, driver_id: "" };
     },
-    [setSession]
+    [ensureConnection, setSession]
   );
 
   /**
    * Vinculação por QR Code (D2). O payload já chega validado pelo
-   * `PairingScreen`; aqui só resolvemos o servidor, trocamos o QR pela sessão
-   * DRIVER e publicamos no store — o mesmo caminho do login, sem senha.
+   * `PairingScreen`; aqui garantimos o canal, trocamos o QR pela sessão DRIVER
+   * e publicamos no store — o mesmo caminho do login, sem senha.
    */
   const doPairQr = useCallback(
-    async (payload: string, serverUrl: string) => {
-      const url = normalizeServerUrl(serverUrl);
-      if (!url) {
-        throw new Error("Informe o servidor antes de vincular o aparelho.");
+    async (payload: string) => {
+      const active = await ensureConnection();
+      if (!active.baseUrl) {
+        throw new Error(
+          "Home Server inacessível — não foi possível vincular o aparelho agora.",
+        );
       }
-      setConnectionConfig({ lanBaseUrl: url });
-      await getServerUrlStorage().set(url);
-      const targets = getConnectionTargets();
-      const resolved = await resolveConnection(targets, fetch);
-      useConnectionStore.getState().setConnection(resolved, targets.cloud?.relayToken ?? "");
-
-      const { connection } = useConnectionStore.getState();
-      if (!connection.baseUrl) throw new Error("Servidor inacessível — confira o endereço e a rede.");
 
       const installationId = await getInstallationId();
       const deviceName = Platform.OS === "android" ? "Android" : Platform.OS === "ios" ? "iOS" : "Device";
       const session = await consumeQrChallenge(
         fetch,
-        connection.baseUrl,
+        active.baseUrl,
         payload,
         deviceName,
         installationId,
@@ -510,18 +506,18 @@ export function LoginScreenWired() {
         mustChangePassword: Boolean(session.user?.must_change_password),
       });
     },
-    [setSession]
+    [ensureConnection, setSession]
   );
 
-  // A navegação reage ao store (accessToken); o onLogin é redundante aqui.
-  if (initialServerUrl === null) return null;
   return (
     <LoginScreen
-      onLogin={() => undefined}
       doLogin={doLogin}
       doPairQr={doPairQr}
-      initialServerUrl={initialServerUrl}
-      connectionMode={connectionMode}
+      connectionMode={checking ? "checking" : connection.mode}
+      checking={checking}
+      reconnecting={reconnecting}
+      baseUrl={connection.baseUrl}
+      onRetryConnection={() => void refreshConnection()}
     />
   );
 }
@@ -619,8 +615,11 @@ export function useDriverRealtime(opts?: { onRouteOptimized?: (orderedIds: strin
 export function RouteTodayScreenWired({ navigation }: NativeStackScreenProps<RootStackParamList, "RouteToday">) {
   const token = useSessionStore((s) => s.accessToken);
   const { connection } = useConnectionStore();
+  const checking = useConnectionStore((s) => s.checking);
+  const reconnecting = useConnectionStore((s) => s.reconnecting);
   const [deliveries, setDeliveries] = useState<RouteDelivery[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   // Fase 7.5: km do dia (calculado do histórico no backend).
   const [todayDistanceKm, setTodayDistanceKm] = useState<number | null>(null);
   // Estado confirmado pelo servidor — não é inferido da conexão.
@@ -701,6 +700,25 @@ export function RouteTodayScreenWired({ navigation }: NativeStackScreenProps<Roo
     if (connection.mode !== "offline") void flushQueue();
   }, [connection.mode, flushQueue]);
 
+  // Ao recuperar o canal, atualiza rota, km e disponibilidade sem o
+  // entregador precisar puxar a tela.
+  useEffect(() => {
+    if (connection.mode !== "offline" && connection.baseUrl) {
+      void reload();
+      void reloadDistance();
+    }
+  }, [connection.mode, connection.baseUrl, reload, reloadDistance]);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await refreshConnection();
+      await Promise.all([reload(), reloadDistance()]);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [reload, reloadDistance]);
+
   // F2.5: gate de rastreamento acompanha as entregas desta tela (auto on/off).
   useTrackingGate(deliveries);
   // Realtime: eventos do canal driver:{driver_id} + gate de senha (4003).
@@ -732,17 +750,25 @@ export function RouteTodayScreenWired({ navigation }: NativeStackScreenProps<Roo
     ),
   });
 
+  const connectionInfo = connectionDisplay(
+    connection.mode,
+    checking,
+    reconnecting,
+    connection.baseUrl,
+  );
+
   return (
     <View style={{ flex: 1 }}>
-      {connection.mode === "offline" ? (
-        <Banner tone="warning">Sem conexão — as ações ficam salvas e sincronizam depois</Banner>
-      ) : null}
       {error ? <Banner tone="danger">{error}</Banner> : null}
       <RouteTodayScreen
         deliveries={deliveries}
         todayDistanceKm={todayDistanceKm ?? undefined}
         availability={availability}
         availabilityBusy={availabilityBusy}
+        connection={connectionInfo}
+        onRetryConnection={() => void refreshConnection()}
+        refreshing={refreshing}
+        onRefresh={() => void onRefresh()}
         onToggleAvailability={() => void toggleAvailability()}
         onStartRoute={() => {
           // F2.5: rastreio já liga sozinho com entrega atribuída (gate B2);

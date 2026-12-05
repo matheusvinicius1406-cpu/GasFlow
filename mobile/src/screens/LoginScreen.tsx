@@ -1,17 +1,15 @@
 /**
- * LoginScreen — Área do Entregador.
+ * LoginScreen — porta de entrada do entregador.
  *
- * O visual foi reorganizado, mas a autenticação NÃO mudou: os mesmos props
- * (`doLogin`, `onLogin`, `initialServerUrl`) e o mesmo fluxo de
- * `must_change_password` continuam vindo de `containers/wired.tsx`.
- *
- * O endereço do servidor continua configurável e persistido no Keychain; ele
- * só deixou de ocupar o destaque principal (painel expansível).
+ * Regras de produto:
+ *  - NÃO existe campo de servidor: o app resolve o Home Server sozinho.
+ *  - O estado da conexão é real (vem do probe), nunca presumido.
+ *  - Falha de conexão tem recuperação explícita ("Tentar novamente").
+ *  - Autenticação é a mesma de sempre: `doLogin` → /auth/login.
  */
 
 import React, { useMemo, useState } from "react";
 import {
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -24,90 +22,82 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
+import ConnectionPill from "../components/ui/ConnectionPill";
 import Input from "../components/ui/Input";
 import Logo from "../components/ui/Logo";
 import PairingScreen from "./PairingScreen";
 import { APP_VERSION } from "../generated/version.ts";
+import { connectionDisplay } from "../logic/connectionManager";
 import {
-  connectionLabel,
   hasLoginErrors,
-  serverHostname,
   validateLoginForm,
   type LoginFormErrors,
 } from "../logic/loginValidation.ts";
 import { colors, radius, spacing, typography } from "../theme";
 
 interface Props {
-  onLogin: (tokens: { access_token: string; refresh_token: string; driver_id: string }) => void;
   doLogin: (
     username: string,
     password: string,
-    serverUrl: string,
   ) => Promise<{ access_token: string; refresh_token: string; driver_id: string }>;
-  initialServerUrl?: string;
   /** Estado real da conexão (LAN/nuvem/offline), vindo do store. */
   connectionMode?: "lan" | "cloud" | "offline" | "checking";
+  /** Probe inicial ainda em andamento. */
+  checking?: boolean;
+  /** Revalidação em andamento com estado anterior conhecido. */
+  reconnecting?: boolean;
+  /** Base URL ativa (para exibir apenas o host, sem caminho). */
+  baseUrl?: string | null;
+  /** Refaz o probe do Home Server. */
+  onRetryConnection?: () => void;
   /**
-   * Vinculação por QR Code (D2). Sem este callback a tela não oferece o atalho —
-   * mantém a tela de login utilizável em ambientes sem backend de desafios.
+   * Vinculação por QR Code (D2). Sem este callback a tela não oferece o atalho.
    */
-  doPairQr?: (payload: string, serverUrl: string) => Promise<void>;
+  doPairQr?: (payload: string) => Promise<void>;
 }
 
-const CONNECTION_TONE: Record<string, { fg: string; bg: string }> = {
-  lan: { fg: colors.success, bg: colors.successSoft },
-  cloud: { fg: colors.info, bg: colors.infoSoft },
-  offline: { fg: colors.warning, bg: colors.warningSoft },
-  checking: { fg: colors.mutedForeground, bg: colors.surfaceMuted },
-};
-
 export default function LoginScreen({
-  onLogin,
   doLogin,
-  initialServerUrl,
   connectionMode = "checking",
+  checking = true,
+  reconnecting = false,
+  baseUrl = null,
+  onRetryConnection,
   doPairQr,
 }: Props) {
   const insets = useSafeAreaInsets();
-  const [server, setServer] = useState(initialServerUrl ?? "");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [serverOpen, setServerOpen] = useState(!(initialServerUrl ?? "").trim());
   const [fieldErrors, setFieldErrors] = useState<LoginFormErrors>({});
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [attempted, setAttempted] = useState(false);
   const [pairingOpen, setPairingOpen] = useState(false);
 
-  const mode = connectionMode in CONNECTION_TONE ? connectionMode : "checking";
-  const tone = CONNECTION_TONE[mode];
-  const modeLabel = connectionLabel(mode);
-
-  const serverSummary = useMemo(() => {
-    const value = server.trim();
-    if (!value) return "Não configurado";
-    // Sem `new URL`: no React Native `URL.host` não existe (lança).
-    return serverHostname(value) ?? value;
-  }, [server]);
+  const isChecking = connectionMode === "checking" || checking;
+  const actualMode = connectionMode === "checking" ? "offline" : connectionMode;
+  const display = useMemo(
+    () => connectionDisplay(actualMode, isChecking, reconnecting, baseUrl),
+    [actualMode, isChecking, reconnecting, baseUrl],
+  );
 
   const submit = async () => {
     setAttempted(true);
     setError(null);
-    const validation = validateLoginForm({ server, username, password });
+    const validation = validateLoginForm({ username, password });
     setFieldErrors(validation);
     if (hasLoginErrors(validation)) return;
 
     setLoading(true);
     try {
-      const tokens = await doLogin(username.trim(), password, server.trim());
-      onLogin(tokens);
+      await doLogin(username.trim(), password);
     } catch (err) {
       const message = err instanceof Error && err.message ? err.message : "";
       if (/senha incorreta|credenciais|usuário ou senha|invalid/i.test(message)) {
         setError("Usuário ou senha inválidos.");
-      } else if (/rede|conex|servidor inacess|timeout|timed out|network/i.test(message)) {
+      } else if (/rede|conex|inacess|timeout|timed out|network|home server/i.test(message)) {
         setError(
-          "Não foi possível falar com o servidor. Confira o endereço, o Wi-Fi e se o Home Server está ligado.",
+          "Não foi possível falar com o Home Server. Verifique o Wi-Fi do depósito ou toque em “Tentar novamente”.",
         );
       } else {
         setError(message || "Não foi possível entrar. Tente novamente.");
@@ -118,10 +108,7 @@ export default function LoginScreen({
   };
 
   const disabled =
-    loading ||
-    username.trim().length === 0 ||
-    password.length === 0 ||
-    server.trim().length === 0;
+    loading || username.trim().length === 0 || password.length === 0;
 
   return (
     <KeyboardAvoidingView
@@ -135,153 +122,135 @@ export default function LoginScreen({
       <ScrollView
         contentContainerStyle={[
           styles.scroll,
-          { paddingTop: insets.top + spacing.xxl, paddingBottom: insets.bottom + spacing.xl },
+          {
+            paddingTop: insets.top + spacing.xl,
+            paddingBottom: insets.bottom + spacing.xxl,
+          },
         ]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.brand}>
-          <View style={styles.brandBadge}>
-            <Logo size={52} />
-          </View>
-          <Text style={styles.wordmark}>GasFlow</Text>
-          <Text style={styles.role}>Área do Entregador</Text>
-          <View style={[styles.statusChip, { backgroundColor: tone.bg, borderColor: tone.fg }]}>
-            <View style={[styles.statusDot, { backgroundColor: tone.fg }]} />
-            <Text style={[styles.statusText, { color: tone.fg }]}>{modeLabel}</Text>
+        <View style={styles.topBar}>
+          <Text style={styles.topBrand}>GasFlow</Text>
+          <View style={styles.versionPill}>
+            <Text style={styles.versionText}>v{APP_VERSION.versionName}</Text>
           </View>
         </View>
 
-        <Text style={styles.welcome}>Bem-vindo de volta. Entre para ver sua rota do dia.</Text>
+        <View style={styles.hero}>
+          <View style={styles.markRing}>
+            <View style={styles.markInner}>
+              <Logo size={54} />
+            </View>
+          </View>
+          <Text style={styles.eyebrow}>Driver Pro</Text>
+          <Text style={styles.title}>Seu dia começa aqui.</Text>
+          <Text style={styles.subtitle}>
+            Rota, entregas e sincronização em um só lugar.
+          </Text>
+        </View>
+
+        <Card style={styles.connectionCard}>
+          <ConnectionPill display={display} onRetry={onRetryConnection} />
+          <Text style={styles.connectionNote}>
+            Conexão com o Home Server configurada automaticamente.
+          </Text>
+        </Card>
 
         {pairingOpen && doPairQr ? (
           <PairingScreen
-            onSubmit={(payload) => {
-              if (!doPairQr) return Promise.resolve();
-              return doPairQr(payload, server.trim());
-            }}
+            onSubmit={(payload) => doPairQr(payload)}
             onCancel={() => setPairingOpen(false)}
           />
         ) : (
-        <Card style={styles.card}>
-          <Input
-            label="Usuário"
-            placeholder="seu usuário"
-            autoCapitalize="none"
-            autoCorrect={false}
-            autoComplete="username"
-            textContentType="username"
-            returnKeyType="next"
-            value={username}
-            onChangeText={(value) => {
-              setUsername(value);
-              if (attempted) {
-                setFieldErrors((prev) => ({ ...prev, username: undefined }));
-              }
-            }}
-            error={fieldErrors.username}
-          />
+          <Card style={styles.formCard}>
+            <Text style={styles.formTitle}>Entrar na sua conta</Text>
+            <Text style={styles.formSubtitle}>
+              Use o usuário e a senha fornecidos pela sua base.
+            </Text>
 
-          <Input
-            label="Senha"
-            placeholder="sua senha"
-            secureTextEntry
-            autoCapitalize="none"
-            autoCorrect={false}
-            autoComplete="password"
-            textContentType="password"
-            returnKeyType="go"
-            value={password}
-            onChangeText={(value) => {
-              setPassword(value);
-              if (attempted) {
-                setFieldErrors((prev) => ({ ...prev, password: undefined }));
-              }
-            }}
-            onSubmitEditing={() => void submit()}
-            error={fieldErrors.password}
-          />
-
-          {error ? (
-            <View
-              style={styles.errorBox}
-              accessibilityLiveRegion="polite"
-              accessibilityRole="alert"
-            >
-              <Text style={styles.errorText}>{error}</Text>
-            </View>
-          ) : null}
-
-          <Button
-            title={loading ? "Entrando…" : "Entrar"}
-            onPress={() => void submit()}
-            loading={loading}
-            disabled={disabled}
-            accessibilityLabel="Entrar na Área do Entregador"
-          />
-
-          {doPairQr ? (
-            <Button
-              title="Vincular este aparelho com QR Code"
-              variant="ghost"
-              onPress={() => setPairingOpen(true)}
-              disabled={loading}
-              accessibilityLabel="Vincular este aparelho com QR Code"
+            <Input
+              label="Usuário"
+              placeholder="seu usuário"
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="username"
+              textContentType="username"
+              returnKeyType="next"
+              value={username}
+              onChangeText={(value) => {
+                setUsername(value);
+                if (attempted) {
+                  setFieldErrors((prev) => ({ ...prev, username: undefined }));
+                }
+              }}
+              error={fieldErrors.username}
             />
-          ) : null}
 
-          {/* Servidor: configurável, mas fora do caminho principal. */}
-          <Pressable
-            onPress={() => setServerOpen((open) => !open)}
-            style={styles.serverToggle}
-            accessibilityRole="button"
-            accessibilityState={{ expanded: serverOpen }}
-            accessibilityLabel="Configurar servidor"
-          >
-            <View style={styles.serverToggleText}>
-              <Text style={styles.serverLabel}>Servidor</Text>
-              <Text style={styles.serverValue} numberOfLines={1}>
-                {serverSummary}
-              </Text>
-            </View>
-            <Text style={styles.serverAction}>{serverOpen ? "Ocultar" : "Alterar"}</Text>
-          </Pressable>
+            <Input
+              label="Senha"
+              placeholder="sua senha"
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="password"
+              textContentType="password"
+              returnKeyType="go"
+              value={password}
+              onChangeText={(value) => {
+                setPassword(value);
+                if (attempted) {
+                  setFieldErrors((prev) => ({ ...prev, password: undefined }));
+                }
+              }}
+              onSubmitEditing={() => void submit()}
+              error={fieldErrors.password}
+            />
 
-          {serverOpen ? (
-            <View style={styles.serverPanel}>
-              <Input
-                label="Endereço do Home Server"
-                placeholder="http://IP_DO_SERVIDOR"
-                hint="Porta 80, sem :8000. Emulador: http://10.0.2.2:8000. HTTPS também é aceito."
-                keyboardType="url"
-                autoCapitalize="none"
-                autoCorrect={false}
-                value={server}
-                onChangeText={(value) => {
-                  setServer(value);
-                  if (attempted) {
-                    setFieldErrors((prev) => ({ ...prev, server: undefined }));
-                  }
-                }}
-                error={fieldErrors.server}
-              />
-            </View>
-          ) : null}
-        </Card>
+            {error ? (
+              <View
+                style={styles.errorBox}
+                accessibilityLiveRegion="polite"
+                accessibilityRole="alert"
+              >
+                <Text style={styles.errorText}>{error}</Text>
+              </View>
+            ) : null}
+
+            <Button
+              title={loading ? "Entrando…" : "Entrar"}
+              onPress={() => void submit()}
+              loading={loading}
+              disabled={disabled}
+              accessibilityLabel="Entrar na Área do Entregador"
+            />
+
+            {doPairQr ? (
+              <>
+                <View style={styles.divider}>
+                  <View style={styles.dividerLine} />
+                  <Text style={styles.dividerText}>ou</Text>
+                  <View style={styles.dividerLine} />
+                </View>
+                <Pressable
+                  onPress={() => setPairingOpen(true)}
+                  disabled={loading}
+                  accessibilityRole="button"
+                  accessibilityLabel="Vincular este aparelho com QR Code"
+                  style={styles.qrLink}
+                >
+                  <Text style={styles.qrLinkText}>Vincular aparelho com QR Code</Text>
+                </Pressable>
+              </>
+            ) : null}
+          </Card>
         )}
 
-        {loading ? (
-          <View style={styles.loadingRow}>
-            <ActivityIndicator size="small" color={colors.brand} />
-            <Text style={styles.loadingText}>Conectando ao servidor…</Text>
-          </View>
-        ) : null}
-
         <Text style={styles.footer}>
-          GasFlow · v{APP_VERSION.versionName}
+          Sessão protegida pelo Keystore do Android
         </Text>
         <Text style={styles.footerHint}>
-          Sessão e servidor protegidos pelo Keystore do Android.
+          GasFlow Driver PRO · {APP_VERSION.versionName} ({APP_VERSION.versionCode})
         </Text>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -292,121 +261,146 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   glowTop: {
     position: "absolute",
-    top: -120,
-    left: -80,
-    width: 260,
-    height: 260,
-    borderRadius: 130,
-    backgroundColor: "rgba(249, 115, 22, 0.10)",
-  },
-  glowBottom: {
-    position: "absolute",
-    bottom: -140,
-    right: -90,
+    top: -140,
+    left: -90,
     width: 300,
     height: 300,
     borderRadius: 150,
-    backgroundColor: "rgba(249, 115, 22, 0.06)",
+    backgroundColor: "rgba(255, 107, 26, 0.12)",
+  },
+  glowBottom: {
+    position: "absolute",
+    bottom: -160,
+    right: -100,
+    width: 320,
+    height: 320,
+    borderRadius: 160,
+    backgroundColor: "rgba(255, 107, 26, 0.05)",
   },
   scroll: {
     flexGrow: 1,
     justifyContent: "center",
     paddingHorizontal: spacing.xl,
   },
-  brand: { alignItems: "center", marginBottom: spacing.lg },
-  brandBadge: {
-    width: 84,
-    height: 84,
-    borderRadius: 24,
-    backgroundColor: colors.backgroundSecondary,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: spacing.md,
-  },
-  wordmark: {
-    color: colors.foreground,
-    fontSize: typography.display,
-    fontWeight: "800",
-    letterSpacing: -0.6,
-  },
-  role: {
-    color: colors.brand,
-    fontSize: typography.label,
-    fontWeight: "700",
-    letterSpacing: 1.6,
-    textTransform: "uppercase",
-    marginTop: spacing.xs,
-  },
-  statusChip: {
+  topBar: {
     flexDirection: "row",
     alignItems: "center",
-    gap: spacing.xs,
+    justifyContent: "space-between",
+    marginBottom: spacing.xxl,
+  },
+  topBrand: {
+    color: colors.foreground,
+    fontSize: typography.h3,
+    fontWeight: "800",
+    letterSpacing: -0.3,
+  },
+  versionPill: {
     borderWidth: 1,
+    borderColor: colors.border,
     borderRadius: radius.full,
     paddingHorizontal: spacing.md,
     paddingVertical: 4,
-    marginTop: spacing.md,
+    backgroundColor: colors.backgroundSecondary,
   },
-  statusDot: { width: 7, height: 7, borderRadius: 4 },
-  statusText: { fontSize: typography.caption, fontWeight: "700" },
-  welcome: {
+  versionText: { color: colors.textSubtle, fontSize: typography.caption, fontWeight: "700" },
+  hero: { alignItems: "center", marginBottom: spacing.xl },
+  markRing: {
+    width: 96,
+    height: 96,
+    borderRadius: 30,
+    backgroundColor: "rgba(255, 107, 26, 0.10)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 107, 26, 0.35)",
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: spacing.lg,
+  },
+  markInner: {
+    width: 76,
+    height: 76,
+    borderRadius: 22,
+    backgroundColor: colors.backgroundSecondary,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  eyebrow: {
+    color: colors.brand,
+    fontSize: typography.caption,
+    fontWeight: "900",
+    letterSpacing: 3,
+    textTransform: "uppercase",
+    marginBottom: spacing.sm,
+  },
+  title: {
+    color: colors.foreground,
+    fontSize: 30,
+    fontWeight: "900",
+    letterSpacing: -0.8,
+    textAlign: "center",
+  },
+  subtitle: {
     color: colors.mutedForeground,
     fontSize: typography.bodySm,
     textAlign: "center",
     lineHeight: 20,
-    marginBottom: spacing.lg,
+    marginTop: spacing.sm,
+    maxWidth: 300,
   },
-  card: { padding: spacing.xl },
+  connectionCard: {
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.lg,
+    marginBottom: spacing.lg,
+    alignItems: "center",
+  },
+  connectionNote: {
+    color: colors.textSubtle,
+    fontSize: 11,
+    textAlign: "center",
+    marginTop: spacing.sm,
+    letterSpacing: 0.2,
+  },
+  formCard: { padding: spacing.xl },
+  formTitle: { color: colors.foreground, fontSize: typography.h2, fontWeight: "800", letterSpacing: -0.3 },
+  formSubtitle: {
+    color: colors.textSubtle,
+    fontSize: typography.caption,
+    lineHeight: 17,
+    marginTop: spacing.xs,
+    marginBottom: spacing.xl,
+  },
   errorBox: {
     backgroundColor: colors.dangerSoft,
     borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: colors.danger,
+    borderColor: "rgba(255, 90, 95, 0.5)",
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     marginBottom: spacing.lg,
   },
-  errorText: { color: colors.danger, fontSize: typography.label, lineHeight: 18 },
-  serverToggle: {
+  errorText: { color: colors.danger, fontSize: typography.label, lineHeight: 18, fontWeight: "600" },
+  divider: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
+    gap: spacing.md,
     marginTop: spacing.lg,
-    paddingTop: spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    minHeight: 44,
+    marginBottom: spacing.md,
   },
-  serverToggleText: { flex: 1, paddingRight: spacing.md },
-  serverLabel: { color: colors.mutedForeground, fontSize: typography.caption, fontWeight: "700" },
-  serverValue: {
-    color: colors.foreground,
-    fontSize: typography.label,
-    marginTop: 2,
-  },
-  serverAction: { color: colors.brand, fontSize: typography.label, fontWeight: "700" },
-  serverPanel: { marginTop: spacing.md },
-  loadingRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: spacing.sm,
-    marginTop: spacing.lg,
-  },
-  loadingText: { color: colors.mutedForeground, fontSize: typography.label },
+  dividerLine: { flex: 1, height: 1, backgroundColor: colors.hairline },
+  dividerText: { color: colors.textSubtle, fontSize: 11, fontWeight: "700", letterSpacing: 1 },
+  qrLink: { alignItems: "center", paddingVertical: spacing.sm, minHeight: 44, justifyContent: "center" },
+  qrLinkText: { color: colors.mutedForeground, fontSize: typography.label, fontWeight: "700" },
   footer: {
-    color: colors.mutedForeground,
-    fontSize: typography.caption,
+    color: colors.textSubtle,
+    fontSize: 11,
     textAlign: "center",
     marginTop: spacing.xl,
     letterSpacing: 0.3,
   },
   footerHint: {
     color: colors.surfaceMuted,
-    fontSize: typography.caption,
+    fontSize: 10,
     textAlign: "center",
     marginTop: spacing.xs,
+    letterSpacing: 0.4,
   },
 });
