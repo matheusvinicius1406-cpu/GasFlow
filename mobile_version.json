@@ -1,7 +1,7 @@
 {
-  "latest_version": "1.2.1",
+  "latest_version": "1.2.3",
   "download_url": "https://github.com/matheusvinicius1406-cpu/GasFlow/releases/latest/download/app-release.apk",
-  "changelog": "Nova identidade visual (simbolo unificado), app do entregador no tema escuro em todas as telas, splash no tema e banners de conexao.",
-  "min_required": "1.0.0",
-  "release_date": "2026-10-21"
+  "changelog": "Quatro abas (Início, Entregas, Histórico, Perfil), nova lista de entregas com filtros por situação e aviso de ações aguardando sincronização, estado de entrega cancelada, login sem depender do servidor e boot imune a splash infinita.",
+  "min_required": "1.2.1",
+  "release_date": "2026-12-05"
 }
