@@ -26,11 +26,13 @@ import {
   LoginScreenWired,
   ChangePasswordScreenWired,
   RouteTodayScreenWired,
+  DeliveriesScreenWired,
   DeliveryDetailScreenWired,
   HistoryScreenWired,
   ProfileScreenWired,
   ProofScreenWired,
   RouteTodayScreenWiredProps,
+  DeliveriesScreenWiredProps,
   DeliveryDetailScreenWiredProps,
   HistoryScreenWiredProps,
   ProfileScreenWiredProps,
@@ -59,6 +61,7 @@ export type RootStackParamList = {
   ChangePassword: undefined;
   Consent: undefined;
   RouteToday: undefined;
+  Deliveries: undefined;
   DeliveryDetail: { deliveryId: string };
   History: undefined;
   Profile: undefined;
@@ -132,6 +135,12 @@ export default function RootNavigator() {
               options={{ title: "Rota do Dia", headerShown: false, animation: "slide_from_right" }}
             >
               {(props: RouteTodayScreenWiredProps) => <RouteTodayScreenWired {...props} />}
+            </Stack.Screen>
+            <Stack.Screen
+              name="Deliveries"
+              options={{ title: "Entregas", headerShown: false, animation: "fade" }}
+            >
+              {(props: DeliveriesScreenWiredProps) => <DeliveriesScreenWired {...props} />}
             </Stack.Screen>
             <Stack.Screen name="DeliveryDetail" options={{ title: "Entrega", animation: "slide_from_bottom" }}>
               {(props: DeliveryDetailScreenWiredProps) => <DeliveryDetailScreenWired {...props} />}

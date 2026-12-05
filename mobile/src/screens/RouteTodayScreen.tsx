@@ -71,6 +71,8 @@ interface Props {
   locationState?: LocationState | null;
   /** Abre a navegação para a entrega (Waze/Google Maps/mapa do aparelho). */
   onNavigateDelivery?: (delivery: RouteDelivery) => void;
+  /** Abre a aba de entregas (lista completa com filtros). */
+  onOpenDeliveries?: () => void;
   /** Abre o histórico de entregas finalizadas. */
   onOpenHistory?: () => void;
   /** Abre o perfil/configurações. */
@@ -112,6 +114,7 @@ export default function RouteTodayScreen({
   connectionMode = "checking",
   locationState = null,
   onNavigateDelivery,
+  onOpenDeliveries,
   onOpenHistory,
   onOpenProfile,
 }: Props) {
@@ -152,7 +155,8 @@ export default function RouteTodayScreen({
   const stackActions = responsive.compact || contentWidth < 340;
 
   const goTab = (tab: TabKey) => {
-    if (tab === "history") onOpenHistory?.();
+    if (tab === "deliveries") onOpenDeliveries?.();
+    else if (tab === "history") onOpenHistory?.();
     else if (tab === "profile") onOpenProfile?.();
   };
 
@@ -337,6 +341,17 @@ export default function RouteTodayScreen({
             <View style={styles.sectionRow}>
               <Text style={styles.sectionTitle}>Entregas</Text>
               {total > 0 ? <Text style={styles.sectionCount}>{total}</Text> : null}
+              {onOpenDeliveries ? (
+                <PressableScale
+                  onPress={onOpenDeliveries}
+                  accessibilityLabel="Abrir todas as entregas com filtros"
+                  testID="open-deliveries"
+                  style={styles.sectionLink}
+                >
+                  <Text style={styles.sectionLinkText}>Ver todas</Text>
+                  <Glyph name="chevron" size={13} color={colors.brand} />
+                </PressableScale>
+              ) : null}
             </View>
           </View>
         }
@@ -463,6 +478,15 @@ const styles = StyleSheet.create({
     marginTop: spacing.xl,
     marginBottom: spacing.md,
   },
+  sectionLink: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    marginLeft: "auto",
+    minHeight: 40,
+    paddingLeft: spacing.sm,
+  },
+  sectionLinkText: { color: colors.brand, fontSize: typography.label, fontWeight: "800" },
   sectionTitle: { color: colors.foreground, fontSize: typography.h3, fontWeight: "700" },
   sectionCount: {
     color: colors.mutedForeground,

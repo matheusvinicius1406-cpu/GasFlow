@@ -31,6 +31,12 @@ interface Props {
   compact?: boolean;
   /** Destaque (próxima entrega). */
   highlighted?: boolean;
+  /**
+   * Existe ação desta entrega salva na fila offline aguardando envio.
+   * Vem do conjunto de pendências (`logic/deliveryList.ts`), nunca inferido
+   * do status — o status do servidor não sabe o que ainda não subiu.
+   */
+  pendingSync?: boolean;
 }
 
 export default function DeliveryCard({
@@ -40,6 +46,7 @@ export default function DeliveryCard({
   onNavigate,
   compact = false,
   highlighted = false,
+  pendingSync = false,
 }: Props) {
   return (
     <PressableScale
@@ -70,6 +77,14 @@ export default function DeliveryCard({
           </View>
           <View style={styles.statusRow}>
             <StatusChip status={delivery.status} small />
+            {pendingSync ? (
+              <View style={styles.syncPill} accessible accessibilityLabel="Aguardando sincronização">
+                <View style={styles.syncDot} />
+                <Text style={styles.syncText} numberOfLines={1} allowFontScaling>
+                  Aguardando sync
+                </Text>
+              </View>
+            ) : null}
           </View>
         </View>
 
@@ -126,7 +141,20 @@ const styles = StyleSheet.create({
   name: { color: colors.foreground, fontSize: typography.body, fontWeight: "700" },
   addressRow: { flexDirection: "row", alignItems: "flex-start", gap: 6 },
   address: { flex: 1, color: colors.mutedForeground, fontSize: typography.bodySm, lineHeight: 19 },
-  statusRow: { flexDirection: "row", marginTop: 2 },
+  statusRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: 2 },
+  syncPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    borderRadius: radius.full,
+    borderWidth: 1,
+    borderColor: "rgba(251, 191, 36, 0.38)",
+    backgroundColor: "rgba(251, 191, 36, 0.14)",
+    paddingHorizontal: spacing.sm + 2,
+    paddingVertical: 3,
+  },
+  syncDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: "#fbbf24" },
+  syncText: { color: "#fbbf24", fontSize: typography.micro, fontWeight: "700" },
   actions: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.md },
   actionsStacked: { flexDirection: "column" },
   action: { flex: 1 },

@@ -19,6 +19,7 @@ import { consumeQrChallenge } from "../logic/qrPairing";
 import { getInstallationId } from "../logic/installationId";
 import ChangePasswordScreen from "../screens/ChangePasswordScreen";
 import RouteTodayScreen, { type RouteDelivery } from "../screens/RouteTodayScreen";
+import DeliveriesScreen from "../screens/DeliveriesScreen";
 import DeliveryDetailScreen, {
   DeliveryLoading,
   type DeliveryDetail,
@@ -51,7 +52,12 @@ import { serverHostname } from "../logic/loginValidation.ts";
 import { APP_VERSION } from "../generated/version";
 import { createSessionFetch } from "../logic/sessionRefresh";
 import { attachDriverSocket, reconnectDelay } from "../logic/realtime";
-import { OfflineQueue, type QueueItem, type QueueStorage } from "../logic/offlineQueue";
+import {
+  OfflineQueue,
+  ownerMatches,
+  type QueueItem,
+  type QueueStorage,
+} from "../logic/offlineQueue";
 import {
   PersistentQueueStorage,
   createAsyncStorageKV,
@@ -76,6 +82,7 @@ import { useLocationStatus } from "../hooks/useLocationStatus";
 import { requestNotificationPermission } from "../logic/permissions";
 
 export type RouteTodayScreenWiredProps = NativeStackScreenProps<RootStackParamList, "RouteToday">;
+export type DeliveriesScreenWiredProps = NativeStackScreenProps<RootStackParamList, "Deliveries">;
 export type DeliveryDetailScreenWiredProps = NativeStackScreenProps<RootStackParamList, "DeliveryDetail">;
 export type HistoryScreenWiredProps = NativeStackScreenProps<RootStackParamList, "History">;
 export type ProofScreenWiredProps = NativeStackScreenProps<RootStackParamList, "Proof">;
@@ -177,6 +184,26 @@ export function syncQueueSessionOwner(): void {
  */
 export function persistOfflineQueue(): Promise<void> {
   return queuePersistence.persist();
+}
+
+/**
+ * IDs de entrega com ação pendente na fila offline.
+ *
+ * É o que permite à UI mostrar "Aguardando sincronização" sem adivinhar: o
+ * status do servidor não sabe o que ainda não subiu. Ações `location` não
+ * pertencem a uma entrega e ficam de fora. Itens de outro motorista também
+ * ficam de fora — eles não são desta sessão e não devem virar selo na tela.
+ */
+export function pendingSyncDeliveryIds(owner: QueueOwner | null = currentQueueOwner()): string[] {
+  const ids = new Set<string>();
+  for (const item of deliveryQueue.storage.all()) {
+    if (item.status !== "pending") continue;
+    if (item.kind === "location") continue;
+    if (!item.deliveryId) continue;
+    if (owner && !ownerMatches(item.owner, owner)) continue;
+    ids.add(item.deliveryId);
+  }
+  return [...ids];
 }
 
 /**
@@ -842,6 +869,105 @@ export function RouteTodayScreenWired({ navigation }: NativeStackScreenProps<Roo
           getTrackingController().setOverride(true);
         }}
         onOpenDelivery={(deliveryId) => navigation.navigate("DeliveryDetail", { deliveryId })}
+        onOpenDeliveries={() => navigation.navigate("Deliveries")}
+        onOpenHistory={() => navigation.navigate("History")}
+        onOpenProfile={() => navigation.navigate("Profile")}
+      />
+    </View>
+  );
+}
+
+// ── Entregas (wired) ────────────────────────────────────────
+
+/**
+ * Aba "Entregas": a lista operacional com filtros por situação.
+ *
+ * Compartilha a MESMA fonte de dados e a MESMA fila offline da tela Início.
+ * Não chama `useTrackingGate` de propósito: o gate é singleton e pertence à
+ * tela viva da rota — duas telas disputando o gate mudaria a cadência de
+ * rastreio do entregador.
+ */
+export function DeliveriesScreenWired({ navigation }: DeliveriesScreenWiredProps) {
+  const token = useSessionStore((s) => s.accessToken);
+  const { connection } = useConnectionStore();
+  const [deliveries, setDeliveries] = useState<RouteDelivery[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [pendingSyncIds, setPendingSyncIds] = useState<string[]>([]);
+
+  const syncPendingIds = useCallback(() => {
+    setPendingSyncIds(pendingSyncDeliveryIds());
+  }, []);
+
+  const load = useCallback(
+    async (mode: "initial" | "refresh") => {
+      if (mode === "refresh") setRefreshing(true);
+      try {
+        if (!token || !connection.baseUrl) {
+          // Offline: mantém o último snapshot em memória; a fila reenvia depois.
+          setError(
+            connection.mode === "offline"
+              ? "Sem conexão — exibindo a última rota sincronizada neste aparelho."
+              : null,
+          );
+          return;
+        }
+        const list = await fetchMyDeliveries(authorizedFetch, connection.baseUrl, token);
+        setDeliveries(list.map(toRoute));
+        setError(null);
+      } catch {
+        setError("Não foi possível atualizar a rota — confira a conexão.");
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+        syncPendingIds();
+      }
+    },
+    [token, connection.baseUrl, connection.mode, syncPendingIds],
+  );
+
+  useEffect(() => {
+    void load("initial");
+  }, [load]);
+
+  // O selo de sincronização acompanha a fila: reavalia ao voltar para a aba e
+  // a cada 15 s (barato: lê o snapshot em memória, sem rede).
+  useEffect(() => {
+    syncPendingIds();
+    const timer = setInterval(syncPendingIds, 15_000);
+    const unsubscribe = navigation.addListener("focus", syncPendingIds);
+    return () => {
+      clearInterval(timer);
+      unsubscribe();
+    };
+  }, [navigation, syncPendingIds]);
+
+  const openNavigationTo = useCallback((delivery: RouteDelivery) => {
+    void openNavigation(
+      { address: delivery.address, latitude: delivery.latitude, longitude: delivery.longitude },
+      { canOpenUrl: (url) => Linking.canOpenURL(url), openUrl: (url) => Linking.openURL(url) },
+    ).then((result) => {
+      if (!result.opened) setError(result.reason ?? "Não foi possível abrir a navegação.");
+    });
+  }, []);
+
+  return (
+    <View style={{ flex: 1 }}>
+      {connection.mode === "offline" ? (
+        <Banner tone="warning">Sem conexão — as ações ficam salvas e sincronizam depois</Banner>
+      ) : null}
+      <DeliveriesScreen
+        deliveries={deliveries}
+        loading={loading}
+        refreshing={refreshing}
+        error={error}
+        pendingSyncIds={pendingSyncIds}
+        connectionMode={connection.mode}
+        onRefresh={() => void load("refresh")}
+        onNavigateDelivery={openNavigationTo}
+        onOpenDelivery={(deliveryId) => navigation.navigate("DeliveryDetail", { deliveryId })}
+        onOpenToday={() => navigation.navigate("RouteToday")}
         onOpenHistory={() => navigation.navigate("History")}
         onOpenProfile={() => navigation.navigate("Profile")}
       />
@@ -904,6 +1030,7 @@ export function HistoryScreenWired({ navigation }: HistoryScreenWiredProps) {
       onRefresh={() => void load("refresh")}
       onLoadMore={() => void load("more")}
       onOpenToday={() => navigation.navigate("RouteToday")}
+      onOpenDeliveries={() => navigation.navigate("Deliveries")}
       onOpenProfile={() => navigation.navigate("Profile")}
     />
   );
@@ -1008,6 +1135,7 @@ export function ProfileScreenWired({ navigation }: ProfileScreenWiredProps) {
       consentVersion={consentVersion}
       consentAcceptedAt={consentAcceptedAt}
       onOpenToday={() => navigation.navigate("RouteToday")}
+      onOpenDeliveries={() => navigation.navigate("Deliveries")}
       onOpenHistory={() => navigation.navigate("History")}
       onLogout={confirmLogout}
     />

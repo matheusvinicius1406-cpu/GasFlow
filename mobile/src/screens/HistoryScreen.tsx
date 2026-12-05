@@ -39,6 +39,7 @@ interface Props {
   onLoadMore: () => void;
   /** Navegação entre abas (barra inferior / rail). */
   onOpenToday?: () => void;
+  onOpenDeliveries?: () => void;
   onOpenProfile?: () => void;
 }
 
@@ -92,6 +93,7 @@ export default function HistoryScreen({
   onRefresh,
   onLoadMore,
   onOpenToday,
+  onOpenDeliveries,
   onOpenProfile,
 }: Props) {
   const responsive = useResponsive();
@@ -107,6 +109,7 @@ export default function HistoryScreen({
 
   const goTab = (tab: TabKey) => {
     if (tab === "today") onOpenToday?.();
+    else if (tab === "deliveries") onOpenDeliveries?.();
     else if (tab === "profile") onOpenProfile?.();
   };
 

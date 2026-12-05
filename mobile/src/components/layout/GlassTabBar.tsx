@@ -16,7 +16,7 @@ import { colors, glass, layout, radius, shadows, spacing, typography } from "../
 import Glyph, { type GlyphName } from "../ui/Glyph";
 import PressableScale from "../ui/PressableScale";
 
-export type TabKey = "today" | "history" | "profile";
+export type TabKey = "today" | "deliveries" | "history" | "profile";
 
 interface Props {
   active: TabKey;
@@ -28,6 +28,7 @@ interface Props {
 
 const TABS: { key: TabKey; label: string; glyph: GlyphName; accessibility: string }[] = [
   { key: "today", label: "Início", glyph: "home", accessibility: "Início, rota do dia" },
+  { key: "deliveries", label: "Entregas", glyph: "route", accessibility: "Entregas da rota" },
   { key: "history", label: "Histórico", glyph: "history", accessibility: "Histórico de entregas" },
   { key: "profile", label: "Perfil", glyph: "profile", accessibility: "Perfil e configurações" },
 ];
@@ -55,12 +56,14 @@ export default function GlassTabBar({ active, onNavigate, compact = false, testI
             >
               <View style={styles.itemInner}>
                 <View style={[styles.indicator, selected && styles.indicatorActive]} />
-                <Glyph name={tab.glyph} size={21} color={selected ? colors.brand : colors.mutedForeground} />
+                <Glyph name={tab.glyph} size={compact ? 20 : 21} color={selected ? colors.brand : colors.mutedForeground} />
                 <Text
                   style={[styles.label, selected && styles.labelActive]}
                   numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.8}
                   allowFontScaling
-                  maxFontSizeMultiplier={1.25}
+                  maxFontSizeMultiplier={1.15}
                 >
                   {tab.label}
                 </Text>
@@ -89,14 +92,15 @@ const styles = StyleSheet.create({
     ...shadows.floating,
     overflow: "hidden",
   },
-  item: { flex: 1, minHeight: layout.hitTarget },
-  itemCompact: { flex: 1 },
+  item: { flex: 1, minHeight: layout.hitTarget, minWidth: 0 },
+  itemCompact: { flex: 1, minWidth: 0 },
   itemInner: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
     gap: 3,
     paddingVertical: spacing.sm,
+    paddingHorizontal: 2,
   },
   indicator: {
     position: "absolute",
@@ -107,6 +111,6 @@ const styles = StyleSheet.create({
     backgroundColor: "transparent",
   },
   indicatorActive: { backgroundColor: colors.brand },
-  label: { color: colors.mutedForeground, fontSize: typography.micro, fontWeight: "700" },
+  label: { color: colors.mutedForeground, fontSize: typography.micro, fontWeight: "700", textAlign: "center" },
   labelActive: { color: colors.brand },
 });

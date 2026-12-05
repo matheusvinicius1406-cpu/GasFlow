@@ -36,6 +36,7 @@ interface Props {
 
 const ITEMS: { key: TabKey; label: string; glyph: GlyphName; accessibility: string }[] = [
   { key: "today", label: "Início", glyph: "home", accessibility: "Início, rota do dia" },
+  { key: "deliveries", label: "Entregas", glyph: "route", accessibility: "Entregas da rota" },
   { key: "history", label: "Histórico", glyph: "history", accessibility: "Histórico de entregas" },
   { key: "profile", label: "Perfil", glyph: "profile", accessibility: "Perfil e configurações" },
 ];
