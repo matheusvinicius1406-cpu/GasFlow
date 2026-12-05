@@ -174,7 +174,8 @@ def test_profile_has_no_local_ai_dependency() -> None:
             assert "ollama" not in str(service.get("image", "")).lower()
     overlay = _read(HOMESERVER)
     assert not re.search(r"^\s+ollama:", overlay, re.M), "overlay não pode declarar serviço de IA local"
-    assert "AI_PROVIDER=mock" in _read(ENV_LAB)
+    # Orquestrador de custo zero (sem Ollama); sem chave elegível não chama nada.
+    assert "AI_PROVIDER=multi" in _read(ENV_LAB)
 
 
 def test_observability_stays_optional() -> None:
