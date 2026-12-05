@@ -20,10 +20,12 @@ from app.domain.financial.ledger import FinancialLedgerEntry, LedgerEventType
 
 class PaymentRepository(ABC):
     @abstractmethod
-    def create(self, payment: Payment) -> Payment: ...
+    def create(self, payment: Payment, commit: bool = True) -> Payment: ...
 
     @abstractmethod
-    def update_status(self, payment_id: int, status, notes: Optional[str] = None) -> Payment: ...
+    def update_status(
+        self, payment_id: int, status, notes: Optional[str] = None, commit: bool = True
+    ) -> Payment: ...
 
     @abstractmethod
     def get_by_id(self, payment_id: int) -> Optional[Payment]: ...
@@ -62,10 +64,10 @@ class PaymentRepository(ABC):
 
 class ReceivableRepository(ABC):
     @abstractmethod
-    def create(self, receivable: Receivable) -> Receivable: ...
+    def create(self, receivable: Receivable, commit: bool = True) -> Receivable: ...
 
     @abstractmethod
-    def update(self, receivable: Receivable) -> Receivable: ...
+    def update(self, receivable: Receivable, commit: bool = True) -> Receivable: ...
 
     @abstractmethod
     def get_by_id(self, receivable_id: int) -> Optional[Receivable]: ...
@@ -115,7 +117,7 @@ class ReceivableRepository(ABC):
 
 class ExpenseRepository(ABC):
     @abstractmethod
-    def create(self, expense: Expense) -> Expense: ...
+    def create(self, expense: Expense, commit: bool = True) -> Expense: ...
 
     @abstractmethod
     def get_by_id(self, expense_id: int) -> Optional[Expense]: ...
@@ -135,7 +137,7 @@ class ExpenseRepository(ABC):
     ) -> Tuple[List[Expense], int]: ...
 
     @abstractmethod
-    def cancel(self, expense_id: int) -> Optional[Expense]: ...
+    def cancel(self, expense_id: int, commit: bool = True) -> Optional[Expense]: ...
 
     @abstractmethod
     def edit(
@@ -144,9 +146,9 @@ class ExpenseRepository(ABC):
         description: Optional[str] = None,
         amount: Optional[Decimal] = None,
         category: Optional[ExpenseCategory] = None,
-        date: Optional[datetime] = None,
-        payment_method: Optional[str] = None,
         notes: Optional[str] = None,
+        expected_amount: Optional[Decimal] = None,
+        commit: bool = True,
     ) -> Optional[Expense]:
         """Atualiza os campos informados e devolve a despesa resultante.
 
@@ -182,7 +184,7 @@ class ExpenseRepository(ABC):
 
 class CashMovementRepository(ABC):
     @abstractmethod
-    def create(self, movement: CashMovement) -> CashMovement: ...
+    def create(self, movement: CashMovement, commit: bool = True) -> CashMovement: ...
 
     @abstractmethod
     def get_by_id(self, movement_id: int) -> Optional[CashMovement]: ...
@@ -222,10 +224,10 @@ class CashSessionRepository(ABC):
     """Sessões de caixa (um caixa aberto por tenant)."""
 
     @abstractmethod
-    def create(self, session: CashSession) -> CashSession: ...
+    def create(self, session: CashSession, commit: bool = True) -> CashSession: ...
 
     @abstractmethod
-    def update(self, session: CashSession) -> CashSession: ...
+    def update(self, session: CashSession, commit: bool = True) -> CashSession: ...
 
     @abstractmethod
     def get_by_id(self, session_id: int) -> Optional[CashSession]: ...
@@ -239,7 +241,7 @@ class CashSessionRepository(ABC):
 
 class FinancialLedgerRepository(ABC):
     @abstractmethod
-    def create(self, entry: FinancialLedgerEntry) -> FinancialLedgerEntry: ...
+    def create(self, entry: FinancialLedgerEntry, commit: bool = True) -> FinancialLedgerEntry: ...
 
     @abstractmethod
     def list_all(

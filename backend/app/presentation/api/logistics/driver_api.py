@@ -159,9 +159,9 @@ class ActionRequest(BaseModel):
     # Comprovante georreferenciado (opcional). O app envia a última posição
     # VÁLIDA conhecida; o backend valida a faixa e grava em `proof_data`.
     # Sem par lat/lng não há coordenada no comprovante (nunca aproximada).
-    latitude: Optional[float] = Field(None, ge=-90, le=90)
-    longitude: Optional[float] = Field(None, ge=-180, le=180)
-    accuracy_m: Optional[float] = Field(None, ge=0, le=100000)
+    latitude: Optional[float] = Field(default=None, ge=-90, le=90)
+    longitude: Optional[float] = Field(default=None, ge=-180, le=180)
+    accuracy_m: Optional[float] = Field(default=None, ge=0, le=100000)
 
 
 class LocationUpdate(BaseModel):

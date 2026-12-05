@@ -12,9 +12,10 @@ Invariantes:
 """
 
 from datetime import datetime, timedelta
-from typing import List, Optional, Tuple
+from typing import List, Optional, Tuple, cast
 
 from sqlalchemy import update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
 from app.infrastructure.repositories.auth_model import AuthQrChallengeModel
@@ -139,7 +140,7 @@ class SQLAlchemyQrChallengeRepository:
         result = self.db.execute(stmt)
         self.db.commit()
 
-        if result.rowcount == 1:
+        if cast(CursorResult, result).rowcount == 1:
             return self.get_by_challenge_id(challenge_id), True
 
         existing = self.get_by_challenge_id(challenge_id)
@@ -191,7 +192,7 @@ class SQLAlchemyQrChallengeRepository:
             .execution_options(synchronize_session=False)
         )
         self.db.commit()
-        return result.rowcount == 1
+        return cast(CursorResult, result).rowcount == 1
 
     def list_for_driver(self, driver_id: str) -> List[AuthQrChallengeModel]:
         return (

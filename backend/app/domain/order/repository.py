@@ -11,7 +11,7 @@ class OrderRepository(ABC):
     """Interface abstrata para repositório de pedidos."""
 
     @abstractmethod
-    def criar(self, order: Order) -> Order:
+    def criar(self, order: Order, commit: bool = True) -> Order:
         """Cria um novo pedido no banco."""
         ...
 

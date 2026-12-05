@@ -21,7 +21,7 @@ from app.application.qr.challenge_service import QrChallengeError, QrChallengeSe
 from app.application.security.auth_service import AuthService
 from app.domain.security.models import SystemRole
 from app.infrastructure.database.base import Base
-from app.infrastructure.repositories.auth_model import AuthQrChallengeModel, AuthUserModel
+from app.infrastructure.repositories.auth_model import AuthQrChallengeModel
 from app.infrastructure.repositories.auth_repository import (
     SQLAlchemyMembershipRepository,
     SQLAlchemyRoleRepository,

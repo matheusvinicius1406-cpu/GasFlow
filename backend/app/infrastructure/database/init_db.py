@@ -1,3 +1,7 @@
+from typing import cast
+
+from sqlalchemy import Table
+
 from app.infrastructure.database.base import Base  # noqa: F401
 from app.infrastructure.database.connection import SessionLocal, engine
 
@@ -385,7 +389,7 @@ def _seed_service_credentials_if_needed() -> None:
     tenant_id = os.getenv("SERVICE_CREDENTIAL_TENANT", "default").strip() or "default"
 
     try:
-        ServiceCredentialModel.__table__.create(bind=engine, checkfirst=True)
+        cast(Table, ServiceCredentialModel.__table__).create(bind=engine, checkfirst=True)
         # Banco SQLite existente (Desktop atualizado): `create_all` não altera
         # tabela já criada. O seed roda antes da cadeia leve de colunas, e a
         # janela de rotação precisa existir para o SELECT do repositório não

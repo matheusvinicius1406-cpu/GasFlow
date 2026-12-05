@@ -44,6 +44,10 @@ from app.infrastructure.repositories.qr_challenge_repository import (
 
 logger = logging.getLogger("gasflow.security.qr")
 
+# Resposta única do endpoint público de consumo: nunca revela se o desafio
+# existe, se o segredo está errado ou se expirou (evita oráculo).
+_GENERIC_ERROR = "Invalid or expired challenge"
+
 
 class QrChallengeError(ValueError):
     """Erro de negócio do fluxo QR.
@@ -181,43 +185,17 @@ class QrChallengeService:
         Retorno sempre genérico em caso de falha — o endpoint é público e não
         pode virar oráculo de existência/estado de desafios.
         """
-        GENERIC = "Invalid or expired challenge"
-
         origin_key = hashlib.sha256((ip_address or "unknown").encode("utf-8")).hexdigest()[:16]
         if not self._consume_limiter.check(
             f"qr:consume:ip:{origin_key}", self.MAX_CONSUME_PER_IP, self.CONSUME_WINDOW_SECONDS
         ):
             return {"success": False, "error": "Too many attempts. Try again later."}
 
-        parsed = self._parse_payload(qr_payload)
-        if parsed is None:
-            return {"success": False, "error": GENERIC}
-        challenge_id, secret = parsed
-
-        challenge = self.repo.get_by_challenge_id(challenge_id)
-        if challenge is None:
-            return {"success": False, "error": GENERIC}
-
-        expected = self._hash_code(secret)
-        if not hmac.compare_digest(expected, challenge.code_hash or ""):
-            self._audit(
-                challenge.user_id,
-                challenge.tenant_id,
-                "AUTH_FAILURE",
-                result="QR_BAD_SECRET",
-                ip_address=ip_address,
-                user_agent=user_agent,
-                details={"challenge_id": challenge_id},
-            )
-            return {"success": False, "error": GENERIC}
-
-        if challenge.status != "PENDING" or challenge.is_expired():
-            # Não consome nem revela o estado exato. A transição para EXPIRED
-            # é higiene de estado — o cliente recebe a mesma resposta genérica.
-            if challenge.status == "PENDING":
-                challenge.status = "EXPIRED"
-                self.db.commit()
-            return {"success": False, "error": GENERIC}
+        challenge, rejection = self._load_pending_challenge(qr_payload, ip_address, user_agent)
+        if rejection is not None:
+            return rejection
+        assert challenge is not None  # estreita o tipo para o mypy
+        challenge_id = challenge.challenge_id
 
         consumed, ok = self.repo.consume_atomic(
             challenge_id=challenge_id,
@@ -225,14 +203,14 @@ class QrChallengeService:
             app_installation_id=app_installation_id,
         )
         if not ok or consumed is None:
-            return {"success": False, "error": GENERIC}
+            return {"success": False, "error": _GENERIC_ERROR}
 
         user = self._resolve_driver_user(consumed.driver_id, consumed.tenant_id)
         if user is None:
             # Entregador perdeu a conta/role entre a geração e o consumo:
             # devolve o desafio ao estado PENDING para o admin reemitir.
             self.repo.release_claim(challenge_id)
-            return {"success": False, "error": GENERIC}
+            return {"success": False, "error": _GENERIC_ERROR}
 
         from app.application.security.auth_service import AuthService
 
@@ -252,7 +230,7 @@ class QrChallengeService:
 
         if not result:
             self.repo.release_claim(challenge_id)
-            return {"success": False, "error": GENERIC}
+            return {"success": False, "error": _GENERIC_ERROR}
 
         self.repo.attach_session(challenge_id, result["session_id"])
         logger.info(
@@ -275,6 +253,48 @@ class QrChallengeService:
         }
 
     # ── helpers ─────────────────────────────────────────────
+
+    def _load_pending_challenge(
+        self, qr_payload: str, ip_address: str, user_agent: str
+    ) -> Tuple[Optional[AuthQrChallengeModel], Optional[Dict[str, Any]]]:
+        """Parse do payload + validação do segredo e do estado do desafio.
+
+        Devolve ``(challenge, None)`` quando o desafio pode ser consumido ou
+        ``(None, resposta)`` em qualquer falha. Extraído de
+        ``consume_challenge`` para manter a complexidade ciclomática do
+        caminho público dentro do limite do lint (C901).
+        """
+        parsed = self._parse_payload(qr_payload)
+        if parsed is None:
+            return None, {"success": False, "error": _GENERIC_ERROR}
+        challenge_id, secret = parsed
+
+        challenge = self.repo.get_by_challenge_id(challenge_id)
+        if challenge is None:
+            return None, {"success": False, "error": _GENERIC_ERROR}
+
+        expected = self._hash_code(secret)
+        if not hmac.compare_digest(expected, challenge.code_hash or ""):
+            self._audit(
+                challenge.user_id,
+                challenge.tenant_id,
+                "AUTH_FAILURE",
+                result="QR_BAD_SECRET",
+                ip_address=ip_address,
+                user_agent=user_agent,
+                details={"challenge_id": challenge_id},
+            )
+            return None, {"success": False, "error": _GENERIC_ERROR}
+
+        if challenge.status != "PENDING" or challenge.is_expired():
+            # Não consome nem revela o estado exato. A transição para EXPIRED
+            # é higiene de estado — o cliente recebe a mesma resposta genérica.
+            if challenge.status == "PENDING":
+                challenge.status = "EXPIRED"
+                self.db.commit()
+            return None, {"success": False, "error": _GENERIC_ERROR}
+
+        return challenge, None
 
     def _parse_payload(self, payload: str) -> Optional[Tuple[str, str]]:
         """``GASFLOW_DRIVER_PAIR_V1:<challenge_id>:<64 hex>`` — estrito."""

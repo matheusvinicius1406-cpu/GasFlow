@@ -13,13 +13,11 @@ Cobre o fluxo completo de caixa:
 """
 
 import uuid
-from datetime import datetime
 from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app.domain.financial.cash_movement import CashMovementType
 from app.domain.financial.cash_session import CashSession, CashSessionError, CashSessionStatus
 from app.infrastructure.database.init_db import engine
 from app.infrastructure.repositories.auth_model import AuthAuditModel

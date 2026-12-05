@@ -99,7 +99,7 @@ def _client_pk(db: Session, ctx: TenantContext, codigo: str) -> int:
     com 403 vazaria a listagem de códigos entre tenants.
     """
     client = SQLAlchemyClientRepository(db, ctx.tenant_id).buscar_por_codigo(codigo)
-    if client is None:
+    if client is None or client.id is None:
         raise HTTPException(status_code=404, detail="Cliente não encontrado.")
     return client.id
 
@@ -358,6 +358,8 @@ def get_vip(
 
     client_pk = _client_pk(db, ctx, codigo)
     client = db.query(ClientModel).filter(ClientModel.id == client_pk, ClientModel.tenant_id == ctx.tenant_id).first()
+    if client is None:
+        raise HTTPException(status_code=404, detail="Cliente não encontrado.")
     history = SQLAlchemyClientVipRepository(db, ctx.tenant_id).history(client_pk)
     return {
         "codigo": codigo,

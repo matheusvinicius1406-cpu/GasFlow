@@ -159,7 +159,7 @@ async def get_my_history(
     if not ctx.driver_id:
         raise HTTPException(status_code=403, detail="Driver not linked to a delivery_driver")
 
-    statuses = HISTORY_STATUSES
+    statuses: tuple[str, ...] = HISTORY_STATUSES
     if status:
         wanted = status.strip().upper()
         if wanted not in HISTORY_STATUSES:

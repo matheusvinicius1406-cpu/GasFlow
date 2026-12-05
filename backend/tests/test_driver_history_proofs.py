@@ -216,7 +216,7 @@ def test_proof_rejects_non_image_and_oversize(client, admin_headers, monkeypatch
 def test_proof_scoped_and_locked_after_completion(client, admin_headers):
     driver, headers = _new_driver(client, admin_headers, "lock")
     other, _ = _new_driver(client, admin_headers, "dono")
-    delivery_id = _delivery(driver)
+    _delivery(driver)  # side effect: entrega vinculada ao entregador
 
     foreign = _upload(client, headers, _delivery(other))
     assert foreign.status_code == 404

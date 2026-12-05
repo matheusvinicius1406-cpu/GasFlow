@@ -42,7 +42,6 @@ def _ensure_driver(codigo: str, tenant_id: str = "default") -> str:
 
     from app.application.security.auth_service import AuthService
     from app.infrastructure.database.init_db import engine
-    from app.infrastructure.repositories.auth_model import AuthMembershipModel, AuthRoleModel
     from app.infrastructure.repositories.auth_repository import (
         SQLAlchemyMembershipRepository,
         SQLAlchemyRoleRepository,

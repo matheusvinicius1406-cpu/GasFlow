@@ -60,25 +60,6 @@ def _encode_image(kind: str, image: Any) -> tuple[bytes, str, str, tuple[int, in
         if image.mode not in ("L", "LA", "RGB", "RGBA"):
             image = image.convert("RGB")
         out_format, media_type, extension = "PNG", "image/png", "png"
-        image.save if False else None
-        buffer = io.BytesIO()
-        image.save(buffer, format=out_format, optimize=True)
-    else:
-        image = image.convert("RGB")
-        out_format, media_type, extension = "JPEG", "image/jpeg", "jpg"
-        buffer = io.BytesIO()
-        image.save(buffer, format=out_format, quality=82, optimize=True)
-    return buffer.getvalue(), media_type, extension, image.size
-
-
-def _encode_image(kind: str, image: Any) -> tuple[bytes, str, str, tuple[int, int]]:
-    """Normaliza e codifica a imagem já aberta; devolve bytes e metadados."""
-    image = ImageOps.exif_transpose(image)
-    image.thumbnail((MAX_STORED_EDGE, MAX_STORED_EDGE))
-    if kind == "SIGNATURE":
-        if image.mode not in ("L", "LA", "RGB", "RGBA"):
-            image = image.convert("RGB")
-        out_format, media_type, extension = "PNG", "image/png", "png"
         buffer = io.BytesIO()
         image.save(buffer, format=out_format, optimize=True)
     else:
