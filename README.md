@@ -389,10 +389,12 @@ Detalhes do updater: [`desktop/README.md`](desktop/README.md#auto-update-electro
 |-----------|----------|
 | [CHANGELOG.md](CHANGELOG.md) | Histórico de releases |
 | [DEPLOY.md](DEPLOY.md) | Deploy, atualização, rollback, GHCR, troubleshooting |
+| **[docs/README.md](docs/README.md)** | **Índice oficial da documentação (técnica, funcional, comercial, operacional e Marketing)** |
 | [docs/STATUS_E_PLANO.md](docs/STATUS_E_PLANO.md) | Status do projeto e plano mestre |
 | [docs/CHECKPOINT_2026_10_21.md](docs/CHECKPOINT_2026_10_21.md) | Último checkpoint de trabalho |
+| [docs/reports/](docs/reports/) | Relatórios de auditoria e de marcos (movidos da raiz em 2026-12-06) |
+| [docs/specs/](docs/specs/) | Specs de release e de produto |
 | [mobile/android/BUILD.md](mobile/android/BUILD.md) | Receita de build do APK |
-| [release-v1.2.0-spec.md](release-v1.2.0-spec.md) | Spec de release (modelo) |
 | `.github/workflows/` | CI, E2E, build de imagens e release |
 
 ## Licença
