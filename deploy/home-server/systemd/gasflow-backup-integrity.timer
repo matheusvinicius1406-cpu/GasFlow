@@ -1,0 +1,11 @@
+[Unit]
+Description=Verificacao diaria de integridade dos backups (04:15)
+
+[Timer]
+OnCalendar=*-*-* 04:15:00
+Persistent=true
+RandomizedDelaySec=300
+Unit=gasflow-backup-integrity.service
+
+[Install]
+WantedBy=timers.target

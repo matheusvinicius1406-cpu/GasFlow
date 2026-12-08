@@ -61,10 +61,21 @@
 # =====================================================================
 set -uo pipefail
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+_candidate_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+if [[ -f "$_candidate_root/docker-compose.homeserver.lab.yml" ]]; then
+  REPO_ROOT="$_candidate_root"
+else
+  REPO_ROOT="${GASFLOW_REPO_ROOT:-/opt/gasflow}"
+fi
 cd "$REPO_ROOT" || exit 1
 
-IDENTITY_FILE="${GASFLOW_BACKUP_IDENTITY:-deploy/home-server/backup-ssd.identity}"
+# Identidade: caminho relativo ao repo quando existe; senão o arquivo
+# instalado em /etc/gasflow (produção).
+_default_identity() {
+  local rel="deploy/home-server/backup-ssd.identity"
+  if [[ -f "$REPO_ROOT/$rel" ]]; then printf '%s' "$rel"; else printf '%s' "/etc/gasflow/backup-ssd.identity"; fi
+}
+IDENTITY_FILE="${GASFLOW_BACKUP_IDENTITY:-$(_default_identity)}"
 PG_CONTAINER="${PG_CONTAINER:-gasflow-hs-lab-postgres}"
 WHATSAPP_CONTAINER="${WHATSAPP_CONTAINER:-gasflow-hs-lab-whatsapp}"
 MIN_FREE_MB="${MIN_FREE_MB:-20480}"
@@ -579,6 +590,8 @@ for f in docker-compose.prod.yml docker-compose.homeserver.yml \
          docker-compose.homeserver.lab.yml docker-compose.homeserver.lab.tls.yml \
          docker-compose.homeserver.lan.yml docker-compose.homeserver.tunnel.yml \
          deploy/home-server/Caddyfile deploy/home-server/backup-lab.sh \
+         deploy/home-server/lib/backup-common.sh deploy/home-server/lib/external-disk.sh \
+         deploy/home-server/backup-orchestrator.sh deploy/home-server/verify-backup-integrity.sh \
          deploy/home-server/backup-ssd.sh deploy/home-server/backup-ssd.identity \
          deploy/home-server/backup-internal.identity \
          deploy/home-server/install-backup-internal-task.ps1 \

@@ -1,0 +1,12 @@
+[Unit]
+Description=GasFlow verificacao de integridade dos backups (SHA-256)
+After=gasflow-lab-backup.service
+
+[Service]
+Type=oneshot
+# Somente leitura: confere sidecars, aceita sidecars legados e publica
+# integrity.json. Nunca apaga nem "conserta" hash divergente.
+ExecStart=/usr/local/sbin/gasflow-backup-verify.sh
+User=root
+Environment=GASFLOW_BACKUP_STATE=/var/lib/gasflow/backup
+Environment=BACKUP_ROOT=/var/backups/gasflow-lab

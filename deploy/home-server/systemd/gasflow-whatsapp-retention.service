@@ -1,0 +1,14 @@
+[Unit]
+Description=GasFlow retencao de conversas WhatsApp encerradas (arquivo reversivel)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# Simulação é o padrão do script; a unit é o ponto AUTOMÁTICO da política e
+# por isso passa --apply, exigindo o token de confirmação. O job arquiva em
+# whatsapp_message_archive antes de remover e pode ser desfeito por lote.
+ExecStart=/usr/local/sbin/gasflow-whatsapp-retention.sh --apply --confirm PRUNE
+User=root
+Environment=GASFLOW_BACKUP_STATE=/var/lib/gasflow/backup
+Environment=WHATSAPP_RETENTION_DAYS=7

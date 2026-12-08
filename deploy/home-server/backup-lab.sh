@@ -17,15 +17,33 @@
 # ═══════════════════════════════════════════════════════════════════════
 set -euo pipefail
 
+# ── biblioteca comum (integridade, sidecars, retenção) ───────────────
+# Resolve ao lado do script (execução no repo) ou no diretório de
+# instalação. NUNCA existe versão "embutida": script principal sem a
+# biblioteca aborta, em vez de rodar com retenção degradada.
+_self_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -z "${GASFLOW_BACKUP_COMMON_LOADED:-}" ]]; then
+  for _lib in "${GASFLOW_BACKUP_LIB_DIR:-}" "$_self_dir/lib" "/usr/local/lib/gasflow/backup"; do
+    [[ -n "$_lib" && -f "$_lib/backup-common.sh" ]] || continue
+    # shellcheck source=lib/backup-common.sh
+    source "$_lib/backup-common.sh"
+    break
+  done
+fi
+[[ -n "${GASFLOW_BACKUP_COMMON_LOADED:-}" ]] \
+  || { echo "ERRO: biblioteca backup-common.sh ausente (instale com install-lab-backup-timer.sh)" >&2; exit 1; }
+
 PG_CONTAINER="${PG_CONTAINER:-gasflow-hs-lab-postgres}"
 BACKUP_ROOT="${BACKUP_ROOT:-/var/backups/gasflow-lab}"
 DAILY_KEEP="${DAILY_KEEP:-7}"
 WEEKLY_KEEP="${WEEKLY_KEEP:-4}"
 LOG_FILE="${LOG_FILE:-/var/log/gasflow-lab-backup.log}"
-MIN_KEEP=3
+MIN_KEEP="${MIN_KEEP:-3}"
+WHATSAPP_KEEP="${WHATSAPP_KEEP:-$DAILY_KEEP}"
 
-log() { printf '%s %s\n' "$(date -Is)" "$*" | tee -a "$LOG_FILE"; }
-fail() { log "ERRO: $*"; exit 1; }
+BK_LOG="$LOG_FILE"
+log() { bk_log "$*"; }
+fail() { bk_log "ERRO: $*"; exit 1; }
 
 [[ "$PG_CONTAINER" == *-lab-* ]] || fail "container '$PG_CONTAINER' não é do LAB (segmento -lab- obrigatório)"
 
@@ -70,8 +88,8 @@ docker exec "$PG_CONTAINER" sh -lc \
 [[ -s "$FILE" ]] || { rm -f "$FILE"; fail "dump vazio"; }
 
 SIZE_BYTES="$(stat -c %s "$FILE")"
-SHA256="$(sha256sum "$FILE" | awk '{print $1}')"
-printf '%s  %s\n' "$SHA256" "$(basename "$FILE")" > "$FILE.sha256"
+SHA256="$(bk_write_sidecar "$FILE")" || fail "nao foi possivel gravar o sidecar de $FILE"
+[[ "$SHA256" =~ ^[0-9a-f]{64}$ ]] || fail "hash invalido para $FILE"
 
 # Integridade: o TOC do pg_restore precisa ser legível e conter dados de tabela.
 TOC_TABLES="$(docker exec -i "$PG_CONTAINER" pg_restore -l < "$FILE" 2>/dev/null | grep -c 'TABLE DATA' || true)"
@@ -141,41 +159,37 @@ fi
 # Retenção semanal: aos domingos (ISO day 7) o dump diário vira semanal.
 if [[ "$(date +%u)" == "7" ]]; then
   WEEKLY="$BACKUP_ROOT/weekly/gasflow_lab_$(date +%GW%V).dump"
-  cp -f "$FILE" "$WEEKLY"
-  cp -f "$FILE.sha256" "$WEEKLY.sha256" 2>/dev/null || sha256sum "$WEEKLY" > "$WEEKLY.sha256"
+  # Defeito antigo: o sidecar do diário era COPIADO para o diretório semanal
+  # e continuava dizendo o nome do arquivo diário — `sha256sum -c` no weekly
+  # falhava e a retenção semanal nunca rodava. O sidecar agora é gerado a
+  # partir do arquivo semanal, com o basename correto.
+  bk_atomic_copy "$FILE" "$WEEKLY" || fail "semanal: falha ao publicar dump"
+  bk_write_sidecar "$WEEKLY" "$(basename "$WEEKLY")" >/dev/null \
+    || fail "semanal: falha ao gravar sidecar"
+  if [[ "$WHATSAPP_STATUS" = "ok" && -f "$WHATSAPP_ARCHIVE" ]]; then
+    WEEKLY_WA="$BACKUP_ROOT/weekly/gasflow_whatsapp_data_$(date +%GW%V).tar.gz"
+    bk_atomic_copy "$WHATSAPP_ARCHIVE" "$WEEKLY_WA" && bk_write_sidecar "$WEEKLY_WA" "$(basename "$WEEKLY_WA")" >/dev/null \
+      && log "semanal whatsapp gravado $(basename "$WEEKLY_WA")"
+  fi
   log "semanal gravado $(basename "$WEEKLY")"
 fi
 
 prune() {
-  local dir="$1" keep="$2" pattern="$3"
-  mapfile -t files < <(ls -1t "$dir"/$pattern 2>/dev/null || true)
-  local total="${#files[@]}"
-  (( total > keep )) || return 0
-  (( total - keep >= MIN_KEEP )) || { log "retenção: pulando limpeza (restariam < $MIN_KEEP)"; return 0; }
-  local i
-  for ((i = keep; i < total; i++)); do
-    local f="${files[$i]}" h="${files[$i]}.sha256"
-    # Só apaga o que tem hash conferido; sem hash válido, preserva.
-    if [[ -f "$h" ]] && (cd "$dir" && sha256sum -c "$(basename "$h")" >/dev/null 2>&1); then
-      rm -f "$f" "$h"
-      log "retenção: removido $(basename "$f")"
-    else
-      log "retenção: preservado $(basename "$f") (hash ausente/ inválido)"
-    fi
-  done
+  # A política conservadora vive na biblioteca: preserva o mais novo,
+  # só remove o que tem hash válido e nunca desce abaixo do piso.
+  bk_retention "$1" "$2" "$3" "$MIN_KEEP"
 }
 
 prune "$BACKUP_ROOT/daily" "$DAILY_KEEP" 'gasflow_lab_*.dump'
 prune "$BACKUP_ROOT/weekly" "$WEEKLY_KEEP" 'gasflow_lab_*.dump'
-prune "$BACKUP_ROOT/daily" "$DAILY_KEEP" 'gasflow_whatsapp_data_*.tar.gz'
+prune "$BACKUP_ROOT/daily" "$WHATSAPP_KEEP" 'gasflow_whatsapp_data_*.tar.gz'
+prune "$BACKUP_ROOT/weekly" "$WEEKLY_KEEP" 'gasflow_whatsapp_data_*.tar.gz'
 
 # Guarda final: nunca terminar sem pelo menos MIN_KEEP dumps íntegros.
 VERIFIED=0
 for f in "$BACKUP_ROOT"/daily/gasflow_lab_*.dump; do
   [[ -f "$f" ]] || continue
-  h="$f.sha256"
-  [[ -f "$h" ]] || continue
-  (cd "$(dirname "$f")" && sha256sum -c "$(basename "$h")" >/dev/null 2>&1) && VERIFIED=$((VERIFIED + 1))
+  [[ "$(bk_artifact_state "$f")" == "ok" ]] && VERIFIED=$((VERIFIED + 1))
 done
 (( VERIFIED >= 1 )) || fail "nenhum dump íntegro disponível após retenção"
 

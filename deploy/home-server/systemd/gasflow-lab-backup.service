@@ -1,18 +1,21 @@
 [Unit]
-Description=GasFlow LAB backup (PostgreSQL + SQLite do WhatsApp, hash e retencao)
+Description=GasFlow backup diario (local + SSD + segunda copia, com verificacao)
 After=docker.service
 Requires=docker.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/gasflow-lab-backup.sh
+# Ponto de entrada unico: o orquestrador roda o backup local, valida o
+# artefato e só então tenta as réplicas. Falha externa não derruba o local.
+ExecStart=/usr/local/sbin/gasflow-backup.sh
 User=root
-# Exit 2 = backup PARCIAL (PostgreSQL ok, SQLite do WhatsApp falhou).
-# Repetir a cada 5 min não resolve container ausente e enche o log; o
-# operador precisa ver o estado parcial, não mascarar com retry.
+Environment=GASFLOW_BACKUP_STATE=/var/lib/gasflow/backup
+Environment=BACKUP_ROOT=/var/backups/gasflow-lab
+# Exit 2 = backup PARCIAL (local válido, réplica falhou). Repetir a cada 5 min
+# não resolve SSD desconectado e enche o log; o operador precisa ver o estado.
 RestartPreventExitStatus=2
 # O timer roda no boot (Persistent=true); se o stack ainda não estiver pronto
-# o script espera até HEALTH_WAIT, e esta retentativa cobre falhas reais.
+# o backup local espera até HEALTH_WAIT, e esta retentativa cobre falhas reais.
 Restart=on-failure
 RestartSec=300
 Nice=10

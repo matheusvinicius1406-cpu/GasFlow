@@ -30,10 +30,42 @@ set -euo pipefail
 # repositorio. Ancorar na localizacao do proprio script evita gerar um bundle
 # incompleto quando ele e chamado de outro diretorio (ex.: `bash /opt/gasflow/...`
 # a partir de /root), que e justamente como a unit o executa.
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-cd "$REPO_ROOT"
+# Raiz do repositório: derivada do script quando ele está em
+# deploy/home-server/, ou explícita (GASFLOW_REPO_ROOT) quando instalado
+# em /usr/local/sbin. Sem isso o bundle perdia compose/Caddyfile.
+_candidate_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+if [[ -f "$_candidate_root/docker-compose.homeserver.lab.yml" ]]; then
+  REPO_ROOT="$_candidate_root"
+else
+  REPO_ROOT="${GASFLOW_REPO_ROOT:-/opt/gasflow}"
+fi
+cd "$REPO_ROOT" || { echo "ERRO: raiz do repositório inexistente: $REPO_ROOT" >&2; exit 1; }
+# backup-lab.sh ao lado (repo) ou instalado.
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/backup-lab.sh" ]]; then
+  LAB_CMD="$(dirname "${BASH_SOURCE[0]}")/backup-lab.sh"
+else
+  LAB_CMD="${BACKUP_LAB_CMD:-/usr/local/sbin/gasflow-lab-backup.sh}"
+fi
+
+_self_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -z "${GASFLOW_BACKUP_COMMON_LOADED:-}" ]]; then
+  for _lib in "${GASFLOW_BACKUP_LIB_DIR:-}" "$_self_dir/lib" "/usr/local/lib/gasflow/backup"; do
+    [[ -n "$_lib" && -f "$_lib/backup-common.sh" ]] || continue
+    # shellcheck source=lib/backup-common.sh
+    source "$_lib/backup-common.sh"
+    # shellcheck source=lib/external-disk.sh
+    [[ -f "$_lib/external-disk.sh" ]] && source "$_lib/external-disk.sh"
+    break
+  done
+fi
 
 DEST_ROOT="${DEST_ROOT:-/mnt/d/GasFlow-Backups}"
+# Identidade persistente do destino (opcional no /mnt/d legado; obrigatória
+# para uma segunda cópia autorizada). Nunca é criada automaticamente.
+EXTERNAL_IDENTITY="${EXTERNAL_IDENTITY:-${SECONDARY_IDENTITY:-}}"
+# Reutiliza um dump já produzido pelo orquestrador (evita 3 dumps por rodada).
+SKIP_LOCAL_BACKUP="${SKIP_LOCAL_BACKUP:-0}"
+LATEST_DUMP_OVERRIDE="${LATEST_DUMP_OVERRIDE:-}"
 KEEP="${KEEP:-0}"
 MIN_FREE_MB="${MIN_FREE_MB:-512}"
 ENV_FILE="${ENV_FILE:-deploy/home-server/.env.lab}"
@@ -56,13 +88,24 @@ die() { say "ERRO: $*"; exit 1; }
 
 [[ "$PG_CONTAINER" == *-lab-* ]] || die "container '$PG_CONTAINER' nao e do LAB"
 
-# 1) Destino existe e e gravavel? (drvfs some se o SSD desconectar)
-[[ -d /mnt/d ]] || die "D: nao esta montado em /mnt/d (SSD desconectado?)"
-touch /mnt/d/.gasflow-probe 2>/dev/null || die "D: sem permissao de escrita"
-rm -f /mnt/d/.gasflow-probe
-
-FREE_MB="$(df -Pm /mnt/d | awk 'NR==2 {print $4}')"
-[[ "${FREE_MB:-0}" -ge "$MIN_FREE_MB" ]] || die "espaco livre em D: insuficiente (${FREE_MB}MB < ${MIN_FREE_MB}MB)"
+# 1) Destino: mountpoint real, device distinto do sistema, sem symlink,
+#    identidade provada (quando houver identidade), escrita+leitura e espaço.
+ED_MIN_FREE_MB="$MIN_FREE_MB"
+if declare -F ed_validate_target >/dev/null 2>&1; then
+  if ! ed_validate_target "$DEST_ROOT" "$EXTERNAL_IDENTITY"; then
+    die "destino recusado [$ED_STATUS]: $ED_REASON"
+  fi
+  FREE_MB="$ED_FREE_MB"
+  say "DESTINO ok: mount=$ED_MOUNTPOINT fstype=$ED_FSTYPE kind=$ED_KIND livre=${FREE_MB}MB"
+  [[ "$ED_VIRTUALIZED" = true ]] && say "DESTINO: filesystem virtualizado — $ED_LIMITATIONS"
+else
+  # Sem a biblioteca, mantém o preflight mínimo e falha fechado.
+  [[ -d "$DEST_ROOT" ]] || die "destino nao esta montado em $DEST_ROOT (SSD desconectado?)"
+  touch "$DEST_ROOT/.gasflow-probe" 2>/dev/null || die "destino sem permissao de escrita"
+  rm -f "$DEST_ROOT/.gasflow-probe"
+  FREE_MB="$(df -Pm "$DEST_ROOT" | awk 'NR==2 {print $4}')"
+  [[ "${FREE_MB:-0}" -ge "$MIN_FREE_MB" ]] || die "espaco livre insuficiente (${FREE_MB}MB < ${MIN_FREE_MB}MB)"
+fi
 
 docker inspect "$PG_CONTAINER" >/dev/null 2>&1 || die "container $PG_CONTAINER inexistente"
 [[ "$(docker inspect -f '{{.State.Health.Status}}' "$PG_CONTAINER" 2>/dev/null || true)" == "healthy" ]] \
@@ -74,23 +117,38 @@ say "destino=$BUNDLE livre=${FREE_MB}MB dry_run=$DRY_RUN"
 mkdir -p "$BUNDLE"/{dump,config,docs}
 chmod 700 "$DEST_ROOT" "$BUNDLE" || true
 
-# 2) Dump logico consistente (fluxo oficial do backup-lab.sh, com hash/TOC)
-bash "$(dirname "$0")/backup-lab.sh" || die "backup-lab.sh falhou"
-
-LATEST_DUMP="$(ls -1t "$BACKUP_ROOT"/daily/gasflow_lab_*.dump 2>/dev/null | head -1 || true)"
+# 2) Dump logico consistente
+if [[ "$SKIP_LOCAL_BACKUP" = "1" && -n "$LATEST_DUMP_OVERRIDE" ]]; then
+  # Orquestrador já gerou e validou o dump local: reutiliza sem novo pg_dump.
+  LATEST_DUMP="$LATEST_DUMP_OVERRIDE"
+  say "dump: reutilizando o backup local validado ($(basename "$LATEST_DUMP"))"
+else
+  bash "$LAB_CMD" || die "backup-lab.sh falhou"
+  LATEST_DUMP="$(ls -1t "$BACKUP_ROOT"/daily/gasflow_lab_*.dump 2>/dev/null | head -1 || true)"
+fi
 [[ -n "$LATEST_DUMP" && -s "$LATEST_DUMP" ]] || die "nenhum dump encontrado em $BACKUP_ROOT/daily"
 [[ -f "$LATEST_DUMP.sha256" ]] || die "dump sem hash .sha256"
 
+if declare -F bk_artifact_state >/dev/null 2>&1; then
+  [[ "$(bk_artifact_state "$LATEST_DUMP")" == "ok" ]] \
+    || die "dump local sem hash valido ($(bk_artifact_state "$LATEST_DUMP")) — copia recusada"
+  EXPECTED_SHA="$(bk_sha256 "$LATEST_DUMP")"
+else
+  EXPECTED_SHA="$(sha256sum "$LATEST_DUMP" | awk '{print $1}')"
+fi
+
 cp -f "$LATEST_DUMP" "$BUNDLE/dump/" || die "copia do dump falhou (SSD desconectou?)"
-cp -f "$LATEST_DUMP.sha256" "$BUNDLE/dump/" || die "copia do hash falhou"
-(cd "$BUNDLE/dump" && sha256sum -c "$(basename "$LATEST_DUMP").sha256") \
-  || die "hash do dump NAO confere no destino"
+ACTUAL_SHA="$(sha256sum "$BUNDLE/dump/$(basename "$LATEST_DUMP")" | awk '{print $1}')"
+[[ "$ACTUAL_SHA" == "$EXPECTED_SHA" ]] || die "hash do dump NAO confere no destino"
+say "dump verificado no destino sha256=$ACTUAL_SHA"
 
 # 3) Configuracao necessaria para reconstruir o ambiente
 for f in docker-compose.prod.yml docker-compose.homeserver.yml \
          docker-compose.homeserver.lab.yml docker-compose.homeserver.lab.tls.yml \
          docker-compose.homeserver.lan.yml docker-compose.homeserver.tunnel.yml \
          deploy/home-server/Caddyfile deploy/home-server/backup-lab.sh \
+         deploy/home-server/lib/backup-common.sh deploy/home-server/lib/external-disk.sh \
+         deploy/home-server/backup-orchestrator.sh deploy/home-server/verify-backup-integrity.sh \
          deploy/home-server/restore-verify-lab.sh deploy/home-server/install-lab-backup-timer.sh \
          deploy/home-server/systemd/gasflow-lab-backup.service \
          deploy/home-server/systemd/gasflow-lab-backup.timer \

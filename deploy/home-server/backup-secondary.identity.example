@@ -1,0 +1,33 @@
+# =====================================================================
+# Identidade persistente de um destino de backup (P0-B)
+#
+# COPIE para backup-ssd.identity (SSD principal) ou
+# backup-secondary.identity (segunda cópia) e preencha com os valores
+# REAIS lidos do disco no Home Server. Este arquivo é um MODELO: os
+# valores abaixo são placeholders e nunca são aceitos como identidade.
+#
+# Como obter no Windows (PowerShell, somente leitura):
+#   Get-Volume -DriveLetter Z | Select UniqueId,Size,SizeRemaining
+#   Get-Volume -DriveLetter Z | Get-Partition | Get-Disk |
+#       Select SerialNumber,BusType,MediaType,Size
+#
+# O script NUNCA cria/renova identidade sozinho: se o disco não bater
+# com estes valores, o backup externo é recusado (exit 3) e nada é
+# escrito — nem fallback para outro diretório.
+# =====================================================================
+
+# Serial físico do disco (USBSTOR / SerialNumber do Get-Disk).
+GASFLOW_BACKUP_SERIAL="INFORME-O-SERIAL-REAL"
+
+# GUID do volume (UniqueId do Get-Volume, parte dentro de Volume{...}).
+GASFLOW_BACKUP_VOLUME_GUID="00000000-0000-0000-0000-000000000000"
+
+# Letra do volume no Windows (sem dois-pontos).
+GASFLOW_BACKUP_MOUNT_WIN="Z"
+
+# Raiz relativa dentro do volume onde os bundles são gravados.
+GASFLOW_BACKUP_RELATIVE_ROOT="GasFlow-Backups"
+
+# Opcional: caminho absoluto autorizado (destino no HD interno ou fora da
+# raiz do volume). Quando definido, o destino precisa ser exatamente este.
+# GASFLOW_BACKUP_ABS_ROOT="/mnt/z/GasFlow-Backups"

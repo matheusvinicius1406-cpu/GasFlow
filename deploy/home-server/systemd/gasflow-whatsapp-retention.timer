@@ -1,0 +1,11 @@
+[Unit]
+Description=Retencao diaria de conversas WhatsApp encerradas (02:45)
+
+[Timer]
+OnCalendar=*-*-* 02:45:00
+Persistent=true
+RandomizedDelaySec=120
+Unit=gasflow-whatsapp-retention.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,306 @@
+# Automação de backup e proteção de dados (P0-A / P0-B / P0-C)
+
+Implementação do fluxo completo: backup local verificado, réplica no SSD
+externo, segunda cópia, conferência de checksums, retenção conservadora e
+limpeza reversível de conversas do WhatsApp — com estado final verdadeiro
+(`complete` / `partial` / `failed`) exposto no admin.
+
+> Estado: implementação pronta para homologação. **A aprovação em produção
+> pertence à IA do computador**, que executa os testes no Home Server real.
+> Nada neste documento foi validado contra `/mnt/z`, `Z:` ou o banco de
+> produção — o ambiente de desenvolvimento não tem esses discos.
+
+## 1. Componentes
+
+| Arquivo | Papel |
+|---|---|
+| `deploy/home-server/lib/backup-common.sh` | SHA-256, sidecars, verificação tolerante a legado, reparo em dry-run, escrita atômica, lock, manifesto, retenção conservadora. |
+| `deploy/home-server/lib/external-disk.sh` | Validação de destino: mountpoint real, classificação de filesystem, device distinto do sistema, proteção contra symlink, identidade persistente, escrita+leitura, revalidação. |
+| `deploy/home-server/backup-lab.sh` | Backup local PostgreSQL + snapshot consistente do SQLite do WhatsApp (`VACUUM INTO` + `quick_check`), sidecars e retenção diária/semanal. |
+| `deploy/home-server/backup-ssd.sh` | Bundle no SSD com identidade de hardware, cifragem opcional e `MANIFEST.sha256` (fluxo pré-existente, agora incluído no bundle de config). |
+| `deploy/home-server/backup-external-d.sh` | Bundle de segunda cópia; reutiliza o dump local validado (`SKIP_LOCAL_BACKUP=1`), valida mount/device/identidade e confere hash no destino. |
+| `deploy/home-server/backup-orchestrator.sh` | **P0-C**: orquestra local → SSD → segunda cópia, verifica cada destino e publica `status.json` + `runs.jsonl`. |
+| `deploy/home-server/verify-backup-integrity.sh` | Verificação automática (somente leitura) e reparo de sidecar em simulação por padrão. |
+| `deploy/home-server/whatsapp-retention.sh` | Executa o job de retenção dentro do backend e publica `retention.json`. |
+| `deploy/home-server/install-lab-backup-timer.sh` | Instalação reproduzível de libs, scripts e timers. |
+| `backend/scripts/whatsapp_retention.py` | Job de retenção (PostgreSQL), dry-run por padrão. |
+| `backend/app/domain/whatsapp/retention.py` | Política pura de classificação (protegida / descartável / manter). |
+| `backend/app/infrastructure/repositories/whatsapp_retention_repository.py` | Arquivo reversível (`whatsapp_message_archive`) + purga/restauração por lote. |
+| `backend/app/presentation/api/backup_ops.py` | `/ops/backup/*` e `/ops/whatsapp/retention/*` (admin). |
+| `frontend/src/features/admin/BackupPage.tsx` | Tela `/admin/backup` conectada às APIs reais. |
+
+## 2. Fluxo e estados (P0-C)
+
+```
+backup-orchestrator.sh
+ ├─ 1. backup local (backup-lab.sh)          → valida tamanho, sidecar e TOC
+ ├─ 2. SSD externo (backup-ssd.sh)           → só se destino validado
+ ├─ 3. segunda cópia (backup-external-d.sh)  → reutiliza o dump local
+ ├─ 4. checksums por destino                 → MANIFEST.sha256 / sidecars
+ └─ 5. status.json + runs.jsonl              → complete | partial | failed
+```
+
+| Estado | Condição | Exit |
+|---|---|---|
+| `complete` | backup local válido **e** todas as réplicas obrigatórias (`GASFLOW_REQUIRED_REPLICAS`, default `ssd,secondary`) verificadas | 0 |
+| `partial` | backup local válido, ao menos uma réplica obrigatória não concluída | 2 |
+| `failed` | não existe backup local válido | 1 |
+
+Regras aplicadas:
+
+- falha externa **nunca** impede o backup local;
+- `ssd=0` e `secundaria=0` nunca produzem `complete`;
+- réplica não configurada/indisponível entra como `unavailable` (não como sucesso);
+- destino é revalidado **depois** da cópia (disco removido/trocado no meio → falha).
+
+`status.json` (consumido pela API) traz: estado, motivo, timestamps, réplicas
+exigidas, detalhe do backup local (dump, bytes, sha256, WhatsApp), cada
+destino (status, motivo, filesystem, identidade, espaço) e uso de disco.
+
+## 3. P0-A — integridade, sidecars e retenção
+
+- Sidecar é sempre `<arquivo>.sha256` no formato `sha256sum -c`.
+- **Defeito corrigido:** o backup semanal copiava o sidecar do diário, que
+  continuava apontando para o nome do arquivo diário; `sha256sum -c` no
+  diretório `weekly/` falhava e a retenção semanal nunca rodava. Agora o
+  sidecar é gerado a partir do **próprio arquivo semanal**.
+- Compatibilidade: `bk_artifact_state` valida pelo **hash** e aceita sidecar
+  com nome divergente; `verify-backup-integrity.sh --repair-sidecars` corrige
+  o nome (simulação por padrão, `--apply` grava).
+- Hash divergente **nunca** é “consertado” — é reportado como corrupção.
+- Retenção conservadora (`bk_retention`): preserva o mais novo, só remove
+  arquivo com hash válido, nunca desce abaixo de `MIN_KEEP` (piso 3) e
+  preserva/registra arquivos sem hash.
+
+Variáveis: `DAILY_KEEP` (7), `WEEKLY_KEEP` (4), `WHATSAPP_KEEP` (=DAILY_KEEP),
+`MIN_KEEP` (3).
+
+## 4. P0-B — destino externo
+
+`ed_validate_target` executa, antes de qualquer escrita:
+
+1. destino existe e é diretório;
+2. mountpoint real (`findmnt`/`/proc/mounts`) e filesystem;
+3. classificação explícita: `native`, `drvfs`/`9p` (`virtualized`), `network`
+   (recusado), `other`;
+4. **device distinto do sistema** (`stat -c %d` de `/` vs destino) — `/mnt/d`
+   não conta como externo se for o mesmo device;
+5. caminho resolvido dentro do mountpoint e sem symlink em nenhum componente;
+6. identidade persistente (serial + GUID) — `lsblk`, PowerShell (somente
+   leitura) ou marcador `.gasflow-volume-id` gravado na autorização;
+7. espaço livre mínimo; 8. escrita + leitura de volta + `sync`.
+
+DrvFS/9p: aceitos com identidade provada por marcador, marcados como
+`virtualized=true` e com a limitação declarada (sem serial de device no
+namespace Linux; `fsync` não garantido pelo driver). `network` é recusado.
+**Nunca** se cria identidade automaticamente para aceitar um disco novo.
+
+Identidades: `deploy/home-server/backup-ssd.identity` (SSD) e
+`backup-secondary.identity` (segunda cópia). Modelo em
+`backup-secondary.identity.example` — os valores reais vêm do Home Server.
+
+## 5. Retenção de conversas do WhatsApp
+
+Política de 7 dias com três grupos:
+
+- **Protegidas** (nunca descartadas): conversa com cliente cadastrado,
+  rascunho de pedido, status `HUMAN_PENDING`/`HUMAN_ACTIVE`/
+  `AWAITING_CONFIRMATION`/`BUILDING_ORDER`/`BROWSING`, ou conteúdo com
+  palavra sensível (reclamação, estorno, comprovante, pix, garantia, procon…).
+- **Mantidas**: status não elegível, sem data de última mensagem, ou recente.
+- **Descartáveis**: `CLOSED`/`ORDER_CREATED`/`IDLE`, sem cliente/rascunho,
+  sem palavra protegida e parada há ≥ 7 dias.
+
+A remoção **arquiva** cada mensagem em `whatsapp_message_archive` (lote +
+motivo) e marca `whatsapp_conversations.retention_purged_at`; pode ser
+desfeita por `POST /ops/whatsapp/retention/restore`. A conversa permanece
+como registro de relacionamento.
+
+SQLite do gateway (`app.db`): **não é aberto nem limpo** por este job. O
+histórico consistente do SQLite continua sendo o snapshot `VACUUM INTO` do
+backup local (nunca cópia de arquivo em uso, nunca WAL/SHM copiados soltos).
+
+## 6. API (admin)
+
+Todas exigem `admin.*`.
+
+| Método | Rota | Função |
+|---|---|---|
+| GET | `/api/v1/ops/backup/status` | estado publicado + integridade + diretório |
+| GET | `/api/v1/ops/backup/history?limit=` | últimas execuções (`runs.jsonl`) |
+| GET | `/api/v1/ops/backup/integrity` | último relatório de integridade |
+| POST | `/api/v1/ops/backup/verify` | roda verificação somente leitura (comando fixo, timeout 120s) |
+| GET | `/api/v1/ops/backup/retention-policy` | política efetiva |
+| GET | `/api/v1/ops/whatsapp/retention/preview` | classificação sem escrever |
+| POST | `/api/v1/ops/whatsapp/retention/run` | `{"confirm":"PRUNE"}` — arquiva+remove |
+| POST | `/api/v1/ops/whatsapp/retention/restore` | `{"batch_id":"...","confirm":"PRUNE"}` |
+| GET | `/api/v1/ops/whatsapp/retention/batches` | lotes arquivados |
+
+Sem `status.json` montado, a API responde `available:false` com o motivo —
+nunca zeros otimistas.
+
+## 7. Instalação
+
+```bash
+# no Home Server (root)
+sudo bash deploy/home-server/install-lab-backup-timer.sh
+```
+
+Instala:
+
+- libs em `/usr/local/lib/gasflow/backup/`;
+- `/usr/local/sbin/gasflow-backup.sh` (orquestrador), `gasflow-lab-backup.sh`,
+  `gasflow-backup-ssd.sh`, `gasflow-backup-external.sh`,
+  `gasflow-backup-verify.sh`, `gasflow-whatsapp-retention.sh`;
+- units/timers:
+  - `gasflow-whatsapp-retention.timer` 02:45 (retenção automática)
+  - `gasflow-lab-backup.timer` 03:15 (orquestrador)
+  - `gasflow-backup-integrity.timer` 04:15 (verificação)
+- diretórios `0700` e logs `0600`.
+
+O backend precisa enxergar o diretório de estado — montar
+`/var/lib/gasflow/backup` no container e/ou definir
+`GASFLOW_BACKUP_STATUS_DIR`. A verificação via API espera o script em
+`GASFLOW_BACKUP_VERIFY_CMD` (default `/usr/local/sbin/gasflow-backup-verify.sh`).
+
+Identidades: copiar o modelo e preencher com os valores reais do disco
+(`Get-Volume`/`Get-Disk`). Sem `backup-secondary.identity`, a segunda cópia
+fica `unavailable` — e o estado é `partial`, não `complete`.
+
+### Variáveis principais
+
+| Variável | Default |
+|---|---|
+| `BACKUP_ROOT` | `/var/backups/gasflow-lab` |
+| `GASFLOW_BACKUP_STATE` | `/var/lib/gasflow/backup` |
+| `GASFLOW_REQUIRED_REPLICAS` | `ssd,secondary` |
+| `DEST_ROOT` / `GASFLOW_BACKUP_DEST` | da identidade do SSD |
+| `SECONDARY_DEST_ROOT` | `/mnt/e/GasFlow-Backups` |
+| `SECONDARY_IDENTITY` | `deploy/home-server/backup-secondary.identity` |
+| `ED_MIN_FREE_MB` | `512` |
+| `WHATSAPP_RETENTION_DAYS` | `7` |
+| `GASFLOW_BACKUP_KEEP` | `30` (bundles externos) |
+
+## 8. Migrations e banco
+
+- `d2_004_whatsapp_retention_archive` (aditiva): cria
+  `whatsapp_message_archive` (+3 índices) e adiciona
+  `whatsapp_conversations.retention_purged_at`.
+- Nenhuma outra migration foi necessária: o histórico de execuções do backup
+  é o `runs.jsonl` publicado pelo orquestrador (fonte única), evitando
+  duplicar estado entre host e banco.
+- Downgrade remove apenas o que a migration criou.
+
+## 9. Testes executados no ambiente de desenvolvimento
+
+| Teste | Resultado |
+|---|---|
+| `bash deploy/home-server/tests/test-backup-p0.sh` | **40/40** (sidecars, legado semanal, retenção, symlink/device, estados do orquestrador, `backup-lab.sh` com docker simulado) |
+| `pytest backend/tests/test_whatsapp_retention.py` | **17/17** (política, preview, apply/restore, API sem inventar estado) |
+| `npm run build` (`tsc -b`) | OK |
+| `vitest BackupPage` | **2/2** |
+| `alembic heads` | `d2_004` (head único) |
+| `bash -n` em todos os scripts | OK |
+
+## 10. Entrega — arquivos
+
+Criados:
+
+```
+deploy/home-server/lib/backup-common.sh
+deploy/home-server/lib/external-disk.sh
+deploy/home-server/backup-orchestrator.sh
+deploy/home-server/verify-backup-integrity.sh
+deploy/home-server/whatsapp-retention.sh
+deploy/home-server/backup-secondary.identity.example
+deploy/home-server/systemd/gasflow-backup-integrity.service
+deploy/home-server/systemd/gasflow-backup-integrity.timer
+deploy/home-server/systemd/gasflow-whatsapp-retention.service
+deploy/home-server/systemd/gasflow-whatsapp-retention.timer
+deploy/home-server/tests/test-backup-p0.sh
+docs/home-server/BACKUP_AUTOMATION.md
+backend/app/domain/whatsapp/retention.py
+backend/app/application/whatsapp/retention_service.py
+backend/app/infrastructure/repositories/whatsapp_retention_repository.py
+backend/app/presentation/api/backup_ops.py
+backend/migrations/versions/d2_004_whatsapp_retention_archive.py
+backend/scripts/whatsapp_retention.py
+backend/tests/test_whatsapp_retention.py
+frontend/src/features/admin/BackupPage.tsx
+frontend/src/features/admin/__tests__/BackupPage.test.tsx
+```
+
+Modificados:
+
+```
+deploy/home-server/backup-lab.sh            (sidecar semanal, retenção, lib)
+deploy/home-server/backup-external-d.sh     (lib, identidade, reuso de dump, hash no destino)
+deploy/home-server/backup-ssd.sh            (raiz/identidade pós-instalação, lib no bundle)
+deploy/home-server/install-lab-backup-timer.sh
+deploy/home-server/systemd/gasflow-lab-backup.service
+backend/app/main.py                         (monta /ops/backup e /ops/whatsapp/retention na raiz)
+backend/app/api/v1/router.py                (idem sob /api/v1)
+backend/app/infrastructure/database/init_db.py
+backend/app/infrastructure/repositories/whatsapp_model.py  (retention_purged_at)
+frontend/src/App.tsx                        (rota /admin/backup)
+frontend/src/features/admin/index.ts
+frontend/src/components/layout/nav.tsx      (item Backup)
+```
+
+Arquivos de estado publicados no host (`/var/lib/gasflow/backup`):
+
+```
+status.json      estado da última execução (local, réplicas, disco)
+runs.jsonl       histórico append-only (500 execuções)
+integrity.json   última verificação de integridade
+retention.json   último resultado da retenção de conversas
+orchestrator.log / integrity.log / whatsapp-retention.log
+alerts.jsonl     (backup-ssd/watchdog, já existente)
+```
+
+## 11. Limitações e validação obrigatória no Home Server
+
+Não validado aqui (sem acesso físico):
+
+1. `/mnt/z`, `Z:` e `/mnt/d` reais — `findmnt -T`, `lsblk` e `Get-Disk`
+   precisam confirmar qual volume é o SSD e se `/mnt/d` é o **mesmo device**
+   da instalação (nesse caso será recusado, como deve ser).
+2. Identidade real (`backup-ssd.identity` já existe na máquina; a segunda
+   cópia precisa de `backup-secondary.identity`).
+3. `systemd` ativo no WSL2 e montagem automática do SSD antes das 03:15.
+4. Execução real de `docker exec ... python /app/scripts/whatsapp_retention.py`
+   (caminho do script no container) e a presença da migration `d2_004`.
+5. Montagem de `/var/lib/gasflow/backup` no container do backend.
+6. Gate de aprovação: rodar o backup com `--local-only`, depois completo;
+   conferir `status.json`, `runs.jsonl` e `integrity.json`; testar retenção
+   com `preview` antes de qualquer `--apply`.
+
+## 12. Rollback
+
+```bash
+# parar a automação nova, preservando dados
+sudo systemctl disable --now gasflow-whatsapp-retention.timer \
+  gasflow-backup-integrity.timer gasflow-lab-backup.timer
+
+# voltar ao backup local anterior (unit antiga apontava para o script local)
+sudo sed -i 's|^ExecStart=.*|ExecStart=/usr/local/sbin/gasflow-lab-backup.sh|' \
+  /etc/systemd/system/gasflow-lab-backup.service
+sudo systemctl daemon-reload && sudo systemctl enable --now gasflow-lab-backup.timer
+
+# reverter a migration (remove só o arquivo de retenção)
+cd backend && alembic downgrade d2_003
+```
+
+A remoção de mensagens é reversível sem downgrade: cada lote pode ser
+restaurado por `POST /ops/whatsapp/retention/restore` enquanto o registro
+existir em `whatsapp_message_archive`.
+
+## 13. Pendências reais
+
+- `backup-ssd.identity` não está versionado (é específico da máquina) — por
+  design; o arquivo deve existir no Home Server.
+- Segunda cópia física depende de um segundo volume autorizado; até lá o
+  estado correto é `partial`.
+- `/mnt/d` da documentação antiga diverge do SSD `Z:`/`/mnt/z` citado na
+  missão: o código não presume nenhum dos dois; a identidade decide.
+- Gestão de chave GPG (quando habilitada) continua manual.
