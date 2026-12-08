@@ -32,6 +32,9 @@ from app.infrastructure.repositories.whatsapp_model import (  # noqa: F401
     WhatsAppConversationModel,
     WhatsAppMessageModel,
 )
+from app.infrastructure.repositories.whatsapp_retention_repository import (  # noqa: F401 — P0 retenção
+    WhatsAppMessageArchiveModel,
+)
 from app.infrastructure.repositories.inventory_model import (  # noqa: F401
     InventoryModel,
     StockMovementModel,

@@ -32,7 +32,7 @@ import { SegmentsPage, ReorderPage } from '@/features/segments'
 import { LoginPage, PermissionRoute } from '@/features/auth'
 import { InviteSignupPage } from '@/features/public-signup'
 import { DriverLoginPage, DriverHomePage } from '@/features/driver'
-import { UsersPage, AuditPage } from '@/features/admin'
+import { UsersPage, AuditPage, BackupPage } from '@/features/admin'
 import { PublicTracking } from '@/features/tracking'
 
 export function App() {
@@ -172,6 +172,15 @@ export function App() {
           element={
             <PermissionRoute permissions={['audit.view']}>
               <AuditPage />
+            </PermissionRoute>
+          }
+        />
+        {/* Backup e proteção de dados — mesma superfície admin.* do backend */}
+        <Route
+          path="admin/backup"
+          element={
+            <PermissionRoute permissions={['admin.*']}>
+              <BackupPage />
             </PermissionRoute>
           }
         />

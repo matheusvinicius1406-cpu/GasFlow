@@ -41,6 +41,10 @@ from app.presentation.api.finance.reports import router as reports_router
 from app.presentation.api.core.settings import router as settings_router
 from app.presentation.api.core.admin import router as admin_router
 from app.presentation.api.core.guardian import router as guardian_router
+from app.presentation.api.backup_ops import (
+    retention_router as whatsapp_retention_router,
+    router as backup_ops_router,
+)
 from app.presentation.api.coupons import router as coupons_router
 from app.presentation.api.public_signup import router as public_signup_router
 from app.presentation.api.public_tracking import router as public_tracking_router
@@ -381,6 +385,8 @@ app.include_router(whatsapp_automation_router)
 app.include_router(settings_router)
 app.include_router(admin_router)
 app.include_router(guardian_router)
+app.include_router(backup_ops_router)
+app.include_router(whatsapp_retention_router)
 app.include_router(coupons_router)
 app.include_router(public_signup_router)
 app.include_router(public_tracking_router)

@@ -70,6 +70,9 @@ class WhatsAppConversationModel(Base):
     last_message_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    # P0 retenção: marca quando o conteúdo foi arquivado/limpo. Torna a
+    # limpeza idempotente e evita reprocessar a mesma conversa.
+    retention_purged_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
     messages: Mapped[list["WhatsAppMessageModel"]] = relationship("WhatsAppMessageModel", back_populates="conversation")
 
