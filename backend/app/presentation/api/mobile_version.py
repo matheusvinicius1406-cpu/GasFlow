@@ -184,4 +184,7 @@ def build_payload() -> dict[str, object]:
 @router.get("/version", response_model=MobileVersionResponse)
 async def get_mobile_version() -> MobileVersionResponse:
     """Retorna a versao publicada do APK para o app mobile."""
-    return MobileVersionResponse(**build_payload())
+    # `model_validate` em vez de `**build_payload()`: o dict e heterogeneo
+    # (`dict[str, object]`) e o mypy strict nao consegue casar as chaves com os
+    # campos do modelo. A validacao continua sendo feita pelo Pydantic.
+    return MobileVersionResponse.model_validate(build_payload())
