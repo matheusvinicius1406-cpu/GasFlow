@@ -1,0 +1,116 @@
+# GasFlow — Documentação Oficial
+
+Índice central da documentação do GasFlow. Todo documento abaixo foi escrito a
+partir do código e da infraestrutura **realmente presentes** no repositório na
+data indicada. Onde não havia evidência de funcionamento, o texto diz
+explicitamente "não verificado" em vez de assumir que o recurso existe.
+
+| | |
+|---|---|
+| **Versão documentada** | `1.2.1` (frontend/desktop/mobile em lockstep) |
+| **Branch auditada** | `freebuff/dd4a138224e50a52f4453eaf` (base `main` @ `3a95444`) |
+| **Data da revisão** | 2026-12-06 |
+| **Escopo** | Backend, Frontend, Desktop, Mobile Driver PRO, Home Server, WhatsApp, Agente, Relay, IA, Infra, CI/CD, Docs, Marketing (planejamento) |
+
+> **Regra de leitura.** `docs/STATUS_E_PLANO.md` continua sendo o painel
+> histórico de pendências do projeto. Este índice substitui a antiga
+> pulverização de READMEs por uma documentação organizada por **domínio** e por
+> **público**.
+
+---
+
+## Por onde começar
+
+| Se você é… | Comece por |
+|---|---|
+| Desenvolvedor novo | [Visão geral do sistema](architecture/SYSTEM_OVERVIEW.md) → [Backend](architecture/BACKEND.md) → [Procedimentos de desenvolvimento](architecture/DEVELOPMENT.md) |
+| DevOps / infra | [Infraestrutura](architecture/INFRASTRUCTURE.md) → [Deploy](architecture/DEPLOY_MAINTENANCE.md) → [Backup](architecture/BACKUP_RECOVERY.md) |
+| Product / negócio | [Produto e proposta de valor](business/PRODUCT_AND_VALUE.md) → [Módulos](functional/MODULES.md) |
+| Operação (Marcos Gás) | [Manual do operador](manual/OPERATOR_MANUAL.md) |
+| Time de Marketing | [GasFlow Marketing](marketing/README.md) |
+
+---
+
+## 1. Arquitetura (técnica)
+
+| # | Documento | Conteúdo |
+|---|---|---|
+| 1 | [Visão geral do sistema](architecture/SYSTEM_OVERVIEW.md) | Componentes, fronteiras, comunicação (tópicos 1 e 13) |
+| 2 | [Backend](architecture/BACKEND.md) | FastAPI, DDD em 4 camadas, casos de uso, repositórios |
+| 3 | [Frontend](architecture/FRONTEND.md) | React 19 + Vite, features, design system |
+| 4 | [Desktop](architecture/DESKTOP.md) | Electron, backend embutido, agente de impressão |
+| 5 | [Mobile Driver PRO](architecture/MOBILE_DRIVER_PRO.md) | React Native, offline-first, autenticação do entregador |
+| 6 | [Home Server](architecture/HOME_SERVER.md) | Fonte de verdade, Docker, Caddy, Guardian |
+| 7 | [GasFlow AI](architecture/GASFLOW_AI.md) | Providers, tools, prompts, conversas |
+| 8 | [Banco de dados](architecture/DATABASE.md) | Entidades, relacionamentos, migrations, multi-tenant |
+| 9 | [APIs e contratos](architecture/API_CONTRACTS.md) | Superfícies REST, versionamento, idempotência |
+| 10 | [Autenticação e permissões](architecture/AUTH_AND_PERMISSIONS.md) | JWT, refresh, RBAC, credenciais de serviço |
+| 11 | [Segurança](architecture/SECURITY.md) | Superfície de ataque, hardening, LGPD |
+| 12 | [Infraestrutura e Docker](architecture/INFRASTRUCTURE.md) | Compose, redes, volumes, imagens |
+| 13 | [Comunicação entre componentes](architecture/SYSTEM_OVERVIEW.md#comunicação-entre-componentes) | Diagrama de fluxos e contratos |
+| 14 | [Integrações externas](architecture/INTEGRATIONS.md) | WhatsApp Cloud, geocoding, roteamento, pagamentos |
+| 15 | [Atualizações automáticas](architecture/AUTO_UPDATES.md) | Desktop (electron-updater) e APK (Driver PRO) |
+| 16 | [Logs e monitoramento](architecture/OBSERVABILITY.md) | Logs estruturados, Prometheus, Grafana, alertas |
+| 17 | [Backup e recuperação](architecture/BACKUP_RECOVERY.md) | SSD, scripts, restore verificado |
+| 18 | [Deploy e manutenção](architecture/DEPLOY_MAINTENANCE.md) | Produção, atualização, rollback |
+| 19 | [Testes e homologação](architecture/TESTING.md) | pytest, Vitest, node:test, Playwright |
+| 20 | [Procedimentos de desenvolvimento](architecture/DEVELOPMENT.md) | Setup, convenções, gates de qualidade |
+
+Complementos existentes: [Mapa DDD](architecture/DDD_MAP.md),
+[OSRM](routing/osrm.md), [modo central do Desktop](desktop/CENTRAL_MODE.md).
+
+## 2. Funcional
+
+| Documento | Conteúdo |
+|---|---|
+| [Módulos do sistema](functional/MODULES.md) | Finalidade, público, permissões, regras, dados, limitações de cada módulo |
+| [README funcional](functional/README.md) | Como navegar pelos módulos e o que é operacional vs. protótipo |
+
+## 3. Comercial e operacional
+
+| Documento | Conteúdo |
+|---|---|
+| [Produto e proposta de valor](business/PRODUCT_AND_VALUE.md) | Problema, segmentos, benefícios, jornada |
+| [Operação e políticas](business/OPERATION_AND_POLICIES.md) | Implantação, cadastros, atendimento, KPIs, políticas |
+| [Monetização](business/MONETIZATION.md) | Hipóteses de receita, sem preços inventados |
+| [Manual do operador](manual/OPERATOR_MANUAL.md) | Rotina diária, permissões, falhas, recuperação |
+
+## 4. GasFlow Marketing (novo produto — planejamento)
+
+| Documento | Conteúdo |
+|---|---|
+| [Visão do módulo](marketing/README.md) | Escopo, princípios, o que é e o que não é |
+| [Auditoria e benchmark](marketing/AUDIT.md) | Estado atual do repositório + Muse/Meta |
+| [Matriz de integrações](marketing/INTEGRATIONS_MATRIX.md) | Meta, Google Ads, TikTok: permissões, limites, custos |
+| [Arquitetura](marketing/ARCHITECTURE.md) | Módulos, filas, tokens, segurança, IA |
+| [Dados e APIs](marketing/DATA_MODEL_AND_APIS.md) | Entidades, migrations, endpoints, webhooks |
+| [Roadmap](marketing/ROADMAP.md) | M1–M7 com critérios de aceite |
+
+## 5. Relatórios da missão IA2
+
+Os entregáveis A–H estão em [reports/MISSION_IA2_INDEX.md](reports/MISSION_IA2_INDEX.md).
+Relatórios históricos de marcos ficam em [reports/](reports/README.md); specs de
+release/produto em [specs/](specs/).
+
+## 6. Documentação histórica e por componente
+
+- [Status e plano mestre](STATUS_E_PLANO.md)
+- [Checkpoints](CHECKPOINT_2026_10_21.md)
+- [Home Server (runbooks e evidências)](home-server/README.md)
+- [Driver PRO](driver-pro/RELATORIO-APRIMORAMENTO-DRIVER.md)
+- [Mobile](mobile/MOBILE-DEPLOY.md)
+- [Segurança do repositório](security/repository-hygiene.md)
+- [Runbook de operações](operations/RUNBOOK.md)
+- [Data migration](data-migration/README.md)
+- [CRM](crm/CRM_COMPLETE.md)
+- [Entrega / aceite](delivery/STATUS_DE_ENTREGA.md)
+
+---
+
+## Convenções desta documentação
+
+1. **Fato** = observado no código/config do repositório (com caminho citado).
+2. **Hipótese** = proposta ou inferência, sempre marcada como tal.
+3. **Não verificado** = existe arquivo/tela, mas não há evidência de execução,
+   integração ou teste que comprove funcionamento em produção.
+4. Diagramas usam Mermaid e devem refletir o código, não o roadmap.

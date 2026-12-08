@@ -97,7 +97,7 @@ Cada linha substitui um arquivo que foi removido. Detalhe: `git show fdd2129:doc
 
 ### 2.4 Espécifes de produto ainda de pé
 
-- **Rastreio/entrega inteligente** (`rastreio-entrega-inteligente-spec.md`, na raiz — **não apagado**): 20 decisões travadas, Fases 8/9/10 já pousaram no código.
+- **Rastreio/entrega inteligente** (`docs/specs/rastreio-entrega-inteligente-spec.md` — movido da raiz em 2026-12-06, **não apagado**): 20 decisões travadas, Fases 8/9/10 já pousaram no código.
 - **Renomeador Fase 3** (`prompts/renomeador-contatos-fase3.md` → resumido em §3-C2).
 - **Entregas & cupons** (`entregas-cupons-spec.md`, 9 features F1–F9 já implementadas).
 - **Visão de produto** (`VISION.md`): regra do código permanente do cliente segue válida.
