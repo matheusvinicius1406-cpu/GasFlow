@@ -154,6 +154,11 @@ class TestOperatorEndpoints:
         assert client.post("/printer/print", json={"order_id": "999101"}).status_code == 401
 
     def test_jobs_list_and_order_jobs(self, client, admin_token):
+        # O teste não depende do job criado por outro teste: monta o próprio
+        # pedido e dispara a impressão aqui (rodar isolado falhava).
+        _create_order_with_item("999101")
+        client.post("/printer/print", json={"order_id": "999101"}, headers=_auth(admin_token))
+
         jobs = client.get("/printer/jobs", headers=_auth(admin_token))
         assert jobs.status_code == 200
         assert any(j["order_id"] == "999101" for j in jobs.json()["jobs"])

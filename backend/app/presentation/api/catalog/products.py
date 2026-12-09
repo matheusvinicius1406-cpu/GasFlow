@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Depends
 from sqlalchemy.orm import Session
 
 from app.infrastructure.database.dependencies import get_db
+from app.infrastructure.repositories.inventory_repository import SQLAlchemyInventoryRepository
 from app.infrastructure.repositories.product_repository import SQLAlchemyProductRepository
 from app.application.product.use_cases import (
     CreateProductUseCase,
@@ -26,14 +27,32 @@ def _get_repository(db: Session = Depends(get_db), ctx: TenantContext = Depends(
     return SQLAlchemyProductRepository(db, ctx.tenant_id)
 
 
+def _get_inventory_repository(
+    db: Session = Depends(get_db), ctx: TenantContext = Depends(get_tenant_context)
+):
+    return SQLAlchemyInventoryRepository(db, ctx.tenant_id)
+
+
 @router.post("/", response_model=ProductResponse)
 def create_product(
     product: ProductCreate,
     repository: SQLAlchemyProductRepository = Depends(_get_repository),
+    inventory: SQLAlchemyInventoryRepository = Depends(_get_inventory_repository),
     _ctx: TenantContext = Depends(get_tenant_context),
 ):
     use_case = CreateProductUseCase(repository)
-    return use_case.execute(product.model_dump())
+    created = use_case.execute(product.model_dump())
+    # `estoque` do cadastro é entrada inicial de verdade: desde a FASE 7 a
+    # autoridade é a tabela `inventory`. Sem esta semeadura o produto nascia
+    # com estoque no cadastro e o primeiro pedido recusava com
+    # "Estoque insuficiente ... Disponível: 0".
+    if created.estoque > 0:
+        inventory.add_stock_atomic(
+            created.codigo,
+            created.estoque,
+            reason="Estoque inicial (cadastro de produto)",
+        )
+    return created
 
 
 @router.get("/", response_model=list[ProductResponse])
