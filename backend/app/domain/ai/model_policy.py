@@ -17,7 +17,7 @@ from typing import Optional, Sequence
 class ModelTier(str, Enum):
     """Papel do modelo na arquitetura híbrida."""
 
-    FAST = "fast"  # ERNIE 5.5 Flash — conversa, CRM, classificação
+    FAST = "fast"  # Nemotron 3.5 Lightning — conversa, CRM, classificação
     ADVANCED = "advanced"  # Nemotron 3.5 Super VL — análise, visão, revisão
 
 
@@ -40,8 +40,11 @@ class TaskKind(str, Enum):
 # alteração de código + revisão de preço; variáveis de ambiente só escolhem
 # QUAL destes é o principal/avançado, nunca introduzem um terceiro.
 ALLOWED_FREE_MODELS: tuple[str, ...] = (
-    "baidu/ernie-5.5-flash-preview:free",
+    "nvidia/nemotron-3.5-lightning:free",
     "nvidia/nemotron-3.5-super-vl:free",
+    # Mantido na allowlist por compatibilidade de configuração; a OpenRouter
+    # removeu o modelo do catálogo e o cost guard o recusa na validação.
+    "baidu/ernie-5.5-flash-preview:free",
 )
 
 # Modelos que exigem conteúdo estritamente não confidencial. O endpoint
@@ -82,8 +85,8 @@ class ModelSpec:
 
 
 MODEL_SPECS: dict[str, ModelSpec] = {
-    "baidu/ernie-5.5-flash-preview:free": ModelSpec(
-        id="baidu/ernie-5.5-flash-preview:free",
+    "nvidia/nemotron-3.5-lightning:free": ModelSpec(
+        id="nvidia/nemotron-3.5-lightning:free",
         tier=ModelTier.FAST,
     ),
     "nvidia/nemotron-3.5-super-vl:free": ModelSpec(

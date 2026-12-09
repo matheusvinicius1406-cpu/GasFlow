@@ -136,7 +136,7 @@ class Settings(BaseModel):
     # da primeira chamada e o provider recusa qualquer modelo fora da lista.
     openrouter_base_url: str = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
     openrouter_api_key: str = os.getenv("OPENROUTER_API_KEY", "").strip()
-    openrouter_primary_model: str = os.getenv("OPENROUTER_PRIMARY_MODEL", "baidu/ernie-5.5-flash-preview:free")
+    openrouter_primary_model: str = os.getenv("OPENROUTER_PRIMARY_MODEL", "nvidia/nemotron-3.5-lightning:free")
     openrouter_advanced_model: str = os.getenv("OPENROUTER_ADVANCED_MODEL", "nvidia/nemotron-3.5-super-vl:free")
     openrouter_referer: str = os.getenv("OPENROUTER_REFERER", "https://gasflow.local")
     openrouter_app_title: str = os.getenv("OPENROUTER_APP_TITLE", "GasFlow AI")
