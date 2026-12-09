@@ -22,7 +22,7 @@ import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -78,7 +78,7 @@ class QuotaLimits:
 _lock = threading.Lock()
 _semaphore: Optional[threading.BoundedSemaphore] = None
 _semaphore_limit: int = 0
-_circuit = {
+_circuit: Dict[str, Any] = {
     "consecutive_failures": 0,
     "open_until": 0.0,
     "last_error": None,
@@ -105,7 +105,7 @@ def reset_runtime_state() -> None:
         _circuit["last_error"] = None
 
 
-def circuit_snapshot() -> Dict[str, object]:
+def circuit_snapshot() -> Dict[str, Any]:
     with _lock:
         remaining = max(0.0, _circuit["open_until"] - time.monotonic())
         return {

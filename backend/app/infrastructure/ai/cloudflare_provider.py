@@ -144,7 +144,7 @@ class CloudflareAIProvider(LLMProvider):
     @staticmethod
     def _parse_result(data: Dict[str, Any]) -> Tuple[str, int, int]:
         result = data.get("result", data)
-        usage = {}
+        usage: Dict[str, Any] = {}
         if isinstance(result, dict):
             usage = result.get("usage") or {}
             # Formato OpenAI-like (Worker proxy ou resposta com choices).

@@ -8,7 +8,7 @@ cotas de concorrência.
 
 import threading
 import time
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 
 class ProviderHealthTracker:
@@ -16,9 +16,9 @@ class ProviderHealthTracker:
         self.failure_threshold = max(1, int(failure_threshold))
         self.cooldown_seconds = max(1, int(cooldown_seconds))
         self._lock = threading.Lock()
-        self._state: Dict[str, Dict[str, object]] = {}
+        self._state: Dict[str, Dict[str, Any]] = {}
 
-    def _entry(self, provider: str) -> Dict[str, object]:
+    def _entry(self, provider: str) -> Dict[str, Any]:
         return self._state.setdefault(provider, {"failures": 0, "open_until": 0.0, "last_error": None})
 
     def is_open(self, provider: str) -> bool:

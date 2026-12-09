@@ -183,7 +183,7 @@ class OpenRouterProvider(LLMProvider):
                     status="error",
                     error_code=exc.code,
                     task_kind=decision.task_kind.value,
-                    redacted_kinds=findings,
+                    redacted_kinds=[f.kind for f in findings],
                 )
                 logger.warning("ai.openrouter_error code=%s model=%s", exc.code, decision.model_id)
                 return LLMResponse(content="", error=exc.code)
@@ -199,7 +199,7 @@ class OpenRouterProvider(LLMProvider):
                     status="error",
                     error_code=invalid,
                     task_kind=decision.task_kind.value,
-                    redacted_kinds=findings,
+                    redacted_kinds=[f.kind for f in findings],
                 )
                 logger.error(
                     "ai.invalid_response code=%s requested=%s returned=%s cost=%s",
@@ -219,7 +219,7 @@ class OpenRouterProvider(LLMProvider):
                 latency_ms=latency_ms,
                 status="success",
                 task_kind=decision.task_kind.value,
-                redacted_kinds=findings,
+                redacted_kinds=[f.kind for f in findings],
             )
 
             return LLMResponse(

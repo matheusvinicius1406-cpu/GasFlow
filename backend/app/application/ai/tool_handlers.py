@@ -29,6 +29,11 @@ def _enum(value: Any) -> Any:
     return value.value if hasattr(value, "value") else value
 
 
+def _optional_float(value: Optional[float]) -> Optional[float]:
+    """Converte para `float` preservando `None` (mypy não estreita `getattr`)."""
+    return None if value is None else float(value)
+
+
 def _client_payload(client) -> Dict[str, Any]:
     return {
         "codigo": client.codigo,
@@ -351,7 +356,11 @@ def get_sales_summary(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
     cutoff = datetime.utcnow() - timedelta(days=days)
     with rt.session() as db:
         orders = SQLAlchemyOrderRepository(db, rt.tenant_id).listar_todos()
-        in_period = [o for o in orders if getattr(o, "created_at", None) and o.created_at >= cutoff]
+        in_period = []
+        for order in orders:
+            created = getattr(order, "created_at", None)
+            if created is not None and created >= cutoff:
+                in_period.append(order)
         paid = sum(float(o.total or 0) for o in in_period if _enum(o.payment_status) == "PAID")
         return {
             "period_days": days,
@@ -412,8 +421,8 @@ def get_product_prices(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
                     "codigo": p.codigo,
                     "nome": p.nome,
                     "preco": float(p.preco),
-                    "preco_cartao_1x": float(p.preco_cartao_1x) if getattr(p, "preco_cartao_1x", None) else None,
-                    "preco_cartao_2x": float(p.preco_cartao_2x) if getattr(p, "preco_cartao_2x", None) else None,
+                    "preco_cartao_1x": _optional_float(p.preco_cartao_1x),
+                    "preco_cartao_2x": _optional_float(p.preco_cartao_2x),
                 }
                 for p in products
             ],
