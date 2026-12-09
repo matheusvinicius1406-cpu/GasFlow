@@ -7,5 +7,5 @@
   "minimumSupportedVersionCode": 4,
   "minimumSupportedVersionName": "1.2.1",
   "minimumSupportedAndroid": 24,
-  "lanFallbackBaseUrl": "http://192.168.0.190:8000"
+  "lanFallbackBaseUrl": ""
 }

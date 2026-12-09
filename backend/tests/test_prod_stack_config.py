@@ -115,22 +115,25 @@ def test_backend_receives_ai_configuration() -> None:
     tinha configuração de IA que nunca chegava ao processo).
     """
     backend = _service_block(_read(COMPOSE), "backend")
+    # Ollama foi removido do produto (não há inferência local). A política
+    # vigente é o orquestrador multi-provedor de custo zero: as chaves abaixo
+    # são as que o backend realmente lê (`app/core/config.py`).
     for var in (
         "AI_PROVIDER",
         "AI_ENABLED",
         "AI_TIMEOUT_SECONDS",
         "AI_MAX_TOKENS",
         "AI_TEMPERATURE",
-        "OLLAMA_BASE_URL",
-        "OLLAMA_MODEL",
-        "OLLAMA_THINK",
+        "AI_ZERO_COST_ONLY",
+        "AI_ALLOW_PAID_MODELS",
+        "AI_PROVIDER_PRIORITY",
     ):
         assert f"- {var}=${{{var}" in backend, f"backend não recebe {var} via environment do Compose"
 
 
 def test_env_example_declares_ai_configuration() -> None:
     env = _env_vars(_read(ENV_EXAMPLE))
-    for var in ("AI_PROVIDER", "AI_ENABLED", "OLLAMA_BASE_URL", "OLLAMA_MODEL", "OLLAMA_THINK"):
+    for var in ("AI_PROVIDER", "AI_ENABLED", "AI_ZERO_COST_ONLY", "AI_PROVIDER_PRIORITY"):
         assert var in env, f"{var} ausente no .env.production.example"
 
 
