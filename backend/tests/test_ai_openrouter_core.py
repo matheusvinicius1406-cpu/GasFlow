@@ -369,6 +369,33 @@ def test_provider_blocks_before_call_when_price_is_unverified(session_factory):
     assert client.calls == []
 
 
+def test_provider_falls_back_when_primary_left_the_catalog(session_factory):
+    # Produção real: o modelo principal configurado saiu do catálogo free da
+    # OpenRouter. A IA não pode ficar indisponível se outro modelo da allowlist
+    # continua com preço zero comprovado.
+    catalog = _catalog([{"id": NEMOTRON, "pricing": {"prompt": "0", "completion": "0"}}])
+    client = _FakeClient(model=NEMOTRON)
+    provider = _provider(client, catalog, _quota(session_factory))
+
+    response = provider.generate([LLMMessage(role=LLMRole.USER, content="bom dia")])
+
+    assert response.error is None
+    assert response.content == "olá"
+    assert client.calls[0]["model"] == NEMOTRON
+    assert provider._last_model == NEMOTRON
+
+
+def test_provider_still_fails_closed_when_no_model_is_validated(session_factory):
+    catalog = _catalog([{"id": "openai/gpt-4o", "pricing": {"prompt": "0.0025", "completion": "0.01"}}])
+    client = _FakeClient()
+    provider = _provider(client, catalog, _quota(session_factory))
+
+    response = provider.generate([LLMMessage(role=LLMRole.USER, content="bom dia")])
+
+    assert response.error == "AI_MODEL_PRICE_UNVERIFIED"
+    assert client.calls == []
+
+
 def test_provider_maps_rate_limit_error(session_factory):
     client = _FakeClient(error=OpenRouterError("AI_RATE_LIMITED", status_code=429))
     provider = _provider(client, _catalog(), _quota(session_factory))

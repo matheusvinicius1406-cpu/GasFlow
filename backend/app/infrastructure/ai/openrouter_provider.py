@@ -11,6 +11,7 @@ autoriza e executa.
 
 import logging
 import time
+from dataclasses import replace
 from typing import List, Optional
 
 from app.application.ai.model_catalog import ModelCatalog, ModelPriceError
@@ -18,6 +19,7 @@ from app.application.ai.model_router import ModelRouter, RoutingContext
 from app.application.ai.privacy_guard import AIPrivacyGuard, PrivacyBlockedError
 from app.application.ai.quota_service import AIQuotaExceeded, AIQuotaService, circuit_snapshot
 from app.application.ai.request_context import current_request_context
+from app.domain.ai.model_policy import RoutingDecision
 from app.domain.ai.provider import LLMMessage, LLMProvider, LLMResponse, LLMUsage
 from app.infrastructure.ai.openrouter_client import OpenRouterClient, OpenRouterError
 
@@ -83,6 +85,39 @@ class OpenRouterProvider(LLMProvider):
         # Valida a allowlist/preço sem enviar prompt. Cache de 6h.
         return self._catalog.ensure_loaded()
 
+    def _ensure_validated(self, decision: RoutingDecision) -> tuple[Optional[RoutingDecision], Optional[str]]:
+        """Garante um modelo com preço zero comprovado.
+
+        Ordem: o modelo roteado; depois os demais da allowlist configurada
+        (principal, avançado e fallbacks gratuitos). Devolve a decisão
+        substituída ou ``(None, código)`` quando nada é elegível.
+        """
+        try:
+            self._catalog.validated(decision.model_id)
+            return decision, None
+        except ModelPriceError as exc:
+            first_error = exc
+            logger.warning("ai.model_blocked code=%s model=%s", exc.code, exc.model_id)
+
+        for model_id in self._router.configured_models():
+            if model_id == decision.model_id:
+                continue
+            try:
+                self._catalog.validated(model_id)
+            except ModelPriceError as exc:
+                logger.warning("ai.model_blocked code=%s model=%s", exc.code, exc.model_id)
+                continue
+            logger.warning("ai.model_fallback from=%s to=%s", decision.model_id, model_id)
+            return (
+                replace(
+                    decision,
+                    model_id=model_id,
+                    reason=f"{decision.reason}|fallback_validated",
+                ),
+                None,
+            )
+        return None, first_error.code
+
     # ── núcleo ───────────────────────────────────────────
     def _call(
         self,
@@ -113,11 +148,14 @@ class OpenRouterProvider(LLMProvider):
         self._last_model = decision.model_id
 
         # 2. Preço zero comprovado nos metadados oficiais.
-        try:
-            self._catalog.validated(decision.model_id)
-        except ModelPriceError as exc:
-            logger.warning("ai.model_blocked code=%s model=%s", exc.code, exc.model_id)
-            return LLMResponse(content="", error=exc.code)
+        # Um modelo da allowlist pode sair do catálogo (free descontinuado)
+        # sem que a configuração mude. Isso não deve derrubar toda a IA: tenta
+        # os outros modelos configurados, sempre com preço zero comprovado.
+        # Sem candidato válido continua fail-closed.
+        decision, blocked_code = self._ensure_validated(decision)
+        if decision is None:
+            return LLMResponse(content="", error=blocked_code or "AI_MODEL_PRICE_UNVERIFIED")
+        self._last_model = decision.model_id
 
         # 3. Barreira de privacidade (substitui PII; bloqueia resíduo).
         try:
