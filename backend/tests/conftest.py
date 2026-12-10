@@ -11,9 +11,12 @@ in a temp dir, so the developer's backend/gasflow.db is never touched.
 
 import os
 import shutil
+import sqlite3
 import tempfile
 
 import pytest
+from sqlalchemy import event
+from sqlalchemy.engine import Engine
 
 # Every temporary file the suite creates (the isolated engine below, `tmp_path`
 # fixtures, and helpers that use `tempfile.*`) goes to tmpfs when available.
@@ -97,6 +100,10 @@ os.environ["APPROVAL_QUEUE_MODE"] = "memory"
 # Desliga o bootstrap por Alembic do init_db para não migrar a cada sessão
 # contra o banco temporário (ver init_db._alembic_boot_enabled).
 os.environ["GASFLOW_INIT_DB_ALEMBIC"] = "0"
+# Alembic monta o próprio engine a partir de DATABASE_URL, fora do engine
+# isolado acima: sem isso o upgrade head de um banco descartável paga um fsync
+# por DDL (~1-2 s cada) e parece travar em `create_index`. Ver migrations/env.py.
+os.environ["GASFLOW_SQLITE_SYNCHRONOUS"] = "OFF"
 
 
 def _build_isolated_engine():
@@ -106,7 +113,8 @@ def _build_isolated_engine():
     developer's backend/gasflow.db. This test engine points at a temp dir so
     create_all/drop_all and every TestClient-based test never touch dev data.
     """
-    from sqlalchemy import create_engine, event
+    from sqlalchemy import create_engine, event  # noqa: F401 — event usado abaixo
+
 
     # The throwaway DB goes on tmpfs when available. Reason: this host's disk
     # (VHDX on a 5400 rpm HDD) answers a single fdatasync in ~1.3 s, and SQLite
@@ -123,25 +131,30 @@ def _build_isolated_engine():
         connect_args={"check_same_thread": False},
     )
 
-    @event.listens_for(engine, "connect")
-    def _set_sqlite_pragma(dbapi_connection, _connection_record):
-        # Mirror the pragmas set in connection.py so tests run under the
-        # same SQLite configuration as production, EXCETO `synchronous`.
-        #
-        # Medição neste host (Windows, 81 tabelas): `Base.metadata.create_all`
-        # levava 149,5 s com `synchronous=FULL` (um fsync por DDL) e 2,2 s com
-        # `OFF` — era essa a lentidão/travamento atribuída a `create_index`.
-        # O banco é descartável (criado e apagado na mesma sessão, nunca dados
-        # reais), então perder durabilidade não afeta nenhuma asserção: o
-        # isolamento transacional continua igual.
-        cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA foreign_keys = ON")
-        cursor.execute("PRAGMA journal_mode = WAL")
-        cursor.execute("PRAGMA synchronous = OFF")
-        cursor.execute("PRAGMA busy_timeout = 5000")
-        cursor.close()
-
     return engine, test_dir
+
+
+# Pragmas para TODO engine SQLite criado pela suíte (o handler é da classe
+# `Engine`, não de um engine: os testes criam os próprios engines em ~80
+# pontos e um listen por engine deixava a maioria sem os pragmas).
+#
+# `synchronous=OFF` é o ponto: medido neste host (Windows, 81 tabelas),
+# `Base.metadata.create_all` levava 149,5 s com `synchronous=FULL` — um fsync por
+# DDL — e 2,2 s com `OFF`. Era essa a lentidão atribuída a `create_index`/
+# `batch_alter_table`. O banco de teste é descartável (criado e apagado na mesma
+# sessão, nunca dados reais): a durabilidade não protege nada e o isolamento
+# transacional continua idêntico ao de produção.
+@event.listens_for(Engine, "connect")
+def _sqlite_test_pragmas(dbapi_connection, _connection_record):
+    # PostgreSQL e qualquer outro driver passam intactos.
+    if not isinstance(dbapi_connection, sqlite3.Connection):
+        return
+    cursor = dbapi_connection.cursor()
+    cursor.execute("PRAGMA foreign_keys = ON")
+    cursor.execute("PRAGMA journal_mode = WAL")
+    cursor.execute("PRAGMA synchronous = OFF")
+    cursor.execute("PRAGMA busy_timeout = 5000")
+    cursor.close()
 
 
 ISOLATED_ENGINE, ISOLATED_DB_DIR = _build_isolated_engine()

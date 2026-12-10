@@ -11,7 +11,7 @@ import sys
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import engine_from_config, pool
+from sqlalchemy import engine_from_config, event, pool
 
 # Garante import de `app` independente do cwd (CLI, Docker, testes).
 _BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -56,6 +56,30 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
+def _apply_ephemeral_sqlite_pragmas(engine) -> None:
+    """Desliga o fsync de um SQLite descartável (testes).
+
+    Medido neste host: cada DDL com `synchronous=FULL` custa ~1-2 s de fsync; uma
+    migration com dezenas de `create_index`/`batch_alter_table` passava de 90 s
+    e parecia travada dentro de `create_index`. Com `synchronous=OFF` o mesmo
+    upgrade roda em segundos.
+
+    Só atua quando o chamador pede explicitamente
+    (`GASFLOW_SQLITE_SYNCHRONOUS=OFF`), e só em SQLite: o banco de produção
+    (PostgreSQL) e o SQLite de um usuário real continuam com durabilidade.
+    """
+    if os.getenv("GASFLOW_SQLITE_SYNCHRONOUS", "").strip().upper() != "OFF":
+        return
+    if engine.dialect.name != "sqlite":
+        return
+
+    @event.listens_for(engine, "connect")
+    def _disable_sync(dbapi_connection, _connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA synchronous = OFF")
+        cursor.close()
+
+
 def run_migrations_online() -> None:
     """Run migrations in 'online' mode (conexão real)."""
     configuration = config.get_section(config.config_ini_section, {})
@@ -66,6 +90,7 @@ def run_migrations_online() -> None:
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
     )
+    _apply_ephemeral_sqlite_pragmas(connectable)
 
     with connectable.connect() as connection:
         context.configure(
