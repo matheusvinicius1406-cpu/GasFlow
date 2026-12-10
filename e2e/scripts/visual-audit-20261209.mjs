@@ -6,6 +6,10 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 const BASE = process.env.BASE_URL || 'http://localhost:8080'
+// Certificado interno do Home Server (CA própria) e resolução do nome interno,
+// sem mexer no hosts da máquina: o Chromium resolve e aceita o certificado.
+const IGNORE_TLS = process.env.IGNORE_HTTPS_ERRORS === '1'
+const HOST_RULES = process.env.HOST_RESOLVER_RULES || ''
 const OUT = process.env.OUT_DIR || path.resolve('..', 'docs', 'reports', 'evidencias-homologacao', 'visual-20261209')
 mkdirSync(OUT, { recursive: true })
 
@@ -28,7 +32,16 @@ const routes = [
   ['settings-ai', '/settings/ai', true],
 ]
 
-const api = await request.newContext({ baseURL: BASE })
+// O context de API resolve DNS pelo Node (não usa as regras do Chromium), então
+// aceita um endereço alternativo — ex.: https://127.0.0.1:8443 — mantendo o
+// Host/SNI do servidor.
+const API_BASE = process.env.API_BASE_URL || BASE
+const apiHost = process.env.API_HOST || ''
+const api = await request.newContext({
+  baseURL: API_BASE,
+  ignoreHTTPSErrors: IGNORE_TLS,
+  ...(apiHost ? { extraHTTPHeaders: { Host: apiHost } } : {}),
+})
 const login = await api.post('/api/auth/login', { data: { username: 'admin', password: process.env.ADMIN_PASSWORD || 'admin123' } })
 if (login.status() !== 200) {
   console.error('login failed', login.status(), (await login.text()).slice(0, 200))
@@ -42,8 +55,14 @@ if (!token) {
   process.exit(1)
 }
 
-const browser = await chromium.launch()
-const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 })
+const browser = await chromium.launch(
+  HOST_RULES ? { args: [`--host-resolver-rules=${HOST_RULES}`] } : {}
+)
+const context = await browser.newContext({
+  viewport: { width: 1440, height: 900 },
+  deviceScaleFactor: 1,
+  ignoreHTTPSErrors: IGNORE_TLS,
+})
 await context.addInitScript((token) => {
   window.localStorage.setItem('gasflow_token', token)
 }, token)
@@ -63,7 +82,9 @@ for (const [name, route, auth] of routes) {
   } catch (e) {
     consoleErrors.push('NAV: ' + e.message)
   }
-  await page.waitForTimeout(1200)
+  // Este host leva 0,5-3 s por endpoint de dashboard: um print fixo em 1,2 s
+  // pegava o skeleton de carregamento e parecia defeito de UI.
+  await page.waitForTimeout(Number(process.env.SETTLE_MS || 3000))
   await page.screenshot({ path: path.join(OUT, `${name}.png`), fullPage: true })
   report.push({ name, route, httpStatus: status, url: page.url(), consoleErrors, failedRequests: failed })
   await page.close()
