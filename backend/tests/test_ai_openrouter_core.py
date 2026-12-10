@@ -358,6 +358,34 @@ def test_provider_blocks_when_privacy_refuses(session_factory):
     assert client.calls == []
 
 
+def test_fast_tier_caps_reasoning_tokens(session_factory):
+    # Nemotron Lightning gasta o `max_tokens` inteiro em `reasoning` e devolve
+    # `content` vazio (AI_EMPTY_RESPONSE) se não houver teto de raciocínio.
+    client = _FakeClient()
+    provider = OpenRouterProvider(
+        client=client,
+        router=ModelRouter(primary=ERNIE, advanced=NEMOTRON),
+        catalog=_catalog(),
+        quota=_quota(session_factory),
+        max_output_tokens=500,
+        reasoning_max_tokens=128,
+    )
+
+    response = provider.generate([LLMMessage(role=LLMRole.USER, content="bom dia")])
+
+    assert response.error is None
+    assert client.calls[0]["reasoning_max_tokens"] == 128
+
+
+def test_reasoning_cap_is_absent_when_disabled(session_factory):
+    client = _FakeClient()
+    provider = _provider(client, _catalog(), _quota(session_factory))
+
+    provider.generate([LLMMessage(role=LLMRole.USER, content="bom dia")])
+
+    assert client.calls[0]["reasoning_max_tokens"] is None
+
+
 def test_provider_blocks_before_call_when_price_is_unverified(session_factory):
     client = _FakeClient()
     catalog = ModelCatalog(lambda: (_ for _ in ()).throw(RuntimeError("offline")), model_ids=(ERNIE, NEMOTRON))

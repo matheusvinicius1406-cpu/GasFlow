@@ -105,6 +105,7 @@ def build_openrouter_provider() -> LLMProvider:
         catalog=catalog,
         quota=AIQuotaService(),
         max_output_tokens=settings.ai_max_output_tokens,
+        reasoning_max_tokens=settings.ai_reasoning_max_tokens,
     )
 
 

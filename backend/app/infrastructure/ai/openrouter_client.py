@@ -33,6 +33,25 @@ class OpenRouterChatResult:
     cost: Optional[float] = None
 
 
+def _optional_fields(
+    response_format: Optional[Dict[str, Any]],
+    reasoning_max_tokens: Optional[int],
+) -> Dict[str, Any]:
+    """Campos opcionais do payload, só quando aplicáveis.
+
+    `reasoning.max_tokens` existe porque modelo de raciocínio (Nemotron
+    Lightning) sem teto consome TODO o `max_tokens` em `reasoning` e devolve
+    `finish_reason=length` com `content` vazio. Medido em 2026-12-10: com o
+    teto, o modelo para de raciocinar e entrega a resposta.
+    """
+    fields: Dict[str, Any] = {}
+    if response_format:
+        fields["response_format"] = response_format
+    if reasoning_max_tokens:
+        fields["reasoning"] = {"max_tokens": int(reasoning_max_tokens)}
+    return fields
+
+
 class OpenRouterClient:
     def __init__(
         self,
@@ -65,6 +84,7 @@ class OpenRouterClient:
         temperature: float = 0.3,
         max_tokens: int = 800,
         response_format: Optional[Dict[str, Any]] = None,
+        reasoning_max_tokens: Optional[int] = None,
     ) -> OpenRouterChatResult:
         if not self.api_key:
             raise OpenRouterError("AI_NOT_CONFIGURED", "OPENROUTER_API_KEY ausente")
@@ -76,8 +96,7 @@ class OpenRouterClient:
             "max_tokens": max_tokens,
             "usage": {"include": True},
         }
-        if response_format:
-            payload["response_format"] = response_format
+        payload.update(_optional_fields(response_format, reasoning_max_tokens))
 
         try:
             with httpx.Client(timeout=self.timeout) as client:

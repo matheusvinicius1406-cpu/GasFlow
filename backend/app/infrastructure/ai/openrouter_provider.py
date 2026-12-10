@@ -19,7 +19,7 @@ from app.application.ai.model_router import ModelRouter, RoutingContext
 from app.application.ai.privacy_guard import AIPrivacyGuard, PrivacyBlockedError
 from app.application.ai.quota_service import AIQuotaExceeded, AIQuotaService, circuit_snapshot
 from app.application.ai.request_context import current_request_context
-from app.domain.ai.model_policy import RoutingDecision
+from app.domain.ai.model_policy import ModelTier, RoutingDecision
 from app.domain.ai.provider import LLMMessage, LLMProvider, LLMResponse, LLMUsage
 from app.infrastructure.ai.openrouter_client import OpenRouterClient, OpenRouterError
 
@@ -38,6 +38,7 @@ class OpenRouterProvider(LLMProvider):
         quota: AIQuotaService,
         privacy: Optional[AIPrivacyGuard] = None,
         max_output_tokens: int = 800,
+        reasoning_max_tokens: int = 0,
         default_user_id: str = "system",
         default_tenant_id: str = "default",
         default_module: Optional[str] = None,
@@ -48,6 +49,8 @@ class OpenRouterProvider(LLMProvider):
         self._quota = quota
         self._privacy = privacy or AIPrivacyGuard()
         self._max_output_tokens = max_output_tokens
+        # 0/negativo = sem teto (None) para o client não montar o campo.
+        self._reasoning_max_tokens = reasoning_max_tokens if reasoning_max_tokens > 0 else None
         self._default_user_id = default_user_id
         self._default_tenant_id = default_tenant_id
         self._default_module = default_module
@@ -210,6 +213,9 @@ class OpenRouterProvider(LLMProvider):
                     temperature=temperature,
                     max_tokens=min(max_tokens, self._max_output_tokens),
                     response_format={"type": "json_object"} if structured else None,
+                    # Só no tier rápido: o avançado (visão/análise) precisa do
+                    # orçamento de raciocínio inteiro para não degradar.
+                    reasoning_max_tokens=(self._reasoning_max_tokens if decision.tier is ModelTier.FAST else None),
                 )
                 latency_ms = int((time.time() - started) * 1000)
             except OpenRouterError as exc:

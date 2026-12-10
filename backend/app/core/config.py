@@ -155,6 +155,11 @@ class Settings(BaseModel):
     ai_global_rpm_limit: int = int(os.getenv("AI_GLOBAL_RPM_LIMIT", "5"))
     ai_max_concurrent_requests: int = int(os.getenv("AI_MAX_CONCURRENT_REQUESTS", "2"))
     ai_max_output_tokens: int = int(os.getenv("AI_MAX_OUTPUT_TOKENS", "800"))
+    # Nemotron Lightning é modelo de raciocínio: sem teto ele gasta o
+    # `max_tokens` inteiro em `reasoning` e devolve `content` vazio
+    # (AI_EMPTY_RESPONSE). Medido em 2026-12-10: 96 tokens de raciocínio já
+    # bastam para classificar intenção; 0 desliga o teto.
+    ai_reasoning_max_tokens: int = int(os.getenv("AI_REASONING_MAX_TOKENS", "128"))
     ai_max_tool_rounds: int = int(os.getenv("AI_MAX_TOOL_ROUNDS", "2"))
     ai_max_tools_per_request: int = int(os.getenv("AI_MAX_TOOLS_PER_REQUEST", "5"))
     ai_cross_model_review: bool = os.getenv("AI_CROSS_MODEL_REVIEW", "false").strip().lower() in (
