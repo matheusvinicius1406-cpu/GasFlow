@@ -126,10 +126,18 @@ def _build_isolated_engine():
     @event.listens_for(engine, "connect")
     def _set_sqlite_pragma(dbapi_connection, _connection_record):
         # Mirror the pragmas set in connection.py so tests run under the
-        # same SQLite configuration as production.
+        # same SQLite configuration as production, EXCETO `synchronous`.
+        #
+        # Medição neste host (Windows, 81 tabelas): `Base.metadata.create_all`
+        # levava 149,5 s com `synchronous=FULL` (um fsync por DDL) e 2,2 s com
+        # `OFF` — era essa a lentidão/travamento atribuída a `create_index`.
+        # O banco é descartável (criado e apagado na mesma sessão, nunca dados
+        # reais), então perder durabilidade não afeta nenhuma asserção: o
+        # isolamento transacional continua igual.
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys = ON")
         cursor.execute("PRAGMA journal_mode = WAL")
+        cursor.execute("PRAGMA synchronous = OFF")
         cursor.execute("PRAGMA busy_timeout = 5000")
         cursor.close()
 
