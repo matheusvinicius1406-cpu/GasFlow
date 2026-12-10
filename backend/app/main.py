@@ -63,7 +63,7 @@ from app.presentation.api.mobile_version import router as mobile_version_router
 from app.api.v1.router import api_v1_router
 from app.core.config import env_flag, settings
 from app.core.logging import LoggingMiddleware, setup_logging
-from app.core.security_headers import SecurityHeadersMiddleware
+from app.core.security_headers import SecurityHeadersMiddleware, apply_security_headers
 from app.core.rate_limit import RateLimitMiddleware
 from app.core.metrics import MetricsMiddleware, render_metrics
 
@@ -472,6 +472,42 @@ if _frontend_dist and _Path(_frontend_dist).is_dir():
         app.include_router(_r, prefix="/api")
 
     _dist = _Path(_frontend_dist)
+
+    # ── Fallback de navegação do SPA ──────────────────────────────
+    # Várias rotas do React Router têm o mesmo caminho de rotas de API
+    # (/orders, /products, /finance, /whatsapp/*), e essas rotas de API são
+    # registradas na raiz e vêm antes do catch-all: um F5 em /orders devolvia
+    # JSON/401 no navegador em vez do app. Navegação de browser
+    # (Accept: text/html) passa a receber o shell antes do roteamento;
+    # chamadas de API (axios/OkHttp mandam Accept JSON) seguem o fluxo normal.
+    # Só existe quando FRONTEND_DIST está configurado.
+    _spa_nav_exclude = (
+        "/api",
+        "/ws",
+        "/metrics",
+        "/health",
+        "/ready",
+        "/docs",
+        "/openapi.json",
+        "/redoc",
+        "/payments/webhook",
+    )
+
+    @app.middleware("http")
+    async def _spa_navigation_fallback(request: Request, call_next):
+        accept = (request.headers.get("accept") or "").lower()
+        if (
+            request.method == "GET"
+            and "text/html" in accept
+            and not request.url.path.startswith(_spa_nav_exclude)
+            and (_dist / "index.html").is_file()
+        ):
+            # Este middleware é mais externo que o de cabeçalhos de segurança:
+            # a resposta curto-circuitada precisa dos mesmos headers (inclusive
+            # o CSP do shell, que aqui é HTML).
+            return apply_security_headers(_FileResponse(_dist / "index.html"))
+        return await call_next(request)
+
     if (_dist / "assets").is_dir():
         app.mount("/assets", _StaticFiles(directory=str(_dist / "assets")), name="frontend-assets")
 
