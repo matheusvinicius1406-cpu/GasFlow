@@ -130,6 +130,23 @@ def test_openrouter_rejects_paid_variant_of_free_model():
     )
 
 
+def test_chat_kill_switch_applies_to_versioned_route(client, admin_headers):
+    """Desktop/Mobile usam /api/v1/ai/chat: o toggle precisa valer ali também."""
+    client.patch("/ai/settings", headers=admin_headers, json={"enabled": False})
+    try:
+        response = client.post(
+            "/api/v1/ai/chat",
+            headers=admin_headers,
+            json={"message": "ping", "module": "mobile.assistant"},
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["error"] == "AI_DISABLED"
+        assert body["message"]
+    finally:
+        client.patch("/ai/settings", headers=admin_headers, json={"enabled": True})
+
+
 def test_ai_test_does_not_call_provider_when_disabled(client, admin_headers, monkeypatch):
     called = {"value": False}
 

@@ -557,6 +557,10 @@ def chat(request: ChatRequest, db: Session = Depends(get_db), ctx: TenantContext
             error=result.get("error"),
             conversation_id=conv_id,
         )
+    except HTTPException:
+        # Erros de contrato do próprio endpoint (ex.: módulo/tela de contexto
+        # não suportados) já têm status e mensagem corretos — não são 500.
+        raise
     except Exception:  # noqa: BLE001 — não vaza detalhe interno para o cliente
         logger.exception("ai.chat_failed user=%s tenant=%s", ctx.user_id, ctx.tenant_id)
         raise HTTPException(status_code=500, detail="AI processing error") from None
