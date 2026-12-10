@@ -121,3 +121,9 @@ deploy/home-server/certs/
 !/deploy/home-server/.env.lab.example
 /.env.lab.*
 server-app/.test-build/
+
+# Copias de seguranca do .env feitas pelo gateway (contem chaves reais)
+whatsapp/.env.backups/
+
+# Evidencias de homologacao com dados pessoais da carteira (nao publicar)
+docs/reports/evidencias-homologacao/
