@@ -42,8 +42,9 @@ class TaskKind(str, Enum):
 ALLOWED_FREE_MODELS: tuple[str, ...] = (
     "nvidia/nemotron-3.5-lightning:free",
     "nvidia/nemotron-3.5-super-vl:free",
-    # Mantido na allowlist por compatibilidade de configuração; a OpenRouter
-    # removeu o modelo do catálogo e o cost guard o recusa na validação.
+    # Mantido só por compatibilidade de configuração (ver MODEL_SPECS): a
+    # OpenRouter removeu o modelo gratuito do catálogo e o cost guard o recusa,
+    # então ele nunca é chamado — a IA cai no fallback validado.
     "baidu/ernie-5.5-flash-preview:free",
 )
 
@@ -94,6 +95,16 @@ MODEL_SPECS: dict[str, ModelSpec] = {
         tier=ModelTier.ADVANCED,
         supports_images=True,
         strict_privacy=True,
+    ),
+    # Legado, NÃO é o padrão. Verificado em 2026-12-10 no catálogo da OpenRouter:
+    # não existe mais a variante `:free` (só a paga, 0.00000028/0.00000113),
+    # então o cost guard sempre recusa este id. A ficha fica aqui apenas para
+    # que uma configuração antiga (`OPENROUTER_PRIMARY_MODEL` apontando para
+    # ele) ainda resolva no roteador e caia no fallback validado do provider em
+    # vez de estourar `ModelNotAllowedError` e derrubar toda a IA.
+    "baidu/ernie-5.5-flash-preview:free": ModelSpec(
+        id="baidu/ernie-5.5-flash-preview:free",
+        tier=ModelTier.FAST,
     ),
 }
 
