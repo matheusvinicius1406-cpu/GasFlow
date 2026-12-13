@@ -15,6 +15,44 @@
 /** Ações que mudam o status da entrega (o `accept` é tratado pela rota da rota). */
 export type DeliveryFlowAction = "start" | "arrive" | "complete" | "fail";
 
+/**
+ * Etapas exibidas na linha do tempo do detalhe.
+ *
+ * `PENDING` NÃO pertence à etapa "Entrega atribuída": o pedido existe, mas
+ * ainda não foi atribuído a este motorista. Marcá-lo como etapa ativa fazia
+ * uma entrega pendente parecer já atribuída (achado da homologação 1.2.4).
+ */
+export type DeliveryStepKey = "assigned" | "en_route" | "arrived" | "delivered";
+
+export const DELIVERY_STEPS: ReadonlyArray<{
+  key: DeliveryStepKey;
+  label: string;
+  statuses: readonly string[];
+}> = [
+  { key: "assigned", label: "Entrega atribuída", statuses: ["ASSIGNED", "DISPATCHED"] },
+  { key: "en_route", label: "A caminho do cliente", statuses: ["EN_ROUTE"] },
+  { key: "arrived", label: "Chegou ao endereço", statuses: ["ARRIVED"] },
+  { key: "delivered", label: "Entrega confirmada", statuses: ["DELIVERED"] },
+];
+
+/** Índice da etapa atual; -1 para PENDING e FAILED (fora da cadeia ativa). */
+export function currentStepIndex(status: string): number {
+  return DELIVERY_STEPS.findIndex((step) => step.statuses.includes(status));
+}
+
+/** Estado visual de cada etapa: concluída, atual ou futura. */
+export function stepState(
+  index: number,
+  currentIndex: number,
+  failed: boolean,
+): "done" | "current" | "todo" {
+  if (failed) return index === 0 ? "done" : "todo";
+  if (currentIndex < 0) return "todo";
+  if (index < currentIndex) return "done";
+  if (index === currentIndex) return "current";
+  return "todo";
+}
+
 /** Status atual → ações que o backend aceita (espelho de driver_api.can_*). */
 const ENABLED_FROM: Record<DeliveryFlowAction, readonly string[]> = {
   start: ["ASSIGNED", "DISPATCHED"],

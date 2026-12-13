@@ -24,10 +24,13 @@ import PressableScale from "../components/ui/PressableScale";
 import Screen from "../components/ui/Screen";
 import StatusChip from "../components/ui/StatusChip";
 import {
+  DELIVERY_STEPS,
   FAILURE_REASONS,
+  currentStepIndex,
   isActionEnabled,
-  type FailureReason,
+  stepState,
   type DeliveryFlowAction,
+  type FailureReason,
 } from "../logic/deliveryFlow";
 import {
   openNavigation,
@@ -63,37 +66,20 @@ interface Props {
   notice?: string | null;
 }
 
-type StepKey = "assigned" | "en_route" | "arrived" | "delivered";
-
-const STEPS: Array<{ key: StepKey; label: string; statuses: string[] }> = [
-  { key: "assigned", label: "Entrega atribuída", statuses: ["PENDING", "ASSIGNED", "DISPATCHED"] },
-  { key: "en_route", label: "A caminho do cliente", statuses: ["EN_ROUTE"] },
-  { key: "arrived", label: "Chegou ao endereço", statuses: ["ARRIVED"] },
-  { key: "delivered", label: "Entrega confirmada", statuses: ["DELIVERED"] },
-];
-
-/** Índice da etapa atual; -1 para FAILED (estado final fora da cadeia). */
-export function currentStepIndex(status: string): number {
-  return STEPS.findIndex((step) => step.statuses.includes(status));
-}
-
-export function stepState(
-  index: number,
-  currentIndex: number,
-  failed: boolean,
-): "done" | "current" | "todo" {
-  if (failed) return index === 0 ? "done" : "todo";
-  if (index < currentIndex) return "done";
-  if (index === currentIndex) return "current";
-  return "todo";
-}
-
 function Timeline({ status }: { status: string }) {
   const failed = status === "FAILED";
+  const pending = status === "PENDING";
   const current = currentStepIndex(status);
 
   return (
     <View style={styles.timeline} testID="delivery-timeline">
+      {pending ? (
+        <Text style={styles.timelinePendingText}>
+          Aguardando atribuição pela operação. As etapas liberam quando a entrega
+          for atribuída a você.
+        </Text>
+      ) : null}
+
       {failed ? (
         <View style={styles.timelineFailed}>
           <Glyph name="alert" size={15} color={colors.danger} />
@@ -103,9 +89,9 @@ function Timeline({ status }: { status: string }) {
         </View>
       ) : null}
 
-      {STEPS.map((step, index) => {
+      {DELIVERY_STEPS.map((step, index) => {
         const state = stepState(index, current, failed);
-        const isLast = index === STEPS.length - 1;
+        const isLast = index === DELIVERY_STEPS.length - 1;
         return (
           <View key={step.key} style={styles.timelineRow}>
             <View style={styles.timelineRail}>
@@ -405,6 +391,12 @@ const styles = StyleSheet.create({
     marginBottom: spacing.sm,
   },
   timeline: { gap: spacing.xs },
+  timelinePendingText: {
+    color: colors.mutedForeground,
+    fontSize: typography.caption,
+    lineHeight: 18,
+    marginBottom: spacing.md,
+  },
   timelineFailed: { flexDirection: "row", gap: spacing.sm, alignItems: "flex-start", marginBottom: spacing.md },
   timelineFailedText: { flex: 1, color: colors.danger, fontSize: typography.caption, lineHeight: 18 },
   timelineRow: { flexDirection: "row", alignItems: "flex-start", gap: spacing.md },

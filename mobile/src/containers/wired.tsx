@@ -1180,18 +1180,22 @@ export function DeliveryDetailScreenWired({
     };
   }, [location.state]);
 
-  useEffect(() => {
-    let alive = true;
+  const refreshDelivery = useCallback(async () => {
     if (!token || !connection.baseUrl) return;
-    void fetchMyDeliveries(authorizedFetch, connection.baseUrl, token).then((list) => {
-      if (!alive) return;
+    try {
+      const list = await fetchMyDeliveries(authorizedFetch, connection.baseUrl, token);
       const found = list.find((d) => d.delivery_id === deliveryId);
       if (found) setDelivery(toDetail(found));
-    });
-    return () => {
-      alive = false;
-    };
+    } catch {
+      // Sem canal ou erro de leitura: mantém o último estado conhecido. A tela
+      // já mostra o aviso da ação; não inventamos um status novo.
+    }
   }, [deliveryId, token, connection.baseUrl]);
+
+  useEffect(() => {
+    void refreshDelivery();
+  }, [refreshDelivery]);
+
 
   const enqueueAction = useCallback(
     (kind: DeliveryFlowAction, payload: Record<string, unknown> = {}) => {
@@ -1207,7 +1211,7 @@ export function DeliveryDetailScreenWired({
       const owner = currentQueueOwner();
       // Sempre enfileira: quando online, o flush dispara imediatamente;
       // quando offline, fica pending e vai no próximo flush (C4.3).
-      deliveryQueue.enqueue(kind, deliveryId, payload, owner ?? undefined);
+      const queued = deliveryQueue.enqueue(kind, deliveryId, payload, owner ?? undefined);
       const optimisticStatus = (prev: DeliveryDetail) => ({ ...prev, status: nextStatusAfter(prev.status, kind) });
       const showOptimistic = () => setDelivery((prev) => (prev ? optimisticStatus(prev) : prev));
 
@@ -1224,7 +1228,24 @@ export function DeliveryDetailScreenWired({
         }
         void deliveryQueue
           .flush(makeTransport(), { owner })
-          .then(showOptimistic)
+          .then(() => {
+            // `flush` NÃO rejeita quando o backend recusa: devolve
+            // {sent, failed}. Até aqui a tela marcava a etapa como concluída
+            // mesmo com failed=1 — falso sucesso que deixava o app em ARRIVED
+            // local e o servidor em EN_ROUTE (complete → 400 INVALID_STATE).
+            const stored = deliveryQueue.storage
+              .all()
+              .find((i) => i.client_action_id === queued.client_action_id);
+            if (stored?.status === "synced") {
+              showOptimistic();
+              void refreshDelivery();
+              return;
+            }
+            setPersistError(
+              "O servidor não aceitou a ação. O estado da entrega foi atualizado; confira a lista antes de tentar de novo.",
+            );
+            void refreshDelivery();
+          })
           .catch((e: unknown) => setPersistError(persistErrorMessage(e)))
           .finally(() => setPendingAction(null));
       } else {
@@ -1238,7 +1259,7 @@ export function DeliveryDetailScreenWired({
           .finally(() => setPendingAction(null));
       }
     },
-    [deliveryId, token, connection.baseUrl, connection.mode, pendingAction]
+    [deliveryId, token, connection.baseUrl, connection.mode, pendingAction, refreshDelivery]
   );
 
   if (!delivery) {

@@ -10,7 +10,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { enabledActions, isActionEnabled, nextStatusAfter } from "../src/logic/deliveryFlow.ts";
+import {
+  DELIVERY_STEPS,
+  currentStepIndex,
+  enabledActions,
+  isActionEnabled,
+  nextStatusAfter,
+  stepState,
+} from "../src/logic/deliveryFlow.ts";
 
 test("fluxo feliz: ASSIGNED → start → EN_ROUTE → arrive → ARRIVED → complete → DELIVERED", () => {
   let status = "ASSIGNED";
@@ -58,4 +65,37 @@ test("enabledActions cobre exatamente o estado atual", () => {
   assert.deepEqual(enabledActions("EN_ROUTE"), ["arrive", "fail"]);
   assert.deepEqual(enabledActions("ARRIVED"), ["complete", "fail"]);
   assert.deepEqual(enabledActions("DELIVERED"), []);
+});
+
+test("PENDING não acende a etapa 'Entrega atribuída' (achado da homologação 1.2.4)", () => {
+  assert.equal(currentStepIndex("PENDING"), -1);
+  const states = DELIVERY_STEPS.map((_, i) => stepState(i, currentStepIndex("PENDING"), false));
+  assert.deepEqual(states, ["todo", "todo", "todo", "todo"]);
+});
+
+test("cadeia visual acompanha o status real: ASSIGNED → EN_ROUTE → ARRIVED → DELIVERED", () => {
+  assert.deepEqual(
+    DELIVERY_STEPS.map((_, i) => stepState(i, currentStepIndex("ASSIGNED"), false)),
+    ["current", "todo", "todo", "todo"],
+  );
+  assert.deepEqual(
+    DELIVERY_STEPS.map((_, i) => stepState(i, currentStepIndex("EN_ROUTE"), false)),
+    ["done", "current", "todo", "todo"],
+  );
+  assert.deepEqual(
+    DELIVERY_STEPS.map((_, i) => stepState(i, currentStepIndex("ARRIVED"), false)),
+    ["done", "done", "current", "todo"],
+  );
+  assert.deepEqual(
+    DELIVERY_STEPS.map((_, i) => stepState(i, currentStepIndex("DELIVERED"), false)),
+    ["done", "done", "done", "current"],
+  );
+});
+
+test("FAILED mantém a primeira etapa como concluída e não elege etapa ativa", () => {
+  assert.equal(currentStepIndex("FAILED"), -1);
+  assert.deepEqual(
+    DELIVERY_STEPS.map((_, i) => stepState(i, currentStepIndex("FAILED"), true)),
+    ["done", "todo", "todo", "todo"],
+  );
 });
