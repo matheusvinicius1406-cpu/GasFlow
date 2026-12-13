@@ -1,0 +1,9 @@
+base: http://192.168.0.218:8090
+health_http: 200
+login_http: 200
+tenant: gasflow_lab
+role: DRIVER
+token_present: true
+deliveries_http: 200
+deliveries_count: 5
+statuses: ["DELIVERED","PENDING","EN_ROUTE","DELIVERED","PENDING"]

@@ -1,0 +1,9 @@
+login_http: 200
+deliveries_http: 200
+delivery_000005: {"status":"DELIVERED","version":5,"id":"a58d9d48"}
+delivery_000004: {"status":"ASSIGNED","version":2,"id":"340bad56"}
+delivery_000003: {"status":"EN_ROUTE","version":3,"id":"b4647616"}
+delivery_000002: {"status":"DELIVERED","version":5,"id":"6fc93834"}
+delivery_000001: {"status":"PENDING","version":1,"id":"ca93ee1f"}
+inventory: {"000001":{"cheios":199,"vazios":1},"000002":{"cheios":199,"vazios":1}}
+recent_movements: [{"id":6,"product":"000001","type":"SALE","delta_full":-1,"delta_empty":1,"ref_type":"DELIVERY","ref_id":"a58d9d48-457e-4e51-82fa-1db528f74c56","at":"2026-12-11 20:13:13.753841"},{"id":5,"product":"000002","type":"SALE","delta_full":-1,"delta_empty":1,"ref_type":"DELIVERY","ref_id":"6fc93834-955f-4931-a2b5-e45cc0171c94","at":"2026-12-11 20:00:42.117294"},{"id":4,"product":"000002","type":"ENTRY","delta_full":100,"delta_empty":0,"ref_type":null,"ref_id":null,"at":"2026-12-11 19:50:28.969152"},{"id":3,"product":"000001","type":"ENTRY","delta_full":100,"delta_empty":0,"ref_type":null,"ref_id":null,"at":"2026-12-11 19:50:28.305061"},{"id":2,"product":"000002","type":"ENTRY","delta_full":100,"delta_empty":0,"ref_type":null,"ref_id":null,"at":"2026-12-11 19:50:27.165166"},{"id":1,"product":"000001","type":"ENTRY","delta_full":100,"delta_empty":0,"ref_type":null,"ref_id":null,"at":"2026-12-11 19:50:25.532766"}]

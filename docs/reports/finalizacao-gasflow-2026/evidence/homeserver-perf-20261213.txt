@@ -1,0 +1,17 @@
+NAME                               CPU %     MEM USAGE / LIMIT
+gasflow-hs-lab-caddy               0.00%     12.04MiB / 96MiB
+gasflow-hs-lab-frontend            0.00%     6.527MiB / 128MiB
+gasflow-hs-lab-backend             0.14%     191.1MiB / 768MiB
+gasflow-hs-lab-node-exporter       0.00%     8.914MiB / 5.788GiB
+gasflow-hs-lab-grafana             0.14%     117.4MiB / 192MiB
+gasflow-hs-lab-prometheus          0.01%     47.39MiB / 384MiB
+gasflow-hs-lab-alertmanager        0.13%     14.23MiB / 96MiB
+gasflow-hs-lab-postgres            0.01%     51.75MiB / 640MiB
+gasflow-hs-lab-postgres-exporter   0.00%     8.223MiB / 5.788GiB
+gasflow-hs-lab-whatsapp            0.43%     153.2MiB / 1GiB
+gasflow-hs-lab-redis               0.48%     9.141MiB / 128MiB
+
+               total        used        free      shared  buff/cache   available
+Mem:            5926        1137        1935          23        3054        4789
+Swap:           2048          20        2027
+/dev/sdd       1007G   21G  936G   3% /

@@ -1,0 +1,39 @@
+# Transcrição das execuções de teste desta sessão (2026-12-12)
+# Os comandos foram executados na pasta GasFlow/mobile:
+#   node --test tests/deliveryFlow.test.ts
+#   node --test "tests/**/*.test.ts"
+# A gravação automática em arquivo foi bloqueada pela instabilidade do host;
+# as linhas abaixo são a saída real exibida pelos comandos.
+
+## deliveryFlow.test.ts
+✔ fluxo feliz: ASSIGNED → start → EN_ROUTE → arrive → ARRIVED → complete → DELIVERED
+✔ complete só libera em ARRIVED — nunca antes da chegada (1.6856ms)
+✔ arrive só libera em EN_ROUTE (fora disso, 400 INVALID_STATE no servidor) (0.3153ms)
+✔ fail libera em EN_ROUTE e ARRIVED (espelho de can_fail); não inventa status (0.3113ms)
+✔ enabledActions cobre exatamente o estado atual (1.4473ms)
+✔ PENDING não acende a etapa 'Entrega atribuída' (achado da homologação 1.2.4) (0.4315ms)
+✔ cadeia visual acompanha o status real: ASSIGNED → EN_ROUTE → ARRIVED → DELIVERED (0.4049ms)
+✔ FAILED mantém a primeira etapa como concluída e não elege etapa ativa (0.3782ms)
+ℹ tests 9
+ℹ pass 9
+ℹ fail 0
+ℹ duration_ms 5335.3554
+
+## suíte completa do app
+(últimas linhas)
+✔ HTTP não-2xx é tratado como falha de rede (0.8891ms)
+✔ abort por timeout cai para cache/offline sem travar (1.0614ms)
+✔ nome do arquivo baixado é estável e sem path (0.4485ms)
+✔ version.json: campos obrigatórios e tipos válidos (1.7518ms)
+✔ src/generated/version.ts espelha version.json (0.2681ms)
+✔ package.json e package-lock.json usam a mesma versão (0.2333ms)
+✔ Gradle lê version.json e não tem versão digitada à mão (0.4209ms)
+✔ Release sem keystore falha e nunca cai na debug key (0.4086ms)
+ℹ tests 297
+ℹ suites 9
+ℹ pass 297
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 25620.7627

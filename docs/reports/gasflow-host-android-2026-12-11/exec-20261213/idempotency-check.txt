@@ -1,0 +1,7 @@
+login_http: 200
+movements_before_replay: 1
+replay1_http: 400
+replay1_body: {"detail":"INVALID_STATE: current=DELIVERED, cannot complete"}
+replay2_http: 400
+replay2_body: {"detail":"INVALID_STATE: current=DELIVERED, cannot complete"}
+movements_after_replay: 1

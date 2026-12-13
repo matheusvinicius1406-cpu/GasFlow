@@ -1,0 +1,25 @@
+date: 2026-12-13 09:25:13
+--- adb devices -l ---
+List of devices attached
+RX8M90CBTXK            device product:beyond1ltexx model:SM_G973F device:beyond1 transport_id:4
+
+--- props ---
+ro.product.model=SM-G973F
+ro.product.device=beyond1
+ro.build.version.release=12
+ro.build.version.sdk=31
+ro.product.manufacturer=samsung
+--- display ---
+Physical size: 1440x3040
+Override size: 1080x2280
+Physical density: 420
+--- battery ---
+  status: 2
+  level: 18
+  temperature: 371
+--- storage ---
+df: 'C:/Program': No such file or directory
+df: 'Files/Git/data': No such file or directory
+Filesystem      Size Used Avail Use% Mounted on
+Filesystem       Size Used Avail Use% Mounted on
+/dev/block/sda31 110G  68G   42G  62% /data/user/0

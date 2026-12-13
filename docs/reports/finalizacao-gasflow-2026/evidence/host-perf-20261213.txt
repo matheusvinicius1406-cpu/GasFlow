@@ -1,0 +1,14 @@
+RAM free GB: 3.62 / 11.82
+CPU load %: 55
+Name                   MB
+----                   --
+vmmemWSL           1337,1
+Memory Compression  978,9
+brave                 563
+freebuff            404,9
+python              356,9
+Code                299,1
+MsMpEng             227,1
+explorer            217,6
+brave               170,7
+svchost             152,8

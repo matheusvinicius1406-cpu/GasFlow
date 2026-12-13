@@ -1,0 +1,12 @@
+== HKCU RUN ==
+
+HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run
+    OneDrive    REG_SZ    "C:\Users\mathe\AppData\Local\Microsoft\OneDrive\OneDrive.exe" /background
+    Microsoft.Lists    REG_SZ    C:\Users\mathe\AppData\Local\Microsoft\OneDrive\26.213.1101.0009\OneDrive.Sync.Service.exe
+    Docker Desktop    REG_SZ    C:\Program Files\Docker\Docker\Docker Desktop.exe
+    MicrosoftEdgeAutoLaunch_8698A41C832BEB5A0481FE22CAD7C02D    REG_SZ    "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --no-startup-window --win-session-start
+
+== HKLM RUN ==
+
+HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Run
+    SecurityHealth    REG_EXPAND_SZ    %windir%\system32\SecurityHealthSystray.exe

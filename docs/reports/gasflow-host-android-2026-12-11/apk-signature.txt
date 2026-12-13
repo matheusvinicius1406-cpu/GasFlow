@@ -1,0 +1,5 @@
+Signer #1 certificate DN: CN=GasFlow Driver, O=GasFlow, C=BR
+Signer #1 certificate SHA-256 digest: 4710073cb7b4ed72229d0705a49272ca78c3f90a984ad761e5e801bf0b6bd70c
+Signer #1 certificate SHA-1 digest: cac691ba15b785522e25e09dc8c5040980e17869
+Signer #1 certificate MD5 digest: 8b2a09a1f56848b4b10d0cabccc5e584
+EXIT=0

@@ -1,0 +1,10 @@
+== CPU ==
+NUMBER_OF_PROCESSORS=4
+PROCESSOR_ARCHITECTURE=AMD64
+== DISCO ==
+Filesystem      Size  Used Avail Use% Mounted on
+C:              931G  305G  627G  33% /c
+== MEM ==
+MemTotal:       12393108 kB
+MemFree:         1354916 kB
+HighTotal:             0 kB

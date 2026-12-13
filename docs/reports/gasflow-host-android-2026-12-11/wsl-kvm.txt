@@ -1,0 +1,11 @@
+== KVM ==
+crw-rw---- 1 root kvm 10, 232 Dec 11 13:03 /dev/kvm
+kvm_exit=0
+== WSL CPU/MEM/DISK ==
+3
+               total        used        free      shared  buff/cache   available
+Mem:           5.8Gi       2.2Gi        85Mi        80Mi       3.7Gi       3.5Gi
+Swap:          2.0Gi        22Mi       2.0Gi
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/sdf       1007G   21G  936G   3% /
+Z:\             112G   98M  112G   1% /mnt/z

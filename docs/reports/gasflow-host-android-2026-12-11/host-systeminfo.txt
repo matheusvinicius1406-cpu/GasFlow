@@ -1,0 +1,78 @@
+
+Nome do host:                              MARCOS-GAS
+Nome do sistema operacional:               Microsoft Windows 11 Home Single Language
+Vers∆o do sistema operacional:             10.0.26300 N/A compilaá∆o 26300
+Fabricante do sistema operacional:         Microsoft Corporation
+Configuraá∆o do sistema operacional:       Estaá∆o de trabalho autìnoma
+Tipo de compilaá∆o do sistema operacional: Multiprocessor Free
+Propriet†rio registrado:                   matheusvinicius1406@gmail.com
+Organizaá∆o registrada:                    N/A
+Identificaá∆o do produto:                  00327-30939-92594-AAOEM
+Data da instalaá∆o original:               18/06/2026, 13:43:02
+Tempo de Inicializaá∆o do Sistema:         11/12/2026, 09:32:23
+Fabricante do sistema:                     SAMSUNG ELECTRONICS CO., LTD.
+Modelo do sistema:                         550XCJ/550XCR
+Tipo de sistema:                           x64-based PC
+Processador(es):                           1 processador(es) instalado(s).
+                                           [01]: Intel64 Family 6 Model 166 Stepping 0 GenuineIntel ~2093 Mhz
+Vers∆o do BIOS:                            American Megatrends Inc. P12RFH.054.220223.HC, 23/02/2022
+Diret¢rio do Windows:                      C:\WINDOWS
+Diret¢rio do sistema:                      C:\WINDOWS\system32
+Dispositivo de inicializaá∆o:              \Device\HarddiskVolume1
+Localidade do sistema:                     pt-br;Portuguàs (Brasil)
+Localidade de entrada:                     pt-br;Portuguàs (Brasil)
+Fuso hor†rio:                              (UTC-03:00) Caiena, Fortaleza
+Mem¢ria f°sica total:                      12.103 MB
+Mem¢ria f°sica dispon°vel:                 1.402 MB
+Mem¢ria Virtual: Tamanho M†ximo:           20.807 MB
+Mem¢ria Virtual: Dispon°vel:               3.448 MB
+Mem¢ria Virtual: Em Uso:                   17.359 MB
+Local(s) do Arquivo de P†gina:             C:\pagefile.sys
+Dom°nio:                                   WORKGROUP
+Servidor de Logon:                         \\MARCOS-GAS
+Hotfix(es):                                7 hotfix(es) instalado(s).
+                                           [01]: KB5127694
+                                           [02]: KB5137299
+                                           [03]: KB5054156
+                                           [04]: KB5078674
+                                           [05]: KB5121794
+                                           [06]: KB5132061
+                                           [07]: KB5132688
+Placa(s) de Rede:                          3 NIC(s) instalado(s).
+                                           [01]: Realtek PCIe GbE Family Controller
+                                                 Nome da conex∆o: Ethernet
+                                                 Status:          M°dia desconectada
+                                           [02]: Intel(R) Wireless-AC 9462
+                                                 Nome da conex∆o: Wi-Fi
+                                                 DHCP ativado:    Sim
+                                                 Servidor DHCP:   192.168.0.1
+                                                 Endereáo(es) IP
+                                                 [01]: 192.168.0.190
+                                                 [02]: fe80::1536:b906:400b:be7f
+                                                 [03]: fdaa:bbcc:ddee:0:d41f:a2b2:696e:be16
+                                                 [04]: 2804:14c:5970:8380:d41f:a2b2:696e:be16
+                                                 [05]: fdaa:bbcc:ddee:0:88d7:ba6d:d069:5d69
+                                                 [06]: 2804:14c:5970:8380:21c5:104c:8c0f:4e
+                                                 [07]: 2804:14c:5970:8380::13f1
+                                           [03]: VirtualBox Host-Only Ethernet Adapter
+                                                 Nome da conex∆o: Ethernet 2
+                                                 DHCP ativado:    N∆o
+                                                 Endereáo(es) IP
+                                                 [01]: 192.168.56.1
+                                                 [02]: fe80::90a7:2861:92a0:b6fb
+Seguranáa baseada em virtualizaá∆o:        Status: Executando
+                                           Propriedades de Seguranáa Necess†rias:
+                                           Propriedades de seguranáa dispon°veis:
+                                                 Suporte para Virtualizaá∆o de Base
+                                                 Proteá∆o do DMA
+                                                 Substituiá∆o de Mem¢ria Segura
+                                                 C¢digo UEFI Somente Leitura
+                                                 SMM Security Mitigations 1.0
+                                                 Modo de controle de execuá∆o com base
+                                           Services Configured:
+                                           Services Running:
+                                           App Control for Business policy: Imposto
+                                           App Control for Business user mode policy: Imposto
+                                           Recursos de SeguranáaˇHabilitados:
+Requisitos do Hyper-V:                     Hipervisor detectado. Recursos necess†rios para o Hyper-V n∆o ser∆o exibidos.
+EXIT=0

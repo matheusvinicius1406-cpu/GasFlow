@@ -1,0 +1,40 @@
+D/SurfaceFlinger( 5419):      DEVICE | 0x6ee288b4b0 | 0100 | RGBA_8888    |    0.0    0.0 1080.0 2280.0 |    0    0 1080 2280 | com.gasflowdriver/com.gasflowdriver.MainActivity$_13649#0
+D/MdnieScenarioControlService( 5800):  packageName : com.gasflowdriver    className : com.gasflowdriver.MainActivity
+D/SGM:GameManager( 5800): identifyForegroundApp. com.gasflowdriver, mCurrentUserId: 0, callerUserId: 0
+D/SGM:PkgDataHelper( 5800): getGamePkgData(). com.gasflowdriver
+D/SGM:GameManager( 5800): identifyForegroundApp. com.gasflowdriver, mCurrentUserId: 0, callerUserId: 0
+D/SGM:PkgDataHelper( 5800): getGamePkgData(). com.gasflowdriver
+V/WindowManager( 5800): Relayout Window{cfb154f u0 com.gasflowdriver/com.gasflowdriver.MainActivity}: viewVisibility=0 req=1080x2280 d0
+W/unknown:ReactNative(13649): Attempt to set local data for view with unknown tag: -1
+W/unknown:ReactNative(13649): Attempt to set local data for view with unknown tag: -1
+W/unknown:ReactNative(13649): Attempt to set local data for view with unknown tag: -1
+W/unknown:ReactNative(13649): Attempt to set local data for view with unknown tag: -1
+W/unknown:ReactNative(13649): Attempt to set local data for view with unknown tag: -1
+W/unknown:ReactNative(13649): Attempt to set local data for view with unknown tag: -1
+V/WindowManager( 5800): Relayout Window{cfb154f u0 com.gasflowdriver/com.gasflowdriver.MainActivity}: viewVisibility=0 req=1080x2280 d0
+V/WindowManager( 5800): Relayout Window{cfb154f u0 com.gasflowdriver/com.gasflowdriver.MainActivity}: viewVisibility=0 req=1080x2280 d0
+D/ProfileInstaller(13649): Installing profile for com.gasflowdriver
+D/SurfaceFlinger( 5419):      DEVICE | 0x6ee28a0ab0 | 0100 | RGBA_8888    |    0.0    0.0 1080.0 2280.0 |    0    0 1080 2280 | com.gasflowdriver/com.gasflowdriver.MainActivity$_13649#0
+I/SurfaceFlinger( 5419): id=15729 Removed Surface(name=cfb154f com.gasflowdriver/com.gasflowdriver.MainActivity)/@0xcfb8655 - animation-leash of starting_reveal#0 (111)
+I/Layer   ( 5419): id=15729 Destroyed Surface(name=cfb154f com.gasflowdriver/com.gasflowdriver.MainActivity)/@0xcfb8655 - animation-leash of starting_reveal#0
+D/SGM:GameManager( 5800): identifyForegroundApp. com.gasflowdriver, mCurrentUserId: 0, callerUserId: 0
+D/SGM:PkgDataHelper( 5800): getGamePkgData(). com.gasflowdriver
+D/WindowManager( 5800): requestTransientBars: swipeTarget=Window{50013e6 u0 StatusBar}, controlTarget=Window{cfb154f u0 com.gasflowdriver/com.gasflowdriver.MainActivity}, canShowTransient=false, restorePositionTypes=0x3, from=com.android.server.wm.DisplayPolicy.access$100:227 com.android.server.wm.DisplayPolicy$1.onSwipeFromTop:570
+V/WindowManager( 5800): Changing focus from Window{cfb154f u0 com.gasflowdriver/com.gasflowdriver.MainActivity} to Window{ba75398 u0 NotificationShade} displayId=0 Callers=com.android.server.wm.RootWindowContainer.updateFocusedWindowLocked:583 com.android.server.wm.WindowManagerService.updateFocusedWindowLocked:6497 com.android.server.wm.WindowManagerService.relayoutWindow:2770 com.android.server.wm.Session.relayout:242
+D/InputDispatcher( 5800): Focus left window (0): cfb154f com.gasflowdriver/com.gasflowdriver.MainActivity
+D/SurfaceFlinger( 5419):      CLIENT | 0x6ee288b4b0 | 0100 | RGBA_8888    |    0.0    0.0 1080.0 2280.0 |    0    0 1080 2280 | com.gasflowdriver/com.gasflowdriver.MainActivity$_13649#0
+D/SurfaceFlinger( 5419):      CLIENT | 0x6ee28aa3b0 | 0100 | RGBA_8888    |    0.0    0.0 1080.0 2280.0 |    0    0 1080 2280 | com.gasflowdriver/com.gasflowdriver.MainActivity$_13649#0
+D/SurfaceFlinger( 5419):      CLIENT | 0x6ee28a0ab0 | 0100 | RGBA_8888    |    0.0    0.0 1080.0 2280.0 |    0    0 1080 2280 | com.gasflowdriver/com.gasflowdriver.MainActivity$_13649#0
+D/SurfaceFlinger( 5419):      CLIENT | 0x6ee28aa3b0 | 0100 | RGBA_8888    |    0.0    0.0 1080.0 2280.0 |    0    0 1080 2280 | com.gasflowdriver/com.gasflowdriver.MainActivity$_13649#0
+D/SurfaceFlinger( 5419):      CLIENT | 0x6ee288b4b0 | 0100 | RGBA_8888    |    0.0    0.0 1080.0 2280.0 |    0    0 1080 2280 | com.gasflowdriver/com.gasflowdriver.MainActivity$_13649#0
+D/SurfaceFlinger( 5419):      CLIENT | 0x6ee28a0ab0 | 0100 | RGBA_8888    |    0.0    0.0 1080.0 2280.0 |    0    0 1080 2280 | com.gasflowdriver/com.gasflowdriver.MainActivity$_13649#0
+D/SurfaceFlinger( 5419):      CLIENT | 0x6ee288b4b0 | 0100 | RGBA_8888    |    0.0    0.0 1080.0 2280.0 |    0    0 1080 2280 | com.gasflowdriver/com.gasflowdriver.MainActivity$_13649#0
+V/WindowManager( 5800): Changing focus from Window{ba75398 u0 NotificationShade} to Window{cfb154f u0 com.gasflowdriver/com.gasflowdriver.MainActivity} displayId=0 Callers=com.android.server.wm.RootWindowContainer.updateFocusedWindowLocked:583 com.android.server.wm.WindowManagerService.updateFocusedWindowLocked:6497 com.android.server.wm.WindowManagerService.relayoutWindow:2770 com.android.server.wm.Session.relayout:242
+D/MARsPolicyManager( 5800): onPackageResumedFG pkgName = com.gasflowdriver, userId = 0
+D/InsetsSourceConsumer(13649): ensureControlAlpha: for ITYPE_NAVIGATION_BAR on com.gasflowdriver/com.gasflowdriver.MainActivity
+D/InsetsSourceConsumer(13649): ensureControlAlpha: for ITYPE_STATUS_BAR on com.gasflowdriver/com.gasflowdriver.MainActivity
+D/InputDispatcher( 5800): Focus entered window (0): cfb154f com.gasflowdriver/com.gasflowdriver.MainActivity
+D/SurfaceFlinger( 5419):      DEVICE | 0x6ee28a0ab0 | 0100 | RGBA_8888    |    0.0    0.0 1080.0 2280.0 |    0    0 1080 2280 | com.gasflowdriver/com.gasflowdriver.MainActivity$_13649#0
+D/SurfaceFlinger( 5419):      DEVICE | 0x6ee28a0ab0 | 0100 | RGBA_8888    |    0.0    0.0 1080.0 2280.0 |    0    0 1080 2280 | com.gasflowdriver/com.gasflowdriver.MainActivity$_13649#0
+D/SGM:GameManager( 5800): identifyForegroundApp. com.gasflowdriver, mCurrentUserId: 0, callerUserId: 0
+D/SGM:PkgDataHelper( 5800): getGamePkgData(). com.gasflowdriver

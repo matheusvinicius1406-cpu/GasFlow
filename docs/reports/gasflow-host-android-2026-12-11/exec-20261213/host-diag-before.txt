@@ -1,0 +1,60 @@
+=== DATE ===
+2026-12-13 08:46:21
+=== OS ===
+FreeGB=2,58 TotalGB=11,82 Uptime=01:14:06.5021919
+=== CPU ===
+Intel(R) Core(TM) i3-10110U CPU @ 2.10GHz Load=21%
+=== TOP RAM ===
+vmmemWSL                   6128       3519 MB  cpu=505,9
+brave                      1244        364 MB  cpu=28,6
+Memory Compression         2536        336 MB  cpu=6,3
+Code                       11260       297 MB  cpu=356,1
+freebuff                   3504        247 MB  cpu=213,8
+explorer                   1204        242 MB  cpu=41,6
+brave                      4016        222 MB  cpu=23,3
+MsMpEng                    4384        202 MB  cpu=214,5
+copilotapp                 9448        163 MB  cpu=19,1
+svchost                    2400        160 MB  cpu=167,2
+copilotapp                 8316        158 MB  cpu=17,2
+Code                       11144       147 MB  cpu=53
+StartMenuExperienceHost    3380        139 MB  cpu=13
+brave                      8864        116 MB  cpu=13,8
+copilotapphost             4800        115 MB  cpu=3,6
+SearchHost                 3608        114 MB  cpu=6,8
+Code                       2764        112 MB  cpu=32,5
+Code                       10384       111 MB  cpu=11,9
+msedgewebview2             6356        109 MB  cpu=6,5
+Code                       10160       100 MB  cpu=36,8
+=== TOP CPU ===
+vmmemWSL                   6128       3519 MB  cpu=506,7
+Code                       11260       298 MB  cpu=357,3
+System                     4            10 MB  cpu=271,3
+MsMpEng                    4384        211 MB  cpu=214,7
+freebuff                   3504        248 MB  cpu=214,6
+svchost                    2400        160 MB  cpu=167,2
+OneDrive.Sync.Service      9064         99 MB  cpu=123,3
+dwm                        1520         76 MB  cpu=61,6
+Code                       11144       138 MB  cpu=53,1
+Code                       7464         96 MB  cpu=52,2
+MicrosoftEdgeUpdate        420          32 MB  cpu=51,5
+FileCoAuth                 812          22 MB  cpu=46,6
+explorer                   1204        242 MB  cpu=41,6
+backgroundTaskHost         8008         16 MB  cpu=40,8
+Code                       10160       100 MB  cpu=36,8
+=== DISK ===
+C: used=312GB free=618,3GB
+Z: used=0,1GB free=111,7GB
+=== DISK QUEUE (5s sample) ===
+queue=0
+=== WSL / VMMEM ===
+vmmemWSL 3544 MB
+wslservice 33 MB
+=== STARTUP APPS ===
+OneDriveSetup                  C:\Windows\System32\OneDriveSetup.exe /thfirstsetup
+OneDriveSetup                  C:\Windows\System32\OneDriveSetup.exe /thfirstsetup
+Ollama.lnk                     Ollama.lnk.disabled
+OneDrive                       "C:\Users\mathe\AppData\Local\Microsoft\OneDrive\OneDrive.exe" /background
+Microsoft.Lists                C:\Users\mathe\AppData\Local\Microsoft\OneDrive\26.213.1101.0009\OneDrive.Sync.Service.exe
+Docker Desktop                 C:\Program Files\Docker\Docker\Docker Desktop.exe
+MicrosoftEdgeAutoLaunch_8698A41C832BEB5A0481FE22CAD7C02D "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --no-startup-window --win-session-start
+SecurityHealth                 %windir%\system32\SecurityHealthSystray.exe

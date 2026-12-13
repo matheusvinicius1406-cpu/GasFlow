@@ -1,0 +1,31 @@
+=== antes ===
+FreeGB=0,98
+running: copilotapp 5456 12MB cpu=0,2
+running: copilotapp 8316 158MB cpu=19,1
+running: copilotapp 9340 48MB cpu=1,2
+running: copilotapp 9348 46MB cpu=5,1
+running: copilotapp 9372 20MB cpu=0,4
+running: copilotapp 9440 68MB cpu=1,5
+running: copilotapp 9448 163MB cpu=19,1
+running: copilotapp 9724 29MB cpu=0,3
+running: copilotapp 10864 44MB cpu=2,5
+running: copilotapphost 4800 122MB cpu=3,8
+running: FileCoAuth 812 22MB cpu=46,7
+running: OneDrive.Sync.Service 9064 107MB cpu=319,4
+=== acao ===
+stop: FileCoAuth 812
+stop: OneDrive.Sync.Service 9064
+stop: copilotapp 8316
+stop: copilotapp 5456
+=== depois ===
+FreeGB=1
+running: copilotapp 8316 158MB
+running: copilotapp 9340 48MB
+running: copilotapp 9348 46MB
+running: copilotapp 9372 20MB
+running: copilotapp 9440 68MB
+running: copilotapp 9448 163MB
+running: copilotapp 9724 29MB
+running: copilotapp 10864 44MB
+running: copilotapphost 4800 122MB
+=== fim ===

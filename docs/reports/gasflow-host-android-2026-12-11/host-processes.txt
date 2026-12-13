@@ -1,0 +1,67 @@
+== TOP 15 POR MEMORIA ==
+"vmmemWSL|13324|1980896" KB
+"brave.exe|10168|508680" KB
+"Code.exe|10176|494908" KB
+"Code.exe|2872|485808" KB
+"java.exe|5260|415036" KB
+"freebuff.exe|6272|326332" KB
+"MsMpEng.exe|4220|227764" KB
+"svchost.exe|2212|166304" KB
+"opencode.exe|13584|147724" KB
+"com.docker.backend.exe|13188|139340" KB
+"Code.exe|1544|137424" KB
+"brave.exe|14268|134824" KB
+"Docker Desktop.exe|14140|103984" KB
+"freebuff.exe|18156|103460" KB
+"freebuff.exe|16452|102668" KB
+== SERVICOS ATIVOS ==
+Estes serviáos do Windows foram iniciados:
+
+   Agendador de Tarefas
+   Agente de Conex∆o de Rede
+   Agente de Eventos do Sistema
+   Agente de Pol°tica IPsec
+   Agente de Tempo
+   Assistente de aquisiá∆o de imagens do Windows (WIA)
+   Auxiliar de IP
+   Auxiliar NetBIOS TCP/IP
+   Central de Seguranáa
+   Cliente de rastreamento de link distribu°do
+   Cliente DHCP
+   Cliente DNS
+   COM+ evento do sistema
+   Configuraá∆o Autom†tica de WLAN
+   Construtor de Pontos de Extremidade de µudio do Windows
+   CoreMessaging
+   Descoberta SSDP
+   Desligar
+   Detecá∆o do hardware do shell
+   Estaá∆o de trabalho
+   Exibir Serviáo de Pol°tica
+   Experiàncias do Usu†rio Conectado e Telemetria
+   Gerenciador de Conex‰es do Windows
+   Gerenciador de Conta da Web
+   Gerenciador de Credenciais
+   Gerenciador de Sess∆o Local
+   Gerenciador de Usu†rios
+   Gerente de Contas de Seguranáa
+   Host de Componentes deˇIA do Windows
+   Host do Sistema de Diagn¢sticos
+   ICS (Compartilhamento de Conex∆o com a Internet)
+   Identidade do Aplicativo
+   Informaá‰es sobre Aplicativos
+   Inicializador do Processo de Servidor DCOM
+   Insights de Uso e Qualidade da Microsoft
+   Instalador de M¢dulos do Windows
+   Integridade e Experiàncias Otimizadas doˇWindows
+   Intel(R) Content Protection HDCP Service
+   Intel(R) Content Protection HECI Service
+   Intel(R) Dynamic Tuning service
+   Intel(R) HD Graphics Control Panel Service
+   Intel(R) Management and Security Application Local Management Service
+   Isolamento de Chave CNG
+   Log de Eventos do Windows
+   Mapeador de Ponto de Extremidade RPC
+   Mecanismo de Filtragem B†sica
+   Otimizaá∆o de Entrega
+   Plug and Play

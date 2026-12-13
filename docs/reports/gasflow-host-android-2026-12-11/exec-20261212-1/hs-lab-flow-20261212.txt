@@ -1,0 +1,17 @@
+driver_login_http: 200
+driver_tenant: gasflow_home_server_lab
+driver_role: DRIVER
+deliveries_http: 200
+deliveries_count: 2
+delivery_id: 1425fe7b-15d3-4755-b21b-b93f50a4f046
+status_before: ASSIGNED
+start_http: 200
+start_body: {"success":true,"version":3}
+arrive_http: 200
+arrive_body: {"success":true,"version":4}
+complete_http: 200
+complete_body: {"success":true,"version":5}
+replay_http: 200
+replay_body: {"success":true,"idempotent_replay":true}
+status_after: DELIVERED
+can_complete_after: null
