@@ -109,7 +109,18 @@ adicionado — a confirmação continua sendo a resposta 2xx do servidor.
 | Descoberta mDNS/bootstrap | **BLOQUEADO** | depende do contrato do agente do computador |
 | Renderização de fonte/cor no aparelho | **NÃO VERIFICADO** | sem build e sem tela |
 
-## 8. Handoff para o agente principal
+## 8. Publicação
+
+| Item | Valor |
+| --- | --- |
+| Branch | `freebuff/e3d7d333250fe1929730eb3f` |
+| Commit desta execução | `d386281` — `feat(mobile): refine GasFlow driver HUD and visual system` |
+| HEAD anterior / base | `79a32ec` (= `origin/main` no momento do push) |
+| Push | normal, sem force; `main` não foi tocada |
+| Arquivos | 32 (24 modificados, 8 novos) |
+| Testes no commit | typecheck exit 0, 301/301 pass, `version:check` OK — 1.2.3 (6) |
+
+## 9. Handoff para o agente principal
 
 1. **Build release** com a keystore de produção e `adb install -r`; conferir
    `apksigner verify --print-certs`. As fontes novas entram no APK via
