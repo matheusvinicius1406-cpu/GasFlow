@@ -8,34 +8,34 @@
 
 :root,
 .dark {
-  /* Background */
-  --background: #09090b;
-  --background-secondary: #0f0f12;
-  --foreground: #fafafa;
+  /* Background — identidade oficial GasFlow (Obsidian/Grafite) */
+  --background: #101114;
+  --background-secondary: #0c0d10;
+  --foreground: #f4f4f4;
 
   /* Card / Surface */
-  --card: #09090b;
-  --card-foreground: #fafafa;
-  --surface: #18181b;
-  --surface-hover: #1f1f23;
-  --surface-muted: #27272a;
+  --card: #101114;
+  --card-foreground: #f4f4f4;
+  --surface: #24262b;
+  --surface-hover: #2c2f35;
+  --surface-muted: #32353c;
 
   /* Popover */
-  --popover: #09090b;
-  --popover-foreground: #fafafa;
+  --popover: #101114;
+  --popover-foreground: #f4f4f4;
 
-  /* Brand (GasFlow Default — Orange) */
-  --brand-primary: #f97316;
-  --brand-primary-hover: #ea580c;
-  --brand-primary-foreground: #09090b;
-  --brand-secondary: #7c3aed;
-  --brand-secondary-hover: #6d28d9;
-  --brand-secondary-foreground: #fafafa;
+  /* Brand (Laranja Energia + Dourado Confiança) */
+  --brand-primary: #ff6b00;
+  --brand-primary-hover: #e65f00;
+  --brand-primary-foreground: #101114;
+  --brand-secondary: #f5b52e;
+  --brand-secondary-hover: #dca31f;
+  --brand-secondary-foreground: #101114;
 
   /* Semantic Colors */
-  --primary: #f97316;
-  --primary-hover: #ea580c;
-  --primary-foreground: #09090b;
+  --primary: #ff6b00;
+  --primary-hover: #e65f00;
+  --primary-foreground: #101114;
   --secondary: #27272a;
   --secondary-foreground: #fafafa;
   --muted: #27272a;
@@ -56,13 +56,14 @@
   --danger-foreground: #fafafa;
 
   /* Border / Input */
-  --border: #27272a;
-  --border-hover: #3f3f46;
-  --input: #27272a;
-  --ring: #f97316;
+  --border: #2e3138;
+  --border-hover: #3d414a;
+  --input: #2e3138;
+  --ring: #ff6b00;
 
-  /* Typography Scale */
+  /* Typography Scale — Sora títulos, Inter texto */
   --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-display: 'Sora', 'Inter', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
 
   --text-display: 2.25rem;
@@ -143,9 +144,9 @@
   --popover: #ffffff;
   --popover-foreground: #09090b;
 
-  --primary: #f97316;
-  --primary-hover: #ea580c;
-  --primary-foreground: #ffffff;
+  --primary: #ff6b00;
+  --primary-hover: #e65f00;
+  --primary-foreground: #101114;
 
   --secondary: #f4f4f5;
   --secondary-foreground: #09090b;
@@ -171,7 +172,7 @@
   --border: #e4e4e7;
   --border-hover: #d4d4d8;
   --input: #e4e4e7;
-  --ring: #f97316;
+  --ring: #ff6b00;
 
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.05);
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.1), 0 1px 2px rgba(0, 0, 0, 0.06);
@@ -227,6 +228,13 @@ body {
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* Títulos na fonte de marca (Sora). Componentes que definem a própria
+   família continuam vencendo — esta regra é só a base. */
+:is(h1, h2, h3, h4, .font-display) {
+  font-family: var(--font-display);
+  letter-spacing: -0.01em;
 }
 
 /* ── Focus Visible ─────────────────────────────────────────── */
