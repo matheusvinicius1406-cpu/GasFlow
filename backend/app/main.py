@@ -17,6 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.infrastructure.database.init_db import init_db
 from app.presentation.api.core.health import router as health_router
+from app.presentation.api.core.discovery import router as discovery_router
 from app.presentation.api.clients import router as client_router
 from app.presentation.api.clients_extras import router as crm_extras_router
 from app.presentation.api.orders import router as orders_router
@@ -354,6 +355,8 @@ def root():
 
 # Root-level routers (backward compatibility)
 app.include_router(health_router)
+# Descoberta de servidor (independência de IP): /.well-known/gasflow-server.json
+app.include_router(discovery_router)
 app.include_router(client_router)
 # P1 §9 — CRM completo: endereços alternativos, tags manuais, VIP e preço por
 # segmento. Prefixo próprio (`/crm`) para não colidir com `GET /clients/{codigo}`.

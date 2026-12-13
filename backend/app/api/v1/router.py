@@ -8,6 +8,7 @@ Existing root-level endpoints remain for backward compatibility.
 from fastapi import APIRouter
 
 from app.presentation.api.core.health import router as health_router
+from app.presentation.api.core.discovery import router as discovery_router
 from app.presentation.api.clients import router as client_router
 from app.presentation.api.orders import router as orders_router
 from app.presentation.api.catalog.products import router as products_router
@@ -49,6 +50,7 @@ api_v1_router = APIRouter(prefix="/api/v1")
 
 # Include all module routers (original routers already have their own prefixes)
 api_v1_router.include_router(health_router, tags=["Health"])
+api_v1_router.include_router(discovery_router, tags=["Discovery"])
 api_v1_router.include_router(auth_router, tags=["Auth"])
 api_v1_router.include_router(client_router, tags=["Clients"])
 api_v1_router.include_router(orders_router, tags=["Orders"])

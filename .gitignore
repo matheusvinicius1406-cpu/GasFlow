@@ -127,3 +127,6 @@ whatsapp/.env.backups/
 
 # Evidencias de homologacao com dados pessoais da carteira (nao publicar)
 docs/reports/evidencias-homologacao/
+
+# APK de evidencia (grande e com endereco de build): fica so no disco, nunca no Git
+docs/reports/**/*.apk

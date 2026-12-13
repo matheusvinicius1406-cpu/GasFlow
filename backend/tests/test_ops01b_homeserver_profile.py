@@ -27,6 +27,7 @@ Invariantes cobertas:
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -84,11 +85,33 @@ def _compose_config(files: tuple[Path, ...], env_file: Path, profiles: tuple[str
         command += ["--profile", profile]
     command += ["--env-file", str(env_file), "config", "--format", "json"]
 
-    proc = subprocess.run(command, cwd=str(REPO_ROOT), capture_output=True, text=True, timeout=180)
+    proc = subprocess.run(
+        command,
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        timeout=180,
+        env=_compose_env(env_file),
+    )
     assert proc.returncode == 0, f"docker compose config falhou:\n{proc.stdout}\n{proc.stderr}"
     document = json.loads(proc.stdout)
     _CACHE[cache_key] = document
     return document
+
+
+def _compose_env(env_file: Path) -> dict[str, str]:
+    """Ambiente do subprocesso sem as chaves do `--env-file`.
+
+    O conftest importa a aplicação, que carrega o `.env` de desenvolvimento no
+    `os.environ` (ex.: `FRONTEND_PORT=5173`). Variável de ambiente vence o
+    `--env-file` na interpolação do Compose, então o teste validaria o perfil
+    errado por causa da máquina do desenvolvedor. Removendo essas chaves, o
+    `--env-file` volta a decidir — que é o contrato do teste.
+    """
+    env = dict(os.environ)
+    for key in _env_vars(env_file):
+        env.pop(key, None)
+    return env
 
 
 def _prod() -> dict[str, Any]:

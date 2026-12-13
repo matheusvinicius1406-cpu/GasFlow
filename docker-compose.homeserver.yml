@@ -96,6 +96,16 @@ services:
       MOBILE_JWT_SECRET_FILE: /var/lib/gasflow-secrets/mobile_jwt.key
       OPERATOR_JWT_SECRET_FILE: /var/lib/gasflow-secrets/operator_jwt.key
       PUBLIC_TRACKING_SECRET_FILE: /var/lib/gasflow-secrets/public_tracking.key
+      # ── Identidade/descoberta do servidor (independência de IP) ──
+      # A identidade (server_id + chave Ed25519) vive no mesmo volume e é
+      # publicada em /.well-known/gasflow-server.json. Os endpoints LAN
+      # atuais vêm do host: mudou o DHCP, basta atualizar GASFLOW_LAN_ENDPOINTS
+      # no .env e recriar o backend — o APK não precisa de build novo.
+      GASFLOW_IDENTITY_DIR: /var/lib/gasflow-secrets
+      GASFLOW_LAN_ENDPOINTS: ${GASFLOW_LAN_ENDPOINTS:-}
+      GASFLOW_LAN_PORT: ${GASFLOW_LAN_PORT:-8090}
+      GASFLOW_PUBLIC_BASE_URL: ${GASFLOW_PUBLIC_BASE_URL:-https://gasflow-server.shares.zrok.io}
+      GASFLOW_SERVER_NAME: ${GASFLOW_SERVER_NAME:-GasFlow Home Server}
       # ── IP confiável do cliente (B1) ─────────────────────────────
       # Só um peer nesta faixa pode declarar X-GasFlow-Client-IP. Deve
       # cobrir a sub-rede Docker do Compose (`docker network inspect`);

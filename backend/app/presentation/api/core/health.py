@@ -9,6 +9,7 @@ import time
 
 import httpx
 from fastapi import APIRouter
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from app.core.config import settings
@@ -76,4 +77,9 @@ def ready():
         "uptime_seconds": round(time.time() - _start_time, 1),
     }
 
-    return result
+    # Readiness precisa ser VERDADEIRO no código HTTP: um 200 com
+    # status="degraded" deixaria o balanceador/guardião enviando tráfego para
+    # um processo sem PostgreSQL. 503 é o contrato de "não pronto".
+    # (O healthcheck do Docker usa /health, que segue 200 enquanto o processo
+    # responde — liveness e readiness são coisas diferentes.)
+    return JSONResponse(status_code=200 if ready else 503, content=result)
