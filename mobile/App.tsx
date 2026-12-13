@@ -39,6 +39,11 @@ import { setServerUrlStorage, createKeychainServerUrlStorage } from "./src/logic
 import { useConnectionStore } from "./src/logic/connectionStore";
 import { useSessionStore } from "./src/logic/session";
 import { refreshConnection } from "./src/logic/connectionManager";
+import {
+  setServerPinStorage,
+  createKeychainServerPinStorage,
+  createMemoryServerPinStorage,
+} from "./src/logic/serverDiscovery";
 import { withTimeout, safeStep } from "./src/logic/async";
 import { hydrateOfflineQueue, flushPendingQueue } from "./src/containers/wired";
 import { requestLocationPermission } from "./src/logic/permissions";
@@ -93,6 +98,17 @@ try {
  * quebrarem ao ler a custódia. Nenhum valor localhost é usado como endpoint.
  */
 setServerUrlStorage(createKeychainServerUrlStorage(Keychain as unknown as KeychainLike));
+
+/**
+ * Pino de identidade do servidor (server_id) no Keystore. No primeiro contato o
+ * app fixa o servidor autorizado; depois recusa um servidor diferente que
+ * apareça na rede. Módulo nativo indisponível → memória (TOFU por sessão).
+ */
+try {
+  setServerPinStorage(createKeychainServerPinStorage(Keychain as unknown as KeychainLike));
+} catch {
+  setServerPinStorage(createMemoryServerPinStorage());
+}
 
 /** Tempo máximo de hidratação antes de abrir a UI em modo degradado. */
 const BOOT_BUDGET_MS = 4_000;

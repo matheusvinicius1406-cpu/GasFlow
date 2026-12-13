@@ -6,9 +6,39 @@
  * offline e a fila local assume.
  */
 
-import { resolveCandidates, type ResolvedConnection } from "./connection";
+import { resolveCandidates, type ConnectionCandidate, type ResolvedConnection } from "./connection";
 import { useConnectionStore } from "./connectionStore";
 import { getConnectionCandidates, endpointHost } from "./endpoints";
+import { discoverServer, mergeCandidates } from "./serverDiscovery";
+
+/**
+ * Endpoints LAN que o servidor anunciou no último documento de descoberta.
+ * Ficam em memória: se o DHCP trocar o IP, o próximo boot os atualiza pelo
+ * endpoint público. O IP do build (`lanFallbackBaseUrl`) segue como último
+ * recurso para quando não há internet nenhuma.
+ */
+let discoveredCandidates: ConnectionCandidate[] = [];
+
+export function getDiscoveredCandidates(): ConnectionCandidate[] {
+  return [...discoveredCandidates];
+}
+
+/** Reseta a lista descoberta (testes/`logout`). */
+export function resetDiscoveredCandidates(): void {
+  discoveredCandidates = [];
+}
+
+async function discoverEndpoints(
+  fetchFn: typeof fetch,
+  seeds: string[],
+): Promise<ConnectionCandidate[]> {
+  try {
+    const result = await discoverServer(fetchFn, seeds);
+    return result.candidates;
+  } catch {
+    return [];
+  }
+}
 
 /** Sonda os candidatos e atualiza o store. Nunca lança. */
 export async function refreshConnection(fetchFn: typeof fetch = fetch): Promise<ResolvedConnection> {
@@ -16,7 +46,26 @@ export async function refreshConnection(fetchFn: typeof fetch = fetch): Promise<
   store.beginCheck();
 
   try {
-    const resolved = await resolveCandidates(getConnectionCandidates(), fetchFn);
+    const base = getConnectionCandidates();
+    const seeds = base.map((candidate) => candidate.baseUrl);
+
+    // Descoberta em paralelo: não atrasa o boot quando o servidor já responde.
+    void discoverEndpoints(fetchFn, seeds).then((extra) => {
+      if (extra.length) discoveredCandidates = extra;
+    });
+
+    let resolved = await resolveCandidates(mergeCandidates(base, discoveredCandidates), fetchFn);
+
+    if (resolved.mode === "offline") {
+      // Sem resposta nos candidatos conhecidos: o anúncio do servidor pode ter
+      // o IP LAN novo. Vale a espera curta antes de declarar offline.
+      const extra = await discoverEndpoints(fetchFn, seeds);
+      if (extra.length) {
+        discoveredCandidates = extra;
+        resolved = await resolveCandidates(mergeCandidates(base, extra), fetchFn);
+      }
+    }
+
     useConnectionStore.getState().setConnection(resolved);
     return resolved;
   } catch {

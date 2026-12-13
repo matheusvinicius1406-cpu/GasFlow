@@ -84,19 +84,24 @@ test("min_required reflete o piso técnico e nunca força downgrade do próprio 
   assert.equal(isUpdateRequired(version.versionName, info), false);
 });
 
-test("download_url aponta para a Release e release_date é ISO", () => {
+test("download_url aponta para a Release ou fica vazio enquanto não há publicação", () => {
   const { info } = parseMobileVersionInfo(JSON.parse(rawFile));
   assert.ok(info);
-  assert.match(info.download_url, /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\//);
-  assert.match(info.download_url, /\.apk$/);
+  // Vazio = APK ainda não publicado (nunca inventar URL que daria 404).
+  // Com URL, ela precisa ser a Release HTTPS do APK.
+  if (info.download_url !== "") {
+    assert.match(info.download_url, /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\//);
+    assert.match(info.download_url, /\.apk$/);
+  }
   assert.match(info.release_date, /^\d{4}-\d{2}-\d{2}$/);
 });
 
-test("download_url aponta para a tag e o nome do asset do release anunciado", () => {
+test("download_url, quando existe, aponta para a tag e o nome do asset anunciado", () => {
   // `releases/latest/download` servia a release mais recente de qualquer tag
   // (inclusive a do Desktop) com o nome errado: instalacao caia em 404.
   const { info } = parseMobileVersionInfo(JSON.parse(rawFile));
   assert.ok(info);
+  if (info.download_url === "") return; // APK ainda não publicado — não há 404 a testar
   assert.ok(
     info.download_url.includes(`/download/mobile-v${info.latest_version}/`),
     `tag do release deve ser mobile-v${info.latest_version}`,

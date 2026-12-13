@@ -180,6 +180,19 @@ function writeOrCheck(path, expected, checkOnly, drift) {
 }
 
 const version = readVersion();
+
+// Fallback LAN só no build de laboratório, nunca commitado no código.
+// O IP do Home Server muda com o DHCP: `version.json` fica com "" e o build do
+// laboratório injeta o endereço com GASFLOW_LAN_FALLBACK=http://<ip>:8090.
+// Em produção o app descobre a LAN pelo documento /.well-known do servidor.
+const lanOverride = (process.env.GASFLOW_LAN_FALLBACK ?? "").trim();
+if (lanOverride) {
+  if (!/^https?:\/\/[^\s]+$/i.test(lanOverride)) {
+    fail("GASFLOW_LAN_FALLBACK deve ser uma URL http(s)");
+  }
+  version.lanFallbackBaseUrl = lanOverride.replace(/\/+$/, "");
+}
+
 const checkOnly = process.argv.includes("--check");
 const drift = [];
 

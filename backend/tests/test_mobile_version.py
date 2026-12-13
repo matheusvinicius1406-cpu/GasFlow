@@ -95,7 +95,10 @@ def test_payload_cobre_o_contrato_legado_e_o_de_integridade(client):
 
     assert INTEGRITY_FIELDS <= set(data), "campos de integridade ausentes"
 
-    assert data["download_url"].startswith("https://")
+    # Vazio = APK ainda não publicado; nunca uma URL que resultaria em 404.
+
+    if data["download_url"]:
+        assert data["download_url"].startswith("https://")
 
     assert data["apk_size_bytes"] is None or data["apk_size_bytes"] > 0
 
