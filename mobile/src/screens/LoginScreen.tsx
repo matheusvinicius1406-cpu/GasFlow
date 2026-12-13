@@ -272,7 +272,7 @@ const styles = StyleSheet.create({
     left: -90,
     width: 300,
     height: 300,
-    backgroundColor: "rgba(249, 115, 22, 0.12)",
+    backgroundColor: "rgba(255, 107, 0, 0.12)",
   },
   glowBottom: {
     bottom: -160,
@@ -298,7 +298,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.xxl,
     backgroundColor: glass.surface,
     borderWidth: 1,
-    borderColor: "rgba(249, 115, 22, 0.35)",
+    borderColor: "rgba(255, 107, 0, 0.35)",
     alignItems: "center",
     justifyContent: "center",
     marginBottom: spacing.md,
@@ -310,7 +310,7 @@ const styles = StyleSheet.create({
     letterSpacing: -0.8,
   },
   proRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: spacing.xs },
-  proLine: { width: 22, height: StyleSheet.hairlineWidth, backgroundColor: "rgba(249,115,22,0.6)" },
+  proLine: { width: 22, height: StyleSheet.hairlineWidth, backgroundColor: "rgba(255, 107, 0,0.6)" },
   proText: { color: colors.brand, fontSize: typography.micro, fontWeight: "800", letterSpacing: 2.4 },
   tagline: {
     color: colors.mutedForeground,

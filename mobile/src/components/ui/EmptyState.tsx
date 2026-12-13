@@ -8,7 +8,7 @@
 import React, { type ReactNode } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
-import { colors, glass, radius, spacing, typography } from "../../theme";
+import { colors, fonts, glass, radius, spacing, typography } from "../../theme";
 import Glyph, { type GlyphName } from "./Glyph";
 
 interface Props {
@@ -60,6 +60,7 @@ const styles = StyleSheet.create({
   },
   glyph: { fontSize: 26 },
   title: {
+    fontFamily: fonts.display,
     color: colors.foreground,
     fontSize: typography.h3,
     fontWeight: "700",

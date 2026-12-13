@@ -271,7 +271,7 @@ const styles = StyleSheet.create({
     height: 58,
     borderRadius: radius.full,
     borderWidth: 1,
-    borderColor: "rgba(249, 115, 22, 0.4)",
+    borderColor: "rgba(255, 107, 0, 0.4)",
     backgroundColor: colors.brandSoft,
     alignItems: "center",
     justifyContent: "center",

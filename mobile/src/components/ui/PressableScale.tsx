@@ -11,12 +11,13 @@ import React, { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AccessibilityInfo,
   Animated,
+  Easing,
   Pressable,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
 
-import { motion } from "../../theme";
+import { easing, motion } from "../../theme";
 
 let reduceMotionCache: boolean | null = null;
 
@@ -86,7 +87,8 @@ export default function PressableScale({
     if (reduce) return;
     Animated.timing(scale, {
       toValue: to,
-      duration: motion.fast,
+      duration: motion.press,
+      easing: Easing.bezier(easing[0], easing[1], easing[2], easing[3]),
       useNativeDriver: true,
     }).start();
   };

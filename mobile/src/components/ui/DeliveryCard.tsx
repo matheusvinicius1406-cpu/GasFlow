@@ -9,7 +9,7 @@
 import React from "react";
 import { StyleSheet, Text, View } from "react-native";
 
-import { colors, radius, spacing, typography } from "../../theme";
+import { colors, fonts, radius, spacing, typography } from "../../theme";
 import Button from "./Button";
 import Glyph from "./Glyph";
 import PressableScale from "./PressableScale";
@@ -124,7 +124,7 @@ const styles = StyleSheet.create({
     padding: spacing.lg,
   },
   cardCompact: { padding: spacing.md },
-  highlighted: { borderColor: "rgba(249, 115, 22, 0.42)", backgroundColor: "rgba(249, 115, 22, 0.07)" },
+  highlighted: { borderColor: "rgba(255, 107, 0, 0.42)", backgroundColor: "rgba(255, 107, 0, 0.07)" },
   row: { flexDirection: "row", alignItems: "center", gap: spacing.md },
   index: {
     width: 34,
@@ -138,7 +138,7 @@ const styles = StyleSheet.create({
   },
   indexText: { color: colors.foreground, fontSize: typography.label, fontWeight: "800" },
   body: { flex: 1, gap: 4 },
-  name: { color: colors.foreground, fontSize: typography.body, fontWeight: "700" },
+  name: { fontFamily: fonts.display, color: colors.foreground, fontSize: typography.body, fontWeight: "700" },
   addressRow: { flexDirection: "row", alignItems: "flex-start", gap: 6 },
   address: { flex: 1, color: colors.mutedForeground, fontSize: typography.bodySm, lineHeight: 19 },
   statusRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: 2 },
@@ -148,13 +148,13 @@ const styles = StyleSheet.create({
     gap: 5,
     borderRadius: radius.full,
     borderWidth: 1,
-    borderColor: "rgba(251, 191, 36, 0.38)",
-    backgroundColor: "rgba(251, 191, 36, 0.14)",
+    borderColor: "rgba(245, 181, 46, 0.38)",
+    backgroundColor: "rgba(245, 181, 46, 0.14)",
     paddingHorizontal: spacing.sm + 2,
     paddingVertical: 3,
   },
-  syncDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: "#fbbf24" },
-  syncText: { color: "#fbbf24", fontSize: typography.micro, fontWeight: "700" },
+  syncDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: "#F5B52E" },
+  syncText: { color: colors.gold, fontSize: typography.micro, fontWeight: "700" },
   actions: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.md },
   actionsStacked: { flexDirection: "column" },
   action: { flex: 1 },

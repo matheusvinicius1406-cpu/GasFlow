@@ -16,7 +16,7 @@
 import React from "react";
 import { ActivityIndicator, StyleSheet, Text, type StyleProp, type ViewStyle } from "react-native";
 
-import { colors, glass, layout, radius, shadows, spacing, typography } from "../../theme";
+import { colors, fonts, glass, layout, radius, shadows, spacing, typography } from "../../theme";
 import PressableScale from "./PressableScale";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "success" | "glass";
@@ -40,7 +40,7 @@ const TONE: Record<
   { fg: string; bg: string; pressed: string; border: string; glow?: string }
 > = {
   primary: {
-    fg: "#1a0d02",
+    fg: "#140A00",
     bg: colors.brand,
     pressed: colors.brandHover,
     border: "rgba(255, 255, 255, 0.18)",
@@ -152,9 +152,10 @@ const styles = StyleSheet.create({
   hug: { alignSelf: "flex-start" },
   inactive: { opacity: 0.5 },
   label: {
+    fontFamily: fonts.display,
     fontSize: typography.body,
-    fontWeight: "800",
-    letterSpacing: 0.2,
+    fontWeight: "700",
+    letterSpacing: 0.1,
   },
-  labelSm: { fontSize: typography.bodySm, fontWeight: "700" },
+  labelSm: { fontFamily: fonts.display, fontSize: typography.bodySm, fontWeight: "700" },
 });

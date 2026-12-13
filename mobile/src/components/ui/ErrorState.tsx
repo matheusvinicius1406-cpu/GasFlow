@@ -9,7 +9,7 @@
 import React from "react";
 import { StyleSheet, Text, View } from "react-native";
 
-import { colors, glass, radius, spacing, typography } from "../../theme";
+import { colors, fonts, glass, radius, spacing, typography } from "../../theme";
 import Button from "./Button";
 import Glyph from "./Glyph";
 
@@ -64,7 +64,13 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     marginBottom: spacing.xs,
   },
-  title: { color: colors.foreground, fontSize: typography.h3, fontWeight: "700", textAlign: "center" },
+  title: {
+    fontFamily: fonts.display,
+    color: colors.foreground,
+    fontSize: typography.h3,
+    fontWeight: "700",
+    textAlign: "center",
+  },
   message: {
     color: colors.mutedForeground,
     fontSize: typography.bodySm,
