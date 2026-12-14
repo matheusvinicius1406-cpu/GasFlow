@@ -16,6 +16,8 @@
 
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 # O script é instalado em /usr/local/sbin, então a raiz do repositório vem de
 # `GASFLOW_REPO_ROOT` (definido em `gasflow-lab-stack.service`). Rodando de
 # dentro do repositório, ela é deduzida — útil para executar à mão.
@@ -75,6 +77,34 @@ done
 if ! docker info >/dev/null 2>&1; then
   log "ERRO: Docker daemon indisponível"
   exit 4
+fi
+
+# 2.5 IPv4 atual da LAN (DHCP/troca de Wi-Fi/reinício podem mudar o endereço).
+# O `.env.lab` é atualizado antes do compose, então o bind da porta e o
+# documento de descoberta saem sempre com o IP do momento. Se a detecção
+# falhar, mantém o valor anterior e segue: melhor um IP possivelmente velho
+# do que nenhuma stack.
+# Os helpers têm nome do repositório e nome instalado (/usr/local/sbin/gasflow-*).
+resolve_helper() {
+  local name="$1" found
+  for found in "$SCRIPT_DIR/$name" "/usr/local/sbin/gasflow-${name%.sh}.sh"; do
+    [[ -f "$found" ]] && { printf '%s\n' "$found"; return 0; }
+  done
+  return 1
+}
+DETECT_SCRIPT="$(resolve_helper detect-lan-ip.sh || true)"
+UPDATE_SCRIPT="$(resolve_helper update-lan-config.sh || true)"
+if [[ -n "$DETECT_SCRIPT" && -n "$UPDATE_SCRIPT" ]]; then
+  if detected="$("$DETECT_SCRIPT" --explain 2>/dev/null)" && [[ -n "$detected" ]]; then
+    IFS=$'\t' read -r lan_ip lan_iface lan_desc lan_source <<<"$detected"
+    if "$UPDATE_SCRIPT" --env-file "$ENV_FILE" --ip "$lan_ip" --port "${GASFLOW_LAN_PORT:-8090}" >/dev/null 2>&1; then
+      log "IPv4 da LAN: $lan_ip ($lan_iface, $lan_source)"
+    else
+      log "AVISO: não consegui atualizar o IP $lan_ip no .env.lab; sigo com o valor atual"
+    fi
+  else
+    log "AVISO: detecção de IPv4 falhou; sigo com o valor atual do .env.lab"
+  fi
 fi
 
 # 3. Sobe a pilha inteira e espera os healthchecks.

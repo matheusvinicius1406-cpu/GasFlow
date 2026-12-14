@@ -67,7 +67,12 @@ services:
     # são somadas no merge. !override substitui a lista inteira (Compose
     # >= 2.24.4); o bind literal não pode ser aberto por FRONTEND_PORT herdada.
     ports: !override
-      - "127.0.0.1:8088:80"
+      # Sem host_ip explícito: no Docker Desktop com WSL em networkingMode
+      # mirrored, o bind em 127.0.0.1 fica só dentro da VM e não responde em
+      # 127.0.0.1 no Windows. Publicar em 0.0.0.0 restaura o smoke local; o
+      # firewall do Windows (nenhuma regra para 8088) mantém a porta fechada
+      # para a LAN.
+      - "8088:80"
     restart: "no"
 
   whatsapp:

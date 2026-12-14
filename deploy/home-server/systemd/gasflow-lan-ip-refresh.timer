@@ -1,0 +1,13 @@
+[Unit]
+Description=GasFlow Home Server - confere o IPv4 da LAN a cada 2 minutos
+
+[Timer]
+# Depois do boot (a stack já subiu) e a cada 2 min depois disso.
+# O script sai em segundos quando o IP não mudou.
+OnBootSec=2min
+OnUnitActiveSec=2min
+AccuracySec=30s
+Unit=gasflow-lan-ip-refresh.service
+
+[Install]
+WantedBy=timers.target

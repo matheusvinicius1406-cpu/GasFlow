@@ -1,0 +1,15 @@
+[Unit]
+Description=GasFlow Home Server - reaplica o IPv4 atual da LAN na descoberta
+Documentation=file:///opt/gasflow/deploy/home-server/README.md
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# Caminho ASCII na distro (symlink /opt/gasflow -> repositorio no /mnt/c).
+Environment="GASFLOW_REPO_ROOT=/opt/gasflow"
+ExecStart=/usr/local/sbin/gasflow-refresh-lan-ip.sh
+# Recriar backend + caddy leva menos de 2 min; o limite cobre disco lento.
+TimeoutStartSec=360
+Nice=10

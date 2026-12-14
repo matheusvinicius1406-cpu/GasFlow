@@ -40,8 +40,14 @@ services:
     ports:
       # O documento /.well-known anuncia `http://<ip>:8090` (porta padrão do
       # app do entregador). Sem esta publicação o endpoint anunciado não
-      # respondia. Bind só no IPv4 privado do servidor, nunca em 0.0.0.0.
-      - "${GASFLOW_LAN_IP:?Defina GASFLOW_LAN_IP no --env-file}:${GASFLOW_LAN_PORT:-8090}:8000"
+      # respondia.
+      #
+      # Sem IP de host de propósito: com WSL2 em `networkingMode=mirrored`
+      # o Docker Desktop NÃO consegue publicar em um IP específico (o bind
+      # fica sem listener no Windows). A restrição de rede é feita pelo
+      # firewall do Windows (perfil Private, sub-rede local) — ver
+      # deploy/home-server/lan-access.ps1.
+      - "${GASFLOW_LAN_PORT:-8090}:8000"
     environment:
       # O host não é visível de dentro do container: os endpoints LAN vêm
       # daqui, senão o discovery anunciaria o IP do bridge do Docker.
@@ -96,12 +102,10 @@ services:
       # não-root. File capabilities não servem aqui: o NNP as anula.
       - net.ipv4.ip_unprivileged_port_start=0
     ports:
-      # $GASFLOW_LAN_IP é o IPv4 privado do servidor (ex.: 192.168.0.211).
-      # Bind explícito: nada escuta em 0.0.0.0 e a regra de firewall
-      # fica restrita à sub-rede local.
-      - "${GASFLOW_LAN_IP:?Defina GASFLOW_LAN_IP no --env-file}:${GASFLOW_HTTPS_PORT:-443}:443"
-      # Loopback para validação local (mesma porta, host diferente).
-      - "127.0.0.1:${GASFLOW_HTTPS_PORT:-443}:443"
+      # Mesma razão do backend: sem IP de host. O Docker Desktop em WSL
+      # mirrored não publica em IP específico. Quem filtra o acesso é o
+      # firewall do Windows (Private + sub-rede local).
+      - "${GASFLOW_HTTPS_PORT:-443}:443"
     environment:
       # Lido pelo Caddyfile como nome do site (SAN do certificado).
       GASFLOW_LAN_IP: ${GASFLOW_LAN_IP:?Defina GASFLOW_LAN_IP no --env-file}
