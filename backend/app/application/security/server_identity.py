@@ -188,8 +188,21 @@ def _is_virtual(raw: str) -> bool:
 def _private_ipv4_addresses() -> List[str]:
     found: List[str] = []
     primary = _primary_outbound_ip()
-    if primary and not _is_virtual(primary):
-        found.append(primary)
+    if primary:
+        try:
+            primary_addr = ipaddress.ip_address(primary)
+        except ValueError:
+            primary_addr = None
+        # A interface da rota default é a rede de verdade, mesmo dentro de uma
+        # faixa que também abriga adaptadores virtuais (172.16/12 tem redes
+        # privadas legítimas). Só loopback/link-local ficam de fora aqui.
+        if (
+            primary_addr is not None
+            and primary_addr.is_private
+            and not primary_addr.is_loopback
+            and not primary_addr.is_link_local
+        ):
+            found.append(primary)
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
             raw = info[4][0]
