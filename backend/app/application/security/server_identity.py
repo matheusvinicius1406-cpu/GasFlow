@@ -185,8 +185,20 @@ def _is_virtual(raw: str) -> bool:
     return any(addr in net for net in _VIRTUAL_NETWORKS)
 
 
+def _inside_container() -> bool:
+    """Dentro de container o IPv4 local é o bridge do Docker, nunca a LAN do depósito."""
+    if os.getenv("GASFLOW_IN_CONTAINER", "").strip().lower() in {"1", "true", "yes"}:
+        return True
+    return os.path.exists("/.dockerenv")
+
+
 def _private_ipv4_addresses() -> List[str]:
     found: List[str] = []
+    if _inside_container():
+        # O app do entregador não alcança 172.x do bridge: quem sabe a LAN do
+        # host é o operador, via GASFLOW_LAN_ENDPOINTS. Melhor anunciar nada
+        # do que anunciar um IP inalcançável.
+        return found
     primary = _primary_outbound_ip()
     if primary:
         try:

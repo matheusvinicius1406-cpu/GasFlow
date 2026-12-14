@@ -37,6 +37,15 @@ services:
 
   backend:
     restart: unless-stopped
+    ports:
+      # O documento /.well-known anuncia `http://<ip>:8090` (porta padrão do
+      # app do entregador). Sem esta publicação o endpoint anunciado não
+      # respondia. Bind só no IPv4 privado do servidor, nunca em 0.0.0.0.
+      - "${GASFLOW_LAN_IP:?Defina GASFLOW_LAN_IP no --env-file}:${GASFLOW_LAN_PORT:-8090}:8000"
+    environment:
+      # O host não é visível de dentro do container: os endpoints LAN vêm
+      # daqui, senão o discovery anunciaria o IP do bridge do Docker.
+      GASFLOW_LAN_ENDPOINTS: ${GASFLOW_LAN_ENDPOINTS:-http://${GASFLOW_LAN_IP:?Defina GASFLOW_LAN_IP no --env-file}:${GASFLOW_LAN_PORT:-8090}}
 
   postgres:
     restart: unless-stopped

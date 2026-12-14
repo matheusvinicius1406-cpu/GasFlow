@@ -76,15 +76,25 @@ def test_deteccao_descarta_adaptadores_virtuais():
 
 def test_interface_principal_dentro_de_172_entra_nos_endpoints(monkeypatch):
     """172.16/12 tem redes privadas legítimas: a rota default manda."""
+    monkeypatch.delenv("GASFLOW_IN_CONTAINER", raising=False)
+    monkeypatch.setattr(server_identity, "_inside_container", lambda: False)
     monkeypatch.setattr(server_identity, "_primary_outbound_ip", lambda: "172.20.10.5")
     monkeypatch.setattr(server_identity.socket, "getaddrinfo", lambda *a, **k: [])
     assert server_identity._private_ipv4_addresses() == ["172.20.10.5"]
 
 
 def test_interface_principal_loopback_nao_vira_endpoint(monkeypatch):
+    monkeypatch.setattr(server_identity, "_inside_container", lambda: False)
     monkeypatch.setattr(server_identity, "_primary_outbound_ip", lambda: "127.0.0.1")
     monkeypatch.setattr(server_identity.socket, "getaddrinfo", lambda *a, **k: [])
     assert server_identity._private_ipv4_addresses() == []
+
+
+def test_dentro_de_container_nao_anuncia_ip_do_bridge(identity_dir, monkeypatch):
+    """Dentro do container o IPv4 local é o bridge: nada é anunciado."""
+    monkeypatch.setenv("GASFLOW_IN_CONTAINER", "true")
+    monkeypatch.setattr(server_identity, "_primary_outbound_ip", lambda: "172.21.0.5")
+    assert server_identity.lan_endpoints() == []
 
 
 def test_public_endpoint_usa_ambiente(identity_dir, monkeypatch):
