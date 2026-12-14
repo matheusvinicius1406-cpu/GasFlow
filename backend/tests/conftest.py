@@ -115,7 +115,6 @@ def _build_isolated_engine():
     """
     from sqlalchemy import create_engine, event  # noqa: F401 — event usado abaixo
 
-
     # The throwaway DB goes on tmpfs when available. Reason: this host's disk
     # (VHDX on a 5400 rpm HDD) answers a single fdatasync in ~1.3 s, and SQLite
     # fsyncs on every commit. On disk the suite spends minutes in
@@ -194,10 +193,17 @@ def setup_and_cleanup_db():
     # If someone rebinds the engine to a non-isolated database, fail loudly
     # instead of touching live customer data.
     bound_url = str(engine.url)
-    if not bound_url.startswith("sqlite:") or ISOLATED_DB_PATH not in bound_url:
+    # SQLAlchemy percent-encodes Windows paths in the URL (``C%3A%5C...``),
+    # so compare the decoded database path instead of the rendered URL.
+    # The safety rail is unchanged: a non-SQLite engine or a different file
+    # still aborts the suite.
+    bound_db = engine.url.database or ""
+    same_isolated_db = os.path.normcase(os.path.abspath(bound_db)) == os.path.normcase(
+        os.path.abspath(ISOLATED_DB_PATH)
+    )
+    if not bound_url.startswith("sqlite:") or not same_isolated_db:
         raise RuntimeError(
-            "Refusing to run tests: database engine is not the isolated "
-            f"SQLite test DB (got {bound_url!r})"
+            f"Refusing to run tests: database engine is not the isolated SQLite test DB (got {bound_url!r})"
         )
 
     Base.metadata.create_all(bind=engine)
