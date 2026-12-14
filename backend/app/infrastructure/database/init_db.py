@@ -840,6 +840,91 @@ def _bootstrap_schema() -> None:
     Base.metadata.create_all(bind=engine)
 
 
+def _esperar_banco(
+    budget_seconds: float | None = None,
+    connect=None,
+    sleep=None,
+    clock=None,
+) -> bool:
+    """Espera o PostgreSQL terminar a subida antes de abrir o schema.
+
+    Um Postgres desligado de forma suja faz crash recovery/file sync lento (aqui
+    passou de 5 min) e responde `FATAL: the database system is starting up`.
+    Como `init_db()` roda no import de `app.main`, o processo morria e o Docker
+    reiniciava o container em ciclo — exatamente o que a política de healthcheck
+    quer evitar. Aqui a espera é limitada (DB_BOOT_WAIT_SECONDS, padrão 180 s) e
+    só para erros transitórios; depois disso o boot segue falhando como antes.
+
+    Retorna True quando a conexão passou (ou quando não há espera a fazer).
+    """
+    import logging
+    import os
+    import time
+
+    if budget_seconds is None:
+        try:
+            budget_seconds = float(os.getenv("DB_BOOT_WAIT_SECONDS", "180"))
+        except ValueError:
+            budget_seconds = 180.0
+    if budget_seconds <= 0:
+        return True
+
+    connect = connect or _probe_database
+    sleep = sleep or time.sleep
+    clock = clock or time.monotonic
+    deadline = clock() + budget_seconds
+    delay = 1.0
+    attempts = 0
+    while True:
+        attempts += 1
+        try:
+            connect()
+            if attempts > 1:
+                logging.getLogger("gasflow.init_db").warning(
+                    "init_db.database_ready_after_wait", extra={"attempts": attempts}
+                )
+            return True
+        except Exception as exc:  # noqa: BLE001 — reergue o que não for transitório
+            if not _erro_transitorio_de_banco(exc):
+                raise
+            if clock() >= deadline:
+                logging.getLogger("gasflow.init_db").error(
+                    "init_db.database_unavailable",
+                    extra={"attempts": attempts, "budget_seconds": budget_seconds},
+                )
+                raise
+            sleep(min(delay, max(0.0, deadline - clock())))
+            delay = min(delay * 2, 10.0)
+
+
+def _probe_database() -> None:
+    from sqlalchemy import text
+
+    with engine.connect() as conn:
+        conn.execute(text("SELECT 1"))
+
+
+def _erro_transitorio_de_banco(exc: BaseException) -> bool:
+    """Erro que só significa "o banco ainda está subindo" (vale a espera)."""
+    from sqlalchemy.exc import DBAPIError, OperationalError
+
+    if isinstance(exc, OperationalError):
+        detail = str(getattr(exc, "orig", exc)).lower()
+        marcadores = (
+            "starting up",
+            "starting",
+            "does not exist yet",
+            "could not connect",
+            "connection refused",
+            "timeout expired",
+            "no route to host",
+            "server closed the connection",
+        )
+        return any(m in detail for m in marcadores)
+    # Alguns drivers embrulham o "starting up" em DBAPIError direto.
+    return isinstance(exc, DBAPIError) and "starting up" in str(exc).lower()
+
+
 def init_db():
     """Boot do schema + cadeia de migrações leves, selecionando o dialeto real.
 
@@ -857,6 +942,7 @@ def init_db():
     """
     import logging
 
+    _esperar_banco()
     _bootstrap_schema()
     # Credenciais de serviço (print/relay): roda em QUALQUER dialeto — é
     # seed de identidade, não migração de schema.
