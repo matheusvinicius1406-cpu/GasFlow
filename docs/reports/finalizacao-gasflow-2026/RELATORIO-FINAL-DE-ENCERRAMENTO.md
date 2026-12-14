@@ -374,3 +374,153 @@ Push normal (sem force) feito nesta janela.
    nenhum valor foi lido desta máquina.
 5. **WhatsApp** — parear por QR com o aparelho do responsável, fora do horário
    de atendimento.
+
+---
+
+# 17. Retomada e homologação física — 2026-12-14 (16:16–17:20)
+
+Esta seção registra a janela de retomada a partir de `main` `257b5e9` e
+**substitui** os itens 12, 15 (linhas de Mobile, LAN e Frontend) e 16.3 desta
+mesma página. Nada abaixo é presumido: cada linha tem log, arquivo ou saída de
+comando em `docs/reports/gasflow-host-android-2026-12-11/exec-20261214-retomada/`.
+
+## 17.1 Build release (Windows, JDK 17)
+
+```
+JAVA_HOME=C:\Program Files\Eclipse Adoptium\jdk-17.0.19.10-hotspot
+gradlew.bat assembleRelease --console=plain --max-workers=2
+```
+
+- Resultado: `BUILD SUCCESSFUL in 6m 55s`, 324 tasks (23 executadas).
+- Log completo: `exec-20261214-retomada/11-build-log.txt`.
+- O build anterior (`build-20261214.log`) falhou por timeout do autolinking
+  (`npx @react-native-community/cli config`); o cache do npx foi aquecido e o
+  build seguinte passou.
+
+## 17.2 APK validado
+
+| Campo | Valor |
+|---|---|
+| Pacote | `com.gasflowdriver` |
+| versionName / versionCode | `1.2.5` / `8` |
+| minSdk / targetSdk | `24` / `34` |
+| Tamanho | `53.465.175` bytes |
+| Timestamp | `2026-12-14T17:05:59` |
+| SHA-256 do APK | `2B67214BFAAECFD4916212EC84B949CFE80C727AE4563CB1C09B18774EF9DF36` |
+| Assinatura | V2 verificada; V1 e V3 ausentes (minSdk 24 dispensa V1) |
+| Certificado | `CN=GasFlow Driver, O=GasFlow, C=BR` |
+| SHA-256 do certificado | `4710073cb7b4ed72229d0705a49272ca78c3f90a984ad761e5e801bf0b6bd70c` |
+| Certificado × keystore | **confere** com `mobile/android/app/gasflow-release.keystore` (keytool `SHA256: 47:10:07:...:D7:0C`) |
+| zipalign | `-c 4` exit 0 |
+
+Evidências: `01-apk-validation.txt` e `exec-20261214-1616/18-apk-verificacao.txt`.
+Cópia do artefato em `exec-20261214-retomada/GasFlowDriver-1.2.5-vc8-20261214.apk`
+(ignorada pelo git por `docs/reports/**/*.apk`; o APK anterior não foi apagado).
+
+## 17.3 APK de laboratório × código-fonte
+
+O APK instalado no aparelho foi gerado com
+`GASFLOW_LAN_FALLBACK=http://192.168.0.218:18090` **em tempo de build**, para
+testar a LAN enquanto o perfil do Windows está em `Public`. O bundle embutido
+contém esse endereço (`unzip -p ... assets/index.android.bundle | grep`), e a
+tela do app mostra `Depósito (LAN) 192.168.0.218:18090`.
+
+Isso é artefato de bancada, não código: `mobile/src/generated/version.ts` foi
+restaurado para `lanFallbackBaseUrl: ""` e `npm run version:check` voltou a
+`1.2.5 (8) sincronizado` (exit 0). **Nenhum IP foi gravado no repositório.**
+
+## 17.4 Instalação e execução no Samsung S10
+
+```
+adb devices        → RX8M90CBTXK  device  SM_G973F
+adb install -r     → Success
+dumpsys package    → versionCode=8 versionName=1.2.5
+                     lastUpdateTime=2026-12-14 17:10:27
+monkey -p com.gasflowdriver → pid 24186
+mResumedActivity   → com.gasflowdriver/.MainActivity
+```
+
+- Logcat sem `FATAL EXCEPTION`, sem `Unable to load script` e sem erro de
+  React Native na inicialização.
+- Captura da tela: `exec-20261214-retomada/12-device-after-install.png`
+  (login visível, rodapé `v1.2.5`).
+- A sessão LAN chegou ao servidor: o log do bridge registra o S10
+  (`192.168.0.221`) com requisições e respostas (`up=1421 down=10420`).
+
+### Ciclo físico executado no S10 (17:15–17:19, APK de bancada com fallback 18090)
+
+As capturas e logs em `exec-20261214-1616/` comprovam o ciclo completo no
+aparelho com o usuário de laboratório `lab_entregador` (tenant
+`gasflow_home_server_lab`):
+
+| Etapa | Evidência |
+|---|---|
+| Login e lista de entregas | `19-s10-entregas-lista.png` (5 entregas), `/driver/me` e `/driver/deliveries` 200 |
+| Timeline e detalhe da entrega 000004 | `19-s10-pending-timeline.png`, `19-s10-assigned-detalhe.png` |
+| Início do trajeto | `19-s10-enroute.png`; `POST .../87efe97e.../start` → 200 às 20:17:09Z |
+| Chegada ao destino | `19-s10-arrived.png`; `POST .../arrive` → 200 às 20:17:32Z |
+| Conclusão | `19-s10-delivered.png`; `POST .../complete` → 200 às 20:17:56Z |
+| Pós-condição no Postgres | entrega `000004` `DELIVERED` v5, `proof=MANUAL_CONFIRMATION`; estoque `95/5`; movimento `9` `DELIVERY` — `lab-cycle.txt` |
+| Idempotência | replay de `start`/`complete` → 200 `idempotent_replay:true`; novo evento em `DELIVERED` → 400 `INVALID_STATE` — `21-idempotencia.txt` |
+
+O snapshot `lab-before.txt` (17:06) mostrava `000004 ASSIGNED v2`; o ciclo a
+levou a `DELIVERED v5`, como registrado em `lab-cycle.txt`. A mudança é a
+fixture de homologação esperada, não corrupção de dado.
+Nenhuma mensagem real de WhatsApp foi enviada (`WA_BROADCAST_ENABLED=false`).
+O teste offline iniciou com snapshot em `lab-offline-before.txt` (17:21); o
+resultado final desse teste não estava presente quando este relatório foi
+fechado.
+
+## 17.5 Rede, containers e firewall
+
+- Descoberta dinâmica: `detect-lan-ip.ps1` → `192.168.0.218 Wi-Fi
+  Intel(R) Wireless-AC 9462 Dhcp`; `refresh-lan-ip.ps1 -DryRun` → `mudou: False`.
+- Tarefa agendada `GasFlow LAN IP`: `LastTaskResult=0`, execução a cada 2 min,
+  última `17:11:10`.
+- `deploy/home-server/.env.lab`: `GASFLOW_LAN_IP=192.168.0.218`,
+  `GASFLOW_LAN_ENDPOINTS=http://192.168.0.218:8090` (arquivo gitignored).
+- Containers (Docker Desktop, projeto `gasflow-hs-lab`): 6/6 `healthy`
+  (caddy, backend, postgres, frontend, whatsapp, redis). Stack WSL parada.
+- Endpoints: `8090/health` 200, `8090/ready` 200 (database/redis/whatsapp),
+  `/.well-known/gasflow-server.json` 200 (`server_id 2b127ee8-...`,
+  fingerprint `sha256:278eea58...`), `8088` 200, `https://…:443` 200.
+- Correções desta janela:
+  - `docker-compose.homeserver.lan.yml`: publicação de 8090/443 sem IP de host
+    (Docker Desktop + WSL mirrored não cria listener em IP específico); o
+    filtro passa a ser o firewall do Windows.
+  - `docker-compose.homeserver.lab.yml`: frontend de `127.0.0.1:8088` para
+    `8088:80`, que era inalcançável no host; responde 200.
+- Firewall criado (somente): `GasFlow Home Server LAN (8090)` e `(443)` —
+  TCP, Inbound, Allow, perfil **Private**, `RemoteAddress=LocalSubnet`.
+- Pendências de firewall herdadas, **não alteradas**: `GasFlow Homolog 8089`
+  (Any/Any, Allow) e `GasFlow Lab 8090` (Any, `192.168.0.0/24`), além da regra
+  `Node.js JavaScript Runtime` (TCP Any, perfil **Public**, Allow — criada pelo
+  prompt do Windows e responsável por deixar o bridge de bancada alcançável).
+  Recomendação: removê-la e manter apenas as duas regras restritas.
+- Perfil da rede Wi-Fi continua **Public**; 8090 direto do celular segue
+  bloqueado. Só o usuário deve alternar para Private.
+
+## 17.6 Testes executados nesta janela
+
+| Suíte | Comando | Resultado |
+|---|---|---|
+| IA / backend (venv CI) | `pytest tests/test_ai*.py ... -m "not slow and not live"` | **211 passed**, 2 warnings, exit 0 (`02-ai-tests.txt`) |
+| Mobile | `npm test` (janela anterior preservada) | **313/313**, typecheck OK (`03-mobile-tests.txt`) |
+| Descoberta/rede (bash) | `deploy/home-server/tests/test-lan-ip-detection.sh` | **21 passed, 0 failed** (`10-lan-tests.txt`) |
+| Sintaxe | `bash -n` em 6 scripts; parser PowerShell em 4 scripts | tudo exit 0 / 0 erros |
+
+Nenhuma chave de IA foi impressa ou usada; chamadas pagas não ocorreram.
+
+## 17.7 Zrok (ainda ausente)
+
+`where.exe zrok` não encontra o CLI, `%USERPROFILE%\.zrok` não existe, não há
+container `zrok`/`cloudflared`, tarefa agendada ou pacote `winget`. O discovery
+anuncia `https://gasflow-server.shares.zrok.io`, mas sem agente/token local o
+acesso externo não pode ser validado. Ação do usuário: instalar o CLI,
+`zrok enable <token>` e publicar o share reservado apontando para o Caddy.
+
+## 17.8 WhatsApp
+
+Gateway `healthy`; `WA_BROADCAST_ENABLED=false`; as duas contas
+(`primary`, `secondary`) seguem `disconnected`, sem QR pendente. Nenhuma
+mensagem real foi enviada e nenhum pareamento foi tentado.

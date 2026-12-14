@@ -1,0 +1,15 @@
+﻿== LOG ==
+257b5e9 2026-12-14 docs: record the recovered Home Server, the discovery fixes and the remaining user actions
+10a9379 2026-12-14 fix(home-server): let Caddy start as non-root with cap_drop ALL (file capability on the binary)
+2e2911b 2026-12-14 fix(home-server): publish the backend on the LAN port the discovery announces and never announce the Docker bridge IP
+a1b4f52 2026-12-14 fix(server): install cryptography for the discovery identity and accept a legitimate 172.x primary interface
+21ec6d0 2026-12-14 docs: fill the final hash and commit URLs in the closing report
+f7b9f22 2026-12-14 docs: record the final GasFlow closing report with the evidence from this window
+== ARQUIVOS MOBILE NO HEAD ==
+7030db5 merge: integrate mobile HUD branch (d386281, cafb448)
+3dfdd5c fix(mobile): keep delivery actions honest and render the pending timeline
+== DIFFSTAT DOS MODIFICADOS ==
+ deploy/home-server/install-lab-stack-unit.sh | 30 ++++++++++++++++++++++++----
+ deploy/home-server/start-lab-stack.sh        | 30 ++++++++++++++++++++++++++++
+ docker-compose.homeserver.lan.yml            | 20 +++++++++++--------
+ 3 files changed, 68 insertions(+), 12 deletions(-)

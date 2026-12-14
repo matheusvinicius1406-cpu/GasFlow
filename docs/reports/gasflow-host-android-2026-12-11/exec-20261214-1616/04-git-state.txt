@@ -1,0 +1,115 @@
+﻿== GIT ==
+main
+257b5e9 docs: record the recovered Home Server, the discovery fixes and the remaining user actions
+-- status --
+ M deploy/home-server/backup-external-d.sh
+ M deploy/home-server/backup-lab.sh
+ M deploy/home-server/backup-orchestrator.sh
+ M deploy/home-server/backup-ssd.sh
+ M deploy/home-server/check-scheduled-backup.sh
+ M deploy/home-server/cloudflare-preflight.sh
+ M deploy/home-server/gasflow-backup-key-export.sh
+ M deploy/home-server/install-lab-backup-timer.sh
+ M deploy/home-server/install-lab-stack-unit.sh
+ M deploy/home-server/keepalive-lab-stack.sh
+ M deploy/home-server/lib/backup-common.sh
+ M deploy/home-server/lib/external-disk.sh
+ M deploy/home-server/m2-17-caddy-nonroot-probe.sh
+ M deploy/home-server/m2-17-final-runtime.sh
+ M deploy/home-server/m2-17-grafana-diag.sh
+ M deploy/home-server/m2-17-run-all.sh
+ M deploy/home-server/m2-17-runtime-check.sh
+ M deploy/home-server/m2-19-verify-runtime.sh
+ M deploy/home-server/prepare-ssd-backup.sh
+ M deploy/home-server/restore-verify-lab.sh
+ M deploy/home-server/restore-verify-ssd-postgres.sh
+ M deploy/home-server/restore-verify-ssd-whatsapp.sh
+ M deploy/home-server/restore-verify-whatsapp.sh
+ M deploy/home-server/seal-tunnel-token.sh
+ M deploy/home-server/server-health.sh
+ M deploy/home-server/set-tunnel-token.sh
+ M deploy/home-server/start-lab-stack.sh
+ M deploy/home-server/stop-lab-stack.sh
+ M deploy/home-server/systemd/gasflow-backup-integrity.service
+ M deploy/home-server/systemd/gasflow-backup-integrity.timer
+ M deploy/home-server/systemd/gasflow-lab-backup.service
+ M deploy/home-server/systemd/gasflow-lab-backup.timer
+ M deploy/home-server/systemd/gasflow-lab-stack.service
+ M deploy/home-server/systemd/gasflow-whatsapp-retention.service
+ M deploy/home-server/systemd/gasflow-whatsapp-retention.timer
+ M deploy/home-server/test-tunnel-token-guards.sh
+ M deploy/home-server/tests/p09-negative-scenarios.sh
+ M deploy/home-server/tests/test-backup-p0.sh
+ M deploy/home-server/verify-backup-integrity.sh
+ M deploy/home-server/verify-static.sh
+ M deploy/home-server/whatsapp-keepalive.sh
+ M deploy/home-server/whatsapp-retention.sh
+ M docker-compose.homeserver.lan.yml
+?? .gitattributes
+?? deploy/home-server/detect-lan-ip.ps1
+?? deploy/home-server/detect-lan-ip.sh
+?? deploy/home-server/install-lan-ip-task.ps1
+?? deploy/home-server/lan-access.ps1
+?? deploy/home-server/refresh-lan-ip.ps1
+?? deploy/home-server/refresh-lan-ip.sh
+?? deploy/home-server/systemd/gasflow-lan-ip-refresh.service
+?? deploy/home-server/systemd/gasflow-lan-ip-refresh.timer
+?? deploy/home-server/tests/test-lan-ip-detection.sh
+?? deploy/home-server/update-lan-config.sh
+?? docs/reports/gasflow-host-android-2026-12-11/exec-20261214-1616/
+== UNTRACKED DIRS ==
+ M deploy/home-server/backup-external-d.sh
+ M deploy/home-server/backup-lab.sh
+ M deploy/home-server/backup-orchestrator.sh
+ M deploy/home-server/backup-ssd.sh
+ M deploy/home-server/check-scheduled-backup.sh
+ M deploy/home-server/cloudflare-preflight.sh
+ M deploy/home-server/gasflow-backup-key-export.sh
+ M deploy/home-server/install-lab-backup-timer.sh
+ M deploy/home-server/install-lab-stack-unit.sh
+ M deploy/home-server/keepalive-lab-stack.sh
+ M deploy/home-server/lib/backup-common.sh
+ M deploy/home-server/lib/external-disk.sh
+ M deploy/home-server/m2-17-caddy-nonroot-probe.sh
+ M deploy/home-server/m2-17-final-runtime.sh
+ M deploy/home-server/m2-17-grafana-diag.sh
+ M deploy/home-server/m2-17-run-all.sh
+ M deploy/home-server/m2-17-runtime-check.sh
+ M deploy/home-server/m2-19-verify-runtime.sh
+ M deploy/home-server/prepare-ssd-backup.sh
+ M deploy/home-server/restore-verify-lab.sh
+ M deploy/home-server/restore-verify-ssd-postgres.sh
+ M deploy/home-server/restore-verify-ssd-whatsapp.sh
+ M deploy/home-server/restore-verify-whatsapp.sh
+ M deploy/home-server/seal-tunnel-token.sh
+ M deploy/home-server/server-health.sh
+ M deploy/home-server/set-tunnel-token.sh
+ M deploy/home-server/start-lab-stack.sh
+ M deploy/home-server/stop-lab-stack.sh
+ M deploy/home-server/systemd/gasflow-backup-integrity.service
+ M deploy/home-server/systemd/gasflow-backup-integrity.timer
+ M deploy/home-server/systemd/gasflow-lab-backup.service
+ M deploy/home-server/systemd/gasflow-lab-backup.timer
+ M deploy/home-server/systemd/gasflow-lab-stack.service
+ M deploy/home-server/systemd/gasflow-whatsapp-retention.service
+ M deploy/home-server/systemd/gasflow-whatsapp-retention.timer
+ M deploy/home-server/test-tunnel-token-guards.sh
+ M deploy/home-server/tests/p09-negative-scenarios.sh
+ M deploy/home-server/tests/test-backup-p0.sh
+ M deploy/home-server/verify-backup-integrity.sh
+ M deploy/home-server/verify-static.sh
+ M deploy/home-server/whatsapp-keepalive.sh
+ M deploy/home-server/whatsapp-retention.sh
+ M docker-compose.homeserver.lan.yml
+?? .gitattributes
+?? deploy/home-server/detect-lan-ip.ps1
+?? deploy/home-server/detect-lan-ip.sh
+?? deploy/home-server/install-lan-ip-task.ps1
+?? deploy/home-server/lan-access.ps1
+?? deploy/home-server/refresh-lan-ip.ps1
+?? deploy/home-server/refresh-lan-ip.sh
+?? deploy/home-server/systemd/gasflow-lan-ip-refresh.service
+?? deploy/home-server/systemd/gasflow-lan-ip-refresh.timer
+?? deploy/home-server/tests/test-lan-ip-detection.sh
+?? deploy/home-server/update-lan-config.sh
+?? docs/reports/gasflow-host-android-2026-12-11/exec-20261214-1616/

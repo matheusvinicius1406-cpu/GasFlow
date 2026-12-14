@@ -1,0 +1,17 @@
+﻿when=2026-12-14T17:08:09.1659146-03:00
+source=mobile\android\app\build\outputs\apk\release\app-release.apk
+copy=docs\reports\gasflow-host-android-2026-12-11\exec-20261214-retomada\GasFlowDriver-1.2.5-vc8-20261214.apk
+package=com.gasflowdriver
+versionName=1.2.5
+versionCode=8
+minSdk=24
+targetSdk=34
+sha256=2B67214BFAAECFD4916212EC84B949CFE80C727AE4563CB1C09B18774EF9DF36
+size=53465175
+timestamp=2026-12-14T17:05:59
+v2=true
+v3=false
+zipalign=OK
+cert_sha256=4710073cb7b4ed72229d0705a49272ca78c3f90a984ad761e5e801bf0b6bd70c
+cert_matches_keystore=true
+lab_fallback_embedded=192.168.0.218:18090 (build-time GASFLOW_LAN_FALLBACK, not committed)

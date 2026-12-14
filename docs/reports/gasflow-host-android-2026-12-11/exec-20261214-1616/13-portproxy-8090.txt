@@ -1,0 +1,14 @@
+﻿== IPHLPSVC ==
+Name      Status
+----      ------
+iphlpsvc Running
+== ADD PORTPROXY 8090 (reversivel) ==
+
+== SHOW ==
+Escuta em ipv4:             Conectar-se a ipv4:
+
+Endere├ºo        Porta       Endere├ºo        Porta
+--------------- ----------  --------------- ----------
+0.0.0.0         8090        127.0.0.1       8090
+== CURL LAN APOS ==
+http=000

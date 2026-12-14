@@ -1,0 +1,12 @@
+﻿== STOP twenty (CRM auxiliar, reversivel: docker start twenty-server-1 twenty-db-1 twenty-redis-1) ==
+twenty-server-1
+twenty-db-1
+twenty-redis-1
+FreeRAM_MB=1863
+== HS-LAB ==
+gasflow-hs-lab-caddy|Up 30 minutes (healthy)
+gasflow-hs-lab-backend|Up 30 minutes (healthy)
+gasflow-hs-lab-postgres|Up 2 hours (healthy)
+gasflow-hs-lab-frontend|Up 2 hours (healthy)
+gasflow-hs-lab-whatsapp|Up 5 hours (healthy)
+gasflow-hs-lab-redis|Up 5 hours (healthy)

@@ -1,0 +1,24 @@
+﻿Pager usage is off.
+== SNAPSHOT INICIAL ==
+ product_codigo | quantity_full | quantity_empty
+----------------+---------------+----------------
+ 000005         |            97 |              3
+(1 row)
+
+ driver_id | product_codigo | full_tanks_loaded | empty_tanks_returned
+-----------+----------------+-------------------+----------------------
+ 000001    | 000005         |                 0 |                    3
+(1 row)
+
+ max_movement_id | movements
+-----------------+-----------
+               8 |         8
+(1 row)
+
+             delivery_id              | order_id |  status   | version
+--------------------------------------+----------+-----------+---------
+ 7cbbec1a-11de-4de3-98ee-2bdeeeb13266 | 000001   | DELIVERED |       5
+ 1425fe7b-15d3-4755-b21b-b93f50a4f046 | 000002   | DELIVERED |       5
+ da7f4a8a-2c83-45d1-8524-9b68b4347b24 | 000003   | PENDING   |       1
+ 87efe97e-768f-4d7c-b6ce-a07e868016da | 000004   | ASSIGNED  |       2
+(4 rows)

@@ -1,0 +1,10 @@
+﻿Build: assembleRelease (Gradle 6m55s), log completo em 18-build-20261214d.log
+APK: C:\Users\mathe\OneDrive\Desktop\automação zap\GasFlow\mobile\android\app\build\outputs\apk\release\app-release.apk
+Tamanho: 53465175 bytes
+SHA-256: 2B67214BFAAECFD4916212EC84B949CFE80C727AE4563CB1C09B18774EF9DF36
+Package: com.gasflowdriver versionName=1.2.5 versionCode=8
+Assinatura: V2 CN=GasFlow Driver, O=GasFlow, C=BR; SHA-256 cert 4710073cb7b4ed72229d0705a49272ca78c3f90a984ad761e5e801bf0b6bd70c
+Bundle Hermes: assets/index.android.bundle 1.357.476 bytes
+Bundle contem lanFallback http://192.168.0.218:18090: True
+Bundle contem endpoint publico https://gasflow-server.shares.zrok.io: True
+Copia do APK: exec-20261214-1616/app-release-1.2.5-8-lan18090.apk

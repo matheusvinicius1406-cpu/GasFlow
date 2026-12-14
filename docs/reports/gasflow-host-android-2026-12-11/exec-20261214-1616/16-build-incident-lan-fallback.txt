@@ -1,0 +1,18 @@
+Incidente de build — 2026-12-14
+
+Contexto
+- Build `build-20261214c.log` iniciado 16:46:15 (PID 12940) com `GASFLOW_LAN_FALLBACK` apenas no `mobile/version.ts` gerado (env não exportada no processo do build).
+- Às 16:52:48 o arquivo `mobile/src/generated/version.ts` foi reescrito para `lanFallbackBaseUrl: ""` por processo não identificado (nenhum script do repo chama `version:sync` no build; OneDrive.Sync.Service/FileCoAuth foram parados às 16:51:55 como parte do alívio de RAM).
+- Verificação no bundle gerado (`createBundleReleaseJsAndAssets/index.android.bundle`) e no sourcemap: NENHUMA ocorrência de `192.168.0.218`/`18090` como URL; `lanFallbackBaseUrl` vazio. O APK em produção seria inútil na LAN (zrok público retorna 502).
+
+Ação corretiva
+1. Build interrompido (taskkill /PID 12940 /T /F).
+2. `GASFLOW_LAN_FALLBACK=http://192.168.0.218:18090 node scripts/sync-version.mjs` reexecutado às 16:59:53.
+3. `version.ts` marcado como ReadOnly para impedir reescrita silenciosa durante o build.
+4. Build reiniciado em 17:00 (PID 8004, log `build-20261214d.log`) com `GASFLOW_LAN_FALLBACK` também exportado no ambiente do processo, como defesa em profundidade.
+
+Estado do version.ts após correção (git diff):
++  lanFallbackBaseUrl: "http://192.168.0.218:18090",
+-  lanFallbackBaseUrl: "",
+
+Observação: `git status -- mobile` mostra apenas `mobile/src/generated/version.ts` modificado.

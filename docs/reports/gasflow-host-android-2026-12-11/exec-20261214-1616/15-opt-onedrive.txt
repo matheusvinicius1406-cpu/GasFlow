@@ -1,0 +1,19 @@
+﻿== ANTES 2026-12-14T16:51:50 ==
+FreeRAM_MB=2337
+running: copilotapp pid=5104 ram=18MB cpu_s=1
+running: copilotapp pid=5144 ram=12MB cpu_s=0
+running: copilotapp pid=5972 ram=84MB cpu_s=42
+running: copilotapp pid=6628 ram=25MB cpu_s=1
+running: copilotapp pid=6724 ram=50MB cpu_s=25
+running: copilotapp pid=10212 ram=46MB cpu_s=2
+running: copilotapp pid=10452 ram=20MB cpu_s=0
+running: copilotapp pid=10856 ram=43MB cpu_s=13
+running: copilotapp pid=11648 ram=52MB cpu_s=1
+running: copilotapp pid=12136 ram=143MB cpu_s=84
+running: FileCoAuth pid=9488 ram=20MB cpu_s=27
+running: OneDrive.Sync.Service pid=9148 ram=98MB cpu_s=2.821
+== ACAO: pausar sync OneDrive (reversivel: reabrir OneDrive) ==
+stop: FileCoAuth pid=9488
+stop: OneDrive.Sync.Service pid=9148
+== DEPOIS ==
+FreeRAM_MB=2508

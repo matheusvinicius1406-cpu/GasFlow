@@ -1,0 +1,2 @@
+﻿GasFlow Home Server LAN (8090)|True|Inbound|Allow|Private|TCP|8090|LocalSubnet
+GasFlow Home Server LAN (443)|True|Inbound|Allow|Private|TCP|443|LocalSubnet

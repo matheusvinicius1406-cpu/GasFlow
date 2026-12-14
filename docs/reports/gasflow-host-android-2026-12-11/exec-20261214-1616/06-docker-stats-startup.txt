@@ -1,0 +1,24 @@
+﻿== DOCKER STATS (snapshot) ==
+gasflow-hs-lab-caddy|cpu=0.00%|mem=10.51MiB / 96MiB|10.95%
+gasflow-hs-lab-backend|cpu=0.26%|mem=138.3MiB / 768MiB|18.00%
+gasflow-hs-lab-postgres|cpu=0.00%|mem=23.74MiB / 640MiB|3.71%
+gasflow-hs-lab-frontend|cpu=0.00%|mem=7.254MiB / 128MiB|5.67%
+gasflow-hs-lab-whatsapp|cpu=0.48%|mem=117.6MiB / 1GiB|11.49%
+gasflow-hs-lab-redis|cpu=0.98%|mem=10.85MiB / 128MiB|8.48%
+gasflow-e2e-frontend|cpu=0.00%|mem=4.285MiB / 5.788GiB|0.07%
+gasflow-e2e-backend|cpu=0.22%|mem=123.3MiB / 5.788GiB|2.08%
+gasflow-e2e-postgres|cpu=21.28%|mem=45.53MiB / 5.788GiB|0.77%
+gasflow-e2e-redis|cpu=23.79%|mem=5.453MiB / 5.788GiB|0.09%
+twenty-server-1|cpu=0.07%|mem=880.7MiB / 5.788GiB|14.86%
+twenty-db-1|cpu=47.37%|mem=42.97MiB / 5.788GiB|0.72%
+twenty-redis-1|cpu=0.30%|mem=23.27MiB / 5.788GiB|0.39%
+== STARTUP (Run keys + StartupApproved) ==
+[HKCU:\Software\Microsoft\Windows\CurrentVersion\Run]
+  OneDrive = "C:\Users\mathe\AppData\Local\Microsoft\OneDrive\OneDrive.exe" /background
+  Microsoft.Lists = C:\Users\mathe\AppData\Local\Microsoft\OneDrive\26.213.1101.0009\OneDrive.Sync.Service.exe
+  Docker Desktop = C:\Program Files\Docker\Docker\Docker Desktop.exe
+  MicrosoftEdgeAutoLaunch_8698A41C832BEB5A0481FE22CAD7C02D = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --no-startup-window --win-session-start
+[HKLM:\Software\Microsoft\Windows\CurrentVersion\Run]
+  SecurityHealth = C:\WINDOWS\system32\SecurityHealthSystray.exe
+== STARTUP FOLDER ==
+  Ollama.lnk.disabled

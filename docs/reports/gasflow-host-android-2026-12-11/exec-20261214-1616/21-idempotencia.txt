@@ -1,0 +1,11 @@
+﻿== Idempotencia (HTTP via 127.0.0.1:8090, token DRIVER lab) ==
+replay_complete=HTTP 200 {"success":true,"idempotent_replay":true}
+replay_start=HTTP 200 {"success":true,"idempotent_replay":true}
+novo_complete_delivered=HTTP 400 {"detail":"INVALID_STATE: current=DELIVERED, cannot complete"}
+novo_start_delivered=HTTP 400 {"detail":"INVALID_STATE: current=DELIVERED, cannot start"}
+lista_000004=DELIVERED v5
+== PostgreSQL depois ==
+movements=9 max_id=9
+inv=95/5
+driver=0/5
+status=DELIVERED v5

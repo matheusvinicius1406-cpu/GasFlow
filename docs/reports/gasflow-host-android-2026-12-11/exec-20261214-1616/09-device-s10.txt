@@ -1,0 +1,29 @@
+﻿== WHEN ==
+2026-12-14T16:23:05
+== ADB ==
+List of devices attached
+RX8M90CBTXK            device product:beyond1ltexx model:SM_G973F device:beyond1 transport_id:16
+== DEVICE ==
+samsung
+SM-G973F
+12
+31
+arm64-v8a
+== TELA ==
+Physical size: 1440x3040
+Override size: 1080x2280
+Physical density: 420
+== BATERIA ==
+status: 2
+  health: 2
+  level: 38
+  temperature: 387
+health: vendor.samsung.hardware.health@2.0::ISehHealth@Proxy
+== ARMAZENAMENTO ==
+Filesystem       Size Used Avail Use% Mounted on
+/dev/block/sda31 110G  66G   44G  60% /data/user/0
+== APP INSTALADO ==
+versionCode=8 minSdk=24 targetSdk=34
+    versionName=1.2.5
+    firstInstallTime=2026-10-20 14:38:13
+    lastUpdateTime=2026-12-13 11:39:15

@@ -1,0 +1,16 @@
+﻿== BEFORE ==
+FreeRAM_MB=2538
+== STOP e2e (test stack, reversivel) ==
+gasflow-e2e-frontend
+gasflow-e2e-backend
+gasflow-e2e-postgres
+gasflow-e2e-redis
+== AFTER ==
+FreeRAM_MB=2424
+== HS-LAB INTACTO ==
+gasflow-hs-lab-caddy|Up 22 minutes (healthy)
+gasflow-hs-lab-backend|Up 22 minutes (healthy)
+gasflow-hs-lab-postgres|Up 2 hours (healthy)
+gasflow-hs-lab-frontend|Up 2 hours (healthy)
+gasflow-hs-lab-whatsapp|Up 5 hours (healthy)
+gasflow-hs-lab-redis|Up 5 hours (healthy)

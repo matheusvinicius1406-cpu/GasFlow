@@ -1,0 +1,43 @@
+﻿== TOP RAM (MB) ==
+Memory Compression|pid=2680|ram=2157MB|cpu_s=656
+vmmemWSL|pid=3244|ram=610MB|cpu_s=10.725
+Code|pid=10516|ram=566MB|cpu_s=4.535
+brave|pid=14152|ram=439MB|cpu_s=234
+opencode|pid=15112|ram=339MB|cpu_s=11
+MsMpEng|pid=4180|ram=292MB|cpu_s=2.162
+Code|pid=1640|ram=254MB|cpu_s=1.048
+explorer|pid=7484|ram=239MB|cpu_s=544
+opencode|pid=6292|ram=206MB|cpu_s=5
+com.docker.backend|pid=7992|ram=190MB|cpu_s=487
+brave|pid=6308|ram=172MB|cpu_s=83
+copilotapp|pid=12136|ram=149MB|cpu_s=80
+svchost|pid=2380|ram=147MB|cpu_s=901
+Code|pid=9204|ram=135MB|cpu_s=437
+Docker Desktop|pid=13152|ram=134MB|cpu_s=382
+== TOP CPU TOTAL (s) ==
+vmmemWSL|pid=3244|cpu_s=10.725|ram=610MB
+Code|pid=10516|cpu_s=4.535|ram=566MB
+OneDrive.Sync.Service|pid=9148|cpu_s=2.420|ram=98MB
+MsMpEng|pid=4180|cpu_s=2.162|ram=296MB
+System|pid=4|cpu_s=1.928|ram=11MB
+svchost|pid=2244|cpu_s=1.211|ram=26MB
+Code|pid=1640|cpu_s=1.048|ram=254MB
+svchost|pid=2380|cpu_s=901|ram=147MB
+Memory Compression|pid=2680|cpu_s=656|ram=2157MB
+Code|pid=4136|cpu_s=655|ram=103MB
+explorer|pid=7484|cpu_s=544|ram=239MB
+com.docker.backend|pid=7992|cpu_s=487|ram=190MB
+Code|pid=9204|cpu_s=437|ram=136MB
+dwm|pid=1512|cpu_s=415|ram=73MB
+Code|pid=6172|cpu_s=398|ram=113MB
+== RODANDO: dev/IA ==
+Code x15 ram=2041MB
+msedgewebview2 x6 ram=288MB
+Docker Desktop x5 ram=394MB
+opencode x2 ram=546MB
+com.docker.backend x2 ram=256MB
+opencode-pty x1 ram=10MB
+OneDrive.Sync.Service x1 ram=98MB
+com.docker.build x1 ram=34MB
+adb x1 ram=15MB
+docker-agent x1 ram=48MB

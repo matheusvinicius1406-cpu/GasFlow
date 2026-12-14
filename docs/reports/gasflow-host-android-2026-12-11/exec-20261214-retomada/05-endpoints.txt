@@ -1,0 +1,6 @@
+﻿http://127.0.0.1:8090/health -> HTTP 200
+http://127.0.0.1:8090/ready -> HTTP 200
+http://127.0.0.1:8090/.well-known/gasflow-server.json -> HTTP 200
+{"schema":"gasflow.server.v1","server_id":"2b127ee8-8905-447b-9c5f-b447cf178bf9","name":"GasFlow Home Server","api_version":"v1","app_version":"1.2.1","environment":"production","public_endpoint":"https://gasflow-server.shares.zrok.io","lan_endpoints":["http://192.168.0.218:8090"],"fingerprint":"sha256:278eea58b4dc0414ef375207e612b9d8c71c46b2f40534846368dbae923d139c","issued_at":"2026-12-14T19:53:34.130199+00:00"}
+http://127.0.0.1:8088/ -> HTTP 200
+https://192.168.0.218/ (via 127.0.0.1) -> HTTP 200

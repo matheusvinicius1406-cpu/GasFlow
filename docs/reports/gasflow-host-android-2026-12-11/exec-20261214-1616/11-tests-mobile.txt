@@ -1,0 +1,521 @@
+﻿# deliveryFlow exit=0
+(node:13272) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/deliveryFlow.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö fluxo feliz: ASSIGNED ÔåÆ start ÔåÆ EN_ROUTE ÔåÆ arrive ÔåÆ ARRIVED ÔåÆ complete ÔåÆ DELIVERED (2.9311ms)
+Ô£ö DISPATCHED tamb├®m pode iniciar (mesmo can_start do backend) (0.3963ms)
+Ô£ö complete s├│ libera em ARRIVED ÔÇö nunca antes da chegada (0.3895ms)
+Ô£ö arrive s├│ libera em EN_ROUTE (fora disso, 400 INVALID_STATE no servidor) (0.3921ms)
+Ô£ö fail libera em EN_ROUTE e ARRIVED (espelho de can_fail); n├úo inventa status (0.5596ms)
+Ô£ö enabledActions cobre exatamente o estado atual (1.5326ms)
+Ô£ö PENDING n├úo acende a etapa 'Entrega atribu├¡da' (achado da homologa├º├úo 1.2.4) (0.4314ms)
+Ô£ö cadeia visual acompanha o status real: ASSIGNED ÔåÆ EN_ROUTE ÔåÆ ARRIVED ÔåÆ DELIVERED (0.5186ms)
+Ô£ö FAILED mant├®m a primeira etapa como conclu├¡da e n├úo elege etapa ativa (0.5096ms)
+Ôä╣ tests 9
+Ôä╣ suites 0
+Ôä╣ pass 9
+Ôä╣ fail 0
+Ôä╣ cancelled 0
+Ôä╣ skipped 0
+Ôä╣ todo 0
+Ôä╣ duration_ms 926.265
+# suite exit=0
+(node:15276) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/aiAssistant.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö askAssistant envia token e m├│dulo para a API central (4.3663ms)
+Ô£ö askAssistant propaga conversation_id existente (0.785ms)
+Ô£ö askAssistant devolve erro de pol├¡tica sem inventar resposta (0.489ms)
+Ô£ö askAssistant n├úo chama a API sem token (1.0113ms)
+(node:11924) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/apkVerification.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö APK ├¡ntegro passa (4.5384ms)
+Ô£ö tamanho divergente (0.7186ms)
+Ô£ö SHA-256 divergente (arquivo corrompido) (0.3995ms)
+Ô£ö SHA-256 inv├ílido n├úo ├® confundido com diverg├¬ncia (0.5182ms)
+Ô£ö Application ID divergente (0.6721ms)
+Ô£ö versionCode/versionName divergentes (0.4936ms)
+Ô£ö assinatura divergente bloqueia antes do Android (0.3917ms)
+Ô£ö assinatura inv├ílida (0.3715ms)
+Ô£ö mensagens de erro s├úo espec├¡ficas e n├úo vazam detalhes (1.2284ms)
+(node:15888) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/auth.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö login: POST /auth/login com platform=mobile e devolve os tokens (6.4275ms)
+Ô£ö gate: 403 com header X-GasFlow-Password-Change-Required vira erro tipado (2.2812ms)
+Ô£ö gate: 403 sem header mas com detail equivalente tamb├®m vira erro tipado (0.7186ms)
+Ô£ö gate: 403 comum (permiss├úo) N├âO vira erro de senha (1.1563ms)
+Ô£ö change-password: POST /auth/change-password com as duas senhas (1.0342ms)
+Ô£ö deliveries: usa /driver/deliveries e normaliza o DeliveryRecord (1.3388ms)
+Ô£ö ws url: converte httpÔåÆws e codifica o token (0.4958ms)
+Ô£ö realtime: fechamento 4003 levanta o gate e N├âO reconecta (0.8318ms)
+Ô£ö realtime: fechamento comum reporta c├│digo e mensagem JSON ├® parseada (1.0701ms)
+Ô£ö realtime: backoff exponencial com teto (3.1037ms)
+Ô£ö tokenStorage: adapter de Keychain guarda/limpa por servi├ºo (3.3259ms)
+Ô£ö sess├úo: setSession persiste o token; restore reidrata; clear apaga (10.2485ms)
+Ô£ö sess├úo: mustChangePassword ├® estado do store (gate) (10.3894ms)
+(node:5924) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/availability.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö normaliza o status do /driver/me (7.8794ms)
+Ô£ö status nulo ou desconhecido cai em AVAILABLE (nunca inventa pausa) (0.4287ms)
+Ô£ö toggle alterna apenas entre pausar e voltar (0.4388ms)
+Ô£ö r├│tulos s├úo coerentes com o estado (0.5943ms)
+(node:5816) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/backgroundTracking.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ÔûÂ Fase 5 ÔÇö buildTraceletConfig
+  Ô£ö usa distanceFilter ~20m, precis├úo HIGH e foreground service (5.7443ms)
+  Ô£ö lote de 50 e reten├º├úo de 7 dias (5.5967ms)
+  Ô£ö s├│ liga autoSync quando h├í URL (offline n├úo fica batendo na rede) (0.6566ms)
+Ô£ö Fase 5 ÔÇö buildTraceletConfig (16.5954ms)
+ÔûÂ Fase 5 ÔÇö toGpsPosition
+  Ô£ö converte coords da lib no GpsPosition do controller (0.6642ms)
+  Ô£ö ignora timestamp inv├ílido (0.3627ms)
+Ô£ö Fase 5 ÔÇö toGpsPosition (1.5816ms)
+ÔûÂ Fase 5 ÔÇö deliveryGeofence
+  Ô£ö cria o fence da entrega com ~150m e sem auto-conclus├úo (0.6817ms)
+Ô£ö Fase 5 ÔÇö deliveryGeofence (1.1207ms)
+ÔûÂ Fase 5 ÔÇö adaptador
+  Ô£ö sem a lib, cai no fallback de primeiro plano (1.7817ms)
+  Ô£ö com a lib, liga background e entrega as posi├º├Áes convertidas (48.9905ms)
+  Ô£ö para a lib e remove a subscription ao parar a captura (7.2267ms)
+  Ô£ö se a lib falha, cai no fallback em vez de ficar sem rastreio (3.1699ms)
+  Ô£ö registra o geofence da entrega (0.6956ms)
+  Ô£ö sem a lib, o geofence ├® recusado (sem crash) (0.3348ms)
+Ô£ö Fase 5 ÔÇö adaptador (78.3854ms)
+(node:16176) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/config.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö config: defaults neutros (sem localhost/emulador) (5.1973ms)
+Ô£ö config: override parcial (desktop injeta relay + token) (0.6558ms)
+Ô£ö config: nuvem vazia vira target cloud null (offline) (0.5233ms)
+(node:9400) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/deliveryCoordinates.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö coordenadas: mapeia address.lat/lng do backend para o DTO (6.9068ms)
+Ô£ö coordenadas: aus├¬ncia ├® expl├¡cita (null) e n├úo vira 0,0 (0.7249ms)
+Ô£ö coordenadas: valores fora da faixa ou inv├ílidos s├úo descartados em par (3.621ms)
+Ô£ö coordenadas: navega├º├úo usa o ponto real quando presente (5.6377ms)
+Ô£ö coordenadas: sem ponto, navega├º├úo cai no endere├ºo e n├úo inventa destino (0.6179ms)
+(node:14720) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/deliveryFlow.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö fluxo feliz: ASSIGNED ÔåÆ start ÔåÆ EN_ROUTE ÔåÆ arrive ÔåÆ ARRIVED ÔåÆ complete ÔåÆ DELIVERED (5.18ms)
+Ô£ö DISPATCHED tamb├®m pode iniciar (mesmo can_start do backend) (0.4457ms)
+Ô£ö complete s├│ libera em ARRIVED ÔÇö nunca antes da chegada (0.435ms)
+Ô£ö arrive s├│ libera em EN_ROUTE (fora disso, 400 INVALID_STATE no servidor) (0.4051ms)
+Ô£ö fail libera em EN_ROUTE e ARRIVED (espelho de can_fail); n├úo inventa status (0.5187ms)
+Ô£ö enabledActions cobre exatamente o estado atual (1.9459ms)
+Ô£ö PENDING n├úo acende a etapa 'Entrega atribu├¡da' (achado da homologa├º├úo 1.2.4) (0.5374ms)
+Ô£ö cadeia visual acompanha o status real: ASSIGNED ÔåÆ EN_ROUTE ÔåÆ ARRIVED ÔåÆ DELIVERED (1.3817ms)
+Ô£ö FAILED mant├®m a primeira etapa como conclu├¡da e n├úo elege etapa ativa (2.3324ms)
+(node:11440) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/deliveryList.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö conta as seis situa├º├Áes sem sobreposi├º├úo (2.7381ms)
+Ô£ö cada filtro devolve exatamente a sua situa├º├úo (5.5408ms)
+Ô£ö aguardando sincroniza├º├úo vem da fila offline, nunca do status (0.5191ms)
+Ô£ö filtro preserva a ordem da rota (0.6167ms)
+Ô£ö status desconhecido aparece em 'todas' e n├úo casa filtro espec├¡fico (0.4539ms)
+Ô£ö cancelada e falha s├úo situa├º├Áes distintas (0.3867ms)
+Ô£ö filtro que ficou vazio volta para 'todas' quando h├í entregas (0.7293ms)
+Ô£ö r├│tulos e ordem dos filtros cobrem as seis situa├º├Áes (0.7749ms)
+(node:14120) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/endpoints.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö endpoint p├║blico ├® HTTPS e n├úo ├® loopback (2.6736ms)
+Ô£ö candidatos: p├║blico primeiro, nenhum loopback (0.7854ms)
+Ô£ö endpointHost exibe s├│ o host (11.099ms)
+Ô£ö resolveCandidates respeita a ordem e cai para o segundo quando o primeiro falha (812.4105ms)
+Ô£ö resolveCandidates sem candidato ou sem resposta vira offline (432.2419ms)
+(node:10912) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/failureAction.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö failureActionBody: converte `reason` legado em `failure_reason` (4.0247ms)
+Ô£ö failureActionBody: preserva `failure_reason` e n├úo o sobrescreve com o legado (0.6165ms)
+Ô£ö failureActionBody: sem motivo expl├¡cito cai em OTHER (nunca undefined) (0.4005ms)
+Ô£ö failureActionBody: mant├®m outros campos do payload (online/offline iguais) (0.4742ms)
+Ô£ö postDeliveryAction: envia failure_reason (e idempotency_key) no /fail (1.2957ms)
+Ô£ö postDeliveryAction: a├º├Áes que n├úo s├úo fail n├úo ganham failure_reason (0.7309ms)
+Ô£ö FAILURE_REASONS espelha exatamente DeliveryFailureReason do backend (300.7562ms)
+Ô£ö normalizeFailureReason: desconhecido vira OTHER; v├ílidos passam (0.5948ms)
+Ô£ö todos os motivos da UI s├úo aceitos pelo enum do backend (0.6247ms)
+(node:6560) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/geocoding.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö geocoding: desligado sem baseUrl ou sem User-Agent (3.0398ms)
+Ô£ö geocoding: URL de reverse usa jsonv2, idioma e e-mail opcional (2.7223ms)
+Ô£ö geocoding: resposta v├ílida ├® normalizada com atribui├º├úo OSM (2.0967ms)
+Ô£ö geocoding: cache evita segunda requisi├º├úo da mesma coordenada (1.0603ms)
+Ô£ö geocoding: respeita o intervalo m├¡nimo de 1 req/s (pol├¡tica OSM) (1.1443ms)
+Ô£ö geocoding: falha de rede, HTTP != 200 e payload inv├ílido devolvem null (1.4109ms)
+(node:16292) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/historyAndProofs.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö hist├│rico: s├│ estados finais entram (3.0435ms)
+Ô£ö hist├│rico: merge de p├íginas n├úo duplica e preserva ordem (2.1305ms)
+Ô£ö hist├│rico: resumo e r├│tulos (95.1974ms)
+Ô£ö comprovante: limites e formatos espelham o backend (0.9151ms)
+Ô£ö background nativo: aus├¬ncia do m├│dulo degrada sem lan├ºar (1.5404ms)
+Ô£ö hist├│rico: chamada HTTP envia token e normaliza has_more (29.3902ms)
+Ô£ö comprovante: multipart com kind/file e erro do servidor preservado (5.9039ms)
+(node:8680) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/installationId.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö gera ID com prefixo, sem espa├ºos e dentro do limite do backend (3.5884ms)
+Ô£ö gera IDs distintos com entropia distinta (0.6059ms)
+Ô£ö persiste o ID na primeira leitura e reutiliza depois (0.6939ms)
+Ô£ö storage quebrado n├úo derruba o app (0.8263ms)
+(node:13116) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/location.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö coordenadas: aceita valores v├ílidos e rejeita NaN/fora do planeta (3.1418ms)
+Ô£ö dist├óncia: haversine confere com dist├óncias conhecidas (0.8014ms)
+Ô£ö dist├óncia: coordenada inv├ílida devolve NaN (nunca 0) (0.6551ms)
+Ô£ö dist├óncia: formata├º├úo pt-BR em metros e km (0.8052ms)
+Ô£ö qualidade: leitura recente e precisa ├® v├ílida (2.9333ms)
+Ô£ö qualidade: leitura velha vence leitura imprecisa (mais perigosa) (0.4056ms)
+Ô£ö qualidade: precis├úo acima do limite ├® imprecisa; sem accuracy tamb├®m (0.5543ms)
+Ô£ö qualidade: limites s├úo configur├íveis e timestamp ausente ├® stale (0.4086ms)
+Ô£ö qualidade: rel├│gio adiantado n├úo gera idade negativa (0.3677ms)
+Ô£ö estado: permiss├úo negada/bloqueada precede qualquer leitura (1.2769ms)
+Ô£ö estado: GPS desligado tem preced├¬ncia sobre leitura (0.4579ms)
+Ô£ö estado: GPS desconhecido (null) n├úo vira 'desativado' (0.3126ms)
+Ô£ö estado: sem leitura ├® unavailable; velha ├® stale com idade (0.6797ms)
+Ô£ö estado: imprecisa carrega o raio de incerteza (0.4705ms)
+Ô£ö estado: r├│tulos e tons nunca afirmam 'atual' para leitura velha (1.1692ms)
+(node:12016) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/logic.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö workHours: coleta dentro da janela, bloqueia fora (7.9042ms)
+Ô£ö workHours: janela vazia e config ausente NUNCA coletam (fail-closed) (0.595ms)
+Ô£ö workHours: janela cruzando meia-noite (18:00-02:00) (1.2855ms)
+Ô£ö workHours: parser aceita string HH:MM-HH:MM do desktop (2.1995ms)
+Ô£ö offlineQueue: enfileira com client_action_id e status pending (1.2462ms)
+Ô£ö offlineQueue: flush com sucesso marca synced (1.7036ms)
+Ô£ö offlineQueue: falha reenfileira com backoff exponencial (cap 5min) (1.7937ms)
+Ô£ö offlineQueue: itens pendentes s├│ saem quando nextAttemptAt chega (0.782ms)
+Ô£ö connection: prefere LAN, cai para nuvem, depois offline (1230.1661ms)
+(node:15296) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/loginValidation.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö formul├írio completo e v├ílido n├úo tem erros (3.8352ms)
+Ô£ö usu├írio e senha obrigat├│rios (2.2558ms)
+Ô£ö usu├írio s├│ com espa├ºos ├® rejeitado (1.0705ms)
+Ô£ö serverHostname extrai o host sem depender de URL global (0.7419ms)
+Ô£ö r├│tulo do indicador de conex├úo (0.4687ms)
+(node:2492) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/manifestScripts.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[manifest] manifesto inconsistente:
+  downgrade/republica├º├úo bloqueada: manifesto 8 <= instalado 8
+[manifest] manifesto inconsistente:
+  version_code 99 != version.json 8
+[manifest] manifesto gerado ├® inv├ílido:
+  apk_url_not_https
+[manifest] manifesto gerado ├® inv├ílido:
+  apk_url_untrusted_host
+[manifest] APK n├úo encontrado: C:\Users\mathe\AppData\Local\Temp\gasflow-manifest-pko6MS\nao-existe.apk
+[manifest] manifesto gerado ├® inv├ílido:
+  apk_size_bytes_invalid
+Ô£ö generate-manifest calcula hash/tamanho e validate aceita (1556.097ms)
+Ô£ö validate recusa downgrade/republica├º├úo (881.7443ms)
+Ô£ö generate --mirror grava o espelho do endpoint com hash/tamanho do APK (423.7414ms)
+Ô£ö validate recusa manifesto adulterado (2016.558ms)
+Ô£ö generate recusa URL HTTP e host n├úo autorizado (1267.3422ms)
+Ô£ö generate recusa APK inexistente e arquivo pequeno demais (653.2872ms)
+(node:13752) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/mobileUpdate.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö payload do backend ├® aceito e preserva os cinco campos do contrato (4.6709ms)
+Ô£ö campo ausente ou n├úo textual invalida o payload (0.7747ms)
+Ô£ö vers├úo fora de x.y.z e download n├úo-HTTPS s├úo recusados (2.4806ms)
+Ô£ö compara├º├úo de vers├Áes respeita num├®rico, n├úo ordem alfab├®tica (0.8926ms)
+Ô£ö atualiza├º├úo ├® obrigat├│ria abaixo de min_required (0.7084ms)
+Ô£ö fetch consulta a rota certa e trata erro HTTP sem lan├ºar (72.7982ms)
+(node:14296) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/mobileVersionContract.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö mobile_version.json passa no mesmo parser que o app aplica na resposta (4.8666ms)
+Ô£ö latest_version descreve o app realmente publicado (n├úo fica para tr├ís) (1.0269ms)
+Ô£ö min_required reflete o piso t├®cnico e nunca for├ºa downgrade do pr├│prio app (0.7757ms)
+Ô£ö download_url aponta para a Release ou fica vazio enquanto n├úo h├í publica├º├úo (0.8025ms)
+Ô£ö download_url, quando existe, aponta para a tag e o nome do asset anunciado (0.4669ms)
+Ô£ö version_code e o piso numerico sao a autoridade do espelho (0.5235ms)
+Ô£ö espelho embutido no backend descreve o mesmo release da raiz (1.223ms)
+(node:6976) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/navigation.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö navega├º├úo: com coordenadas, usa lat/lng e mant├®m a ordem Waze ÔåÆ Google ÔåÆ geo (4.4443ms)
+Ô£ö navega├º├úo: sem coordenadas usa apenas o endere├ºo (URL-encoded) (0.6152ms)
+Ô£ö navega├º├úo: sem endere├ºo e sem coordenadas n├úo h├í candidato (0.3486ms)
+Ô£ö navega├º├úo: abre o app preferido primeiro (0.7516ms)
+Ô£ö navega├º├úo: URL que falha cai no pr├│ximo candidato (0.6179ms)
+Ô£ö navega├º├úo: canOpenUrl=false bloqueia geo: mas n├úo os links https (0.5629ms)
+Ô£ö navega├º├úo: nada abre ÔçÆ resultado explicativo, sem lan├ºar (0.7427ms)
+(node:6428) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/offlineQueueLocation.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ÔûÂ Fase 5 ÔÇö fila offline de posi├º├Áes
+  Ô£ö deduplica posi├º├Áes pelo recorded_at (12.9637ms)
+  Ô£ö mant├®m posi├º├Áes de hor├írios diferentes (0.7307ms)
+  Ô£ö n├úo deduplica a├º├Áes que n├úo s├úo posi├º├úo (0.5614ms)
+  Ô£ö pruneLocations descarta posi├º├Áes j├í enviadas (0.7867ms)
+  Ô£ö pruneLocations expira posi├º├Áes mais velhas que a reten├º├úo (7 dias) (0.682ms)
+  Ô£ö pruneLocations n├úo mexe em a├º├Áes de entrega (0.5558ms)
+Ô£ö Fase 5 ÔÇö fila offline de posi├º├Áes (19.6625ms)
+(node:13996) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/proofCaptureContract.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö toProofPick preserva nome e tipo informados pela captura (5.7933ms)
+Ô£ö toProofPick deriva extens├úo do mime quando o nome falta (0.5464ms)
+Ô£ö capturedProofError recusa arquivo ausente, vazio e acima do limite (6.0609ms)
+Ô£ö capturedProofError aplica os limites por entrega (0.4544ms)
+(node:14980) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/qrPairing.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö payload v├ílido ├® decomposto em challenge_id e segredo (8.4655ms)
+Ô£ö payload v├ílido com espa├ºos nas bordas ├® aceito (0.3785ms)
+Ô£ö rejeita prefixo desconhecido (0.2294ms)
+Ô£ö rejeita quantidade de partes diferente de 3 (0.1833ms)
+Ô£ö rejeita segredo que n├úo ├® hex de 64 caracteres (0.2744ms)
+Ô£ö rejeita challenge_id vazio ou texto gigante (0.2043ms)
+Ô£ö consome no endpoint p├║blico com o corpo exato do contrato (0.7171ms)
+Ô£ö payload inv├ílido falha sem chamar a rede (0.9665ms)
+Ô£ö 401 do backend vira erro gen├®rico, sem distinguir o motivo (0.5888ms)
+Ô£ö resposta 200 sem tokens ├® tratada como rejei├º├úo (0.6731ms)
+Ô£ö falha de rede n├úo vaza detalhe t├®cnico (0.4406ms)
+Ô£ö device_name e installation_id s├úo truncados nos limites do backend (0.3704ms)
+(node:7260) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/queueOwnership.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ÔûÂ fila offline ÔÇö identidade e logout
+  Ô£ö logout preserva a├º├Áes pendentes e bloqueia o replay de outra sess├úo (16.8942ms)
+  Ô£ö item sem propriet├írio n├úo ├® reproduzido at├® a identidade ser resolvida (1.0142ms)
+  Ô£ö identidade de outra sess├úo n├úo adota itens ├│rf├úos (31.2425ms)
+  Ô£ö o item offline nunca carrega token nem credencial (1.7962ms)
+  Ô£ö ownerMatches exige mesmo motorista (e tenant quando os dois t├¬m) (0.5133ms)
+  Ô£ö a identidade da sess├úo ├® persistida e sobrevive ao restart (0.9611ms)
+Ô£ö fila offline ÔÇö identidade e logout (62.3542ms)
+ÔûÂ fila offline ÔÇö durabilidade da grava├º├úo
+  Ô£ö flush s├│ retorna depois da escrita dur├ível (snapshot j├í cont├®m synced) (1.3131ms)
+  Ô£ö persist() propaga falha de escrita em vez de fingir sucesso (6.5666ms)
+  Ô£ö grava├º├Áes concorrentes n├úo se sobrescrevem (├║ltimo estado vence ├¡ntegro) (9.6058ms)
+  Ô£ö dois flushes simult├óneos n├úo duplicam o envio (73.1935ms)
+Ô£ö fila offline ÔÇö durabilidade da grava├º├úo (91.8936ms)
+ÔûÂ fila offline ÔÇö reten├º├úo e descarte
+  Ô£ö teto de posi├º├Áes: as mais antigas j├í sincronizadas saem, a├º├Áes nunca (61.1373ms)
+  Ô£ö descarte exige decis├úo expl├¡cita e fica registrado com motivo (0.5041ms)
+Ô£ö fila offline ÔÇö reten├º├úo e descarte (61.9141ms)
+(node:14796) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/queuePersistence.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ÔûÂ fila offline persistente
+  Ô£ö sobrevive ao restart do app e reenvia uma ├║nica vez (6.0545ms)
+  Ô£ö preserva o mesmo client_action_id entre restarts (chave de idempot├¬ncia) (0.8009ms)
+  Ô£ö n├úo ressuscita a├º├úo j├í confirmada pelo servidor (0.9527ms)
+  Ô£ö mant├®m em mem├│ria o que foi enfileirado antes da hidrata├º├úo (4.279ms)
+  Ô£ö remove() apaga de verdade e o prune n├úo volta no pr├│ximo boot (6.7103ms)
+  Ô£ö snapshot corrompido n├úo derruba o boot e ├® reportado (1.8935ms)
+  Ô£ö falha de escrita n├úo perde a fila em mem├│ria e ├® reportada (1.1323ms)
+  Ô£ö attach() troca o KV e hidrata do storage definitivo (2.0941ms)
+  Ô£ö clear() ├® opera├º├úo expl├¡cita e persiste o snapshot vazio (logout j├í n├úo chama) (0.7196ms)
+Ô£ö fila offline persistente (28.4162ms)
+(node:13352) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/responsive.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö classifica as larguras de refer├¬ncia da miss├úo (5.1428ms)
+Ô£ö largura inv├ílida cai em um layout utiliz├ível (nunca quebra) (1.0237ms)
+Ô£ö 320 dp: 1 coluna, gutter compacto, sem sidebar (0.4155ms)
+Ô£ö 360/393 dp: 2 colunas e gutter de 16 (0.4986ms)
+Ô£ö 412/440 dp continuam em barra inferior (n├úo viram tablet) (0.4265ms)
+Ô£ö 600+ dp: navega├º├úo lateral, 4 colunas e largura m├íxima de leitura (0.4327ms)
+Ô£ö orienta├º├úo horizontal ├® detectada e n├úo perde o layout (0.6369ms)
+Ô£ö fonte ampliada (1.3x) for├ºa modo compacto e empilha a├º├Áes (2.7881ms)
+Ô£ö a├º├Áes s├│ ficam lado a lado com largura suficiente (0.5745ms)
+Ô£ö grade nunca devolve largura negativa e respeita o gutter (0.6283ms)
+Ô£ö bottomInset reserva a barra somente no modo tabs (0.3268ms)
+Ô£ö colunas por largura (fun├º├úo isolada) (0.2197ms)
+(node:10256) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/routeViewState.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö routeView: primeira carga n├úo mostra contadores (16.7162ms)
+Ô£ö routeView: sem snapshot e consulta falha vira erro, n├úo 0 de 0 (0.5793ms)
+Ô£ö routeView: offline sem snapshot orienta que a fila est├í salva (0.8345ms)
+Ô£ö routeView: servidor respondeu vazio = aguardando atribui├º├úo (2.6871ms)
+Ô£ö routeView: opera├º├úo dispon├¡vel mostra contadores e hora (0.8435ms)
+Ô£ö routeView: snapshot velho ou consulta falha mant├®m dado com aviso (0.4825ms)
+Ô£ö routeView: offline com snapshot nunca finge dado atualizado (0.4464ms)
+(node:7648) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/serverDiscovery.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö parseServerIdentity aceita o documento e descarta loopback/duplicata (5.2804ms)
+Ô£ö parseServerIdentity rejeita schema errado, server_id curto ou fingerprint inv├ílido (0.4254ms)
+Ô£ö isTrustedServer: primeiro contato confia, depois exige o mesmo server_id (0.3217ms)
+Ô£ö lanCandidates transforma os endere├ºos anunciados em candidatos LAN (0.409ms)
+Ô£ö mergeCandidates mant├®m a ordem e remove URL repetida (0.5795ms)
+Ô£ö fetchServerIdentity consulta o well-known e respeita o pino (0.9462ms)
+Ô£ö fetchServerIdentity devolve null em erro/timeout/HTTP inv├ílido (0.6889ms)
+Ô£ö discoverServer fixa o server_id no primeiro contato e reusa depois (1.2901ms)
+Ô£ö discoverServer tenta o pr├│ximo seed quando o primeiro n├úo responde (0.886ms)
+(node:12948) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/serverUrl.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö URL do Home Server (porta 80, sem :8000) ├® aceita (1.4413ms)
+Ô£ö HTTPS ├® aceito (futuro acesso externo) (0.3083ms)
+Ô£ö barra final e espa├ºos s├úo normalizados (0.2015ms)
+Ô£ö emulador com :8000 continua aceito (dev) (0.3207ms)
+Ô£ö entradas quebradas viram null (tela mostra o formato correto) (0.5159ms)
+(node:14760) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/session.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö consent: fail-closed ÔÇö sem consentimento, gate bloqueia (hasValidConsent=false) (2.7563ms)
+Ô£ö consent: aceitar registra data e vers├úo vigente (2.4806ms)
+Ô£ö consent: persistido com vers├úo antiga N├âO desbloqueia (pede de novo) (0.6454ms)
+Ô£ö consent: persistido na vers├úo vigente desbloqueia direto (0.4624ms)
+Ô£ö consent: storage quebrado = fail-closed (pede consentimento) (1.9767ms)
+Ô£ö replay: entrega confirmada offline ÔåÆ fila pending ÔåÆ synced ao voltar (5.4389ms)
+Ô£ö replay: a├º├Áes N├âO duplicam no servidor (um POST por client_action_id) (0.9816ms)
+Ô£ö consent: AsyncStorage persiste o aceite e sobrevive ao restart (14.2348ms)
+Ô£ö consent: payload corrompido n├úo vira aceite (fail-closed) (0.6022ms)
+Ô£ö consent: falha de grava├º├úo N├âO vira aceite no pr├│ximo boot (fail-closed) (4.4666ms)
+Ô£ö consent: logout encerra a sess├úo mas preserva o aceite do aparelho (1.4457ms)
+Ô£ö consent: leitura que falha n├úo destr├│i o armazenamento e se recupera (2.5093ms)
+(node:9996) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/sessionRefresh.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö jwt: decodifica payload e exp sem atob (22.2879ms)
+Ô£ö jwt: token opaco/inv├ílido n├úo agenda renova├º├úo (0.4781ms)
+Ô£ö jwt: renova dentro da margem de 2 min, n├úo antes (1.0044ms)
+Ô£ö sess├úo: renova proativamente antes de vencer e persiste o par (7.047ms)
+Ô£ö sess├úo: token longe de vencer n├úo dispara refresh (1.0446ms)
+Ô£ö sess├úo: chamadas concorrentes fazem UMA ├║nica renova├º├úo (single-flight) (1.0846ms)
+Ô£ö sess├úo: 401 renova e repete a requisi├º├úo uma vez com o token novo (0.6419ms)
+Ô£ö sess├úo: refresh recusado encerra a sess├úo UMA vez e devolve o 401 (0.5875ms)
+Ô£ö sess├úo: falha de REDE no refresh N├âO desloga (offline preserva a sess├úo) (9.7952ms)
+Ô£ö sess├úo: login/refresh nunca recebem Authorization antigo (0.7624ms)
+Ô£ö sess├úo: relay/terceiro n├úo recebe JWT nem dispara renova├º├úo (1.0218ms)
+Ô£ö sess├úo: sem refresh token, 401 n├úo tenta renovar (0.8903ms)
+Ô£ö refreshStorage: Keychain guarda em servi├ºo pr├│prio e limpa (1.0394ms)
+Ô£ö sess├úo: refresh persistido ├® restaurado no boot e limpo no logout (27.1624ms)
+(node:11728) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/tracking.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö gate: sem rota n├úo rastreia; rota em qualquer status de rota rastreia (3.2081ms)
+Ô£ö gate: override manual ÔÇö off vence rota ativa; on antecipa sem rota (0.4727ms)
+Ô£ö gate: work-hours vence TUDO (fail-closed, LGPD) ÔÇö nem override manual captura (0.4053ms)
+Ô£ö gate: onRoute informado para o controller limpar override quando a rota acaba (0.3356ms)
+Ô£ö cad├¬ncia: intervalo do /driver/me com piso de 15s e default 120s (0.3834ms)
+Ô£ö cad├¬ncia: envio s├│ a cada intervalo; primeira posi├º├úo sai na hora (0.3605ms)
+Ô£ö envio: lan usa POST /driver/location com JWT (1.3271ms)
+Ô£ö envio: cloud usa relay com X-Relay-Token e payload LocationPing (1.2895ms)
+Ô£ö envio: sem canal devolve queued; sem credencial do canal tamb├®m (0.4442ms)
+Ô£ö controller: sem rota n├úo captura; rota ativa captura e enfileira offline (9.2809ms)
+Ô£ö controller: rota termina ÔåÆ captura para e override ├® limpo (pr├│xima rota religa) (1.1482ms)
+Ô£ö controller: desligado manualmente n├úo captura nada; fora da janela idem (0.5671ms)
+Ô£ö controller: cad├¬ncia de 120s ÔÇö segunda posi├º├úo antes do intervalo n├úo reenvia (1.8736ms)
+Ô£ö controller: falha de rede LAN enfileira e registra o erro (2.0675ms)
+(node:13308) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/updateCache.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö cache grava e l├¬ o manifesto por canal (9.1104ms)
+Ô£ö cache com JSON inv├ílido devolve null (n├úo derruba o app) (0.4622ms)
+Ô£ö falha de storage na leitura devolve null (0.6282ms)
+Ô£ö falha de storage na escrita ├® ignorada (0.8553ms)
+Ô£ö dispensa ├® por versionCode e pode ser limpa (0.7668ms)
+Ô£ö falha ao ler dispensa n├úo bloqueia atualiza├º├úo (0.7214ms)
+(node:15728) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/updateManifest.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö manifesto v├ílido passa e normaliza o SHA-256 (8.6689ms)
+Ô£ö manifesto n├úo-objeto ├® rejeitado (1.817ms)
+Ô£ö campos ausentes s├úo rejeitados (0.4953ms)
+Ô£ö application id incorreto (0.5851ms)
+Ô£ö canal inv├ílido (0.4511ms)
+Ô£ö URL HTTP ├® rejeitada (0.3868ms)
+Ô£ö host n├úo autorizado ├® rejeitado (0.4085ms)
+Ô£ö URL com credenciais ou porta inesperada ├® rejeitada (0.4396ms)
+Ô£ö SHA-256 inv├ílido (0.7519ms)
+Ô£ö tamanho do APK fora da faixa plaus├¡vel (0.6677ms)
+Ô£ö minimum_supported_version_code acima do version_code (0.6076ms)
+Ô£ö changelog vazio e datas inv├ílidas (0.3747ms)
+Ô£ö atualiza├º├úo opcional dispon├¡vel (0.5999ms)
+Ô£ö atualiza├º├úo obrigat├│ria por minimum_supported_version_code (0.3778ms)
+Ô£ö flag mandatory tamb├®m torna a atualiza├º├úo obrigat├│ria (2.879ms)
+Ô£ö vers├úo instalada j├í ├® a mais nova (0.3784ms)
+Ô£ö downgrade ├® bloqueado (0.275ms)
+Ô£ö canal beta n├úo atualiza instala├º├úo stable (0.2835ms)
+Ô£ö runtime diferente ├® sinalizado, mas n├úo impede APK (0.3611ms)
+Ô£ö Android abaixo do m├¡nimo declarado n├úo recebe a atualiza├º├úo (0.3871ms)
+Ô£ö URLs dos canais e hosts autorizados (2.989ms)
+Ô£ö formatBytes (0.6124ms)
+(node:4476) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/updateService.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö rede OK + vers├úo nova ÔåÆ update e grava cache (5.4684ms)
+Ô£ö rede OK + vers├úo j├í instalada ÔåÆ none (0.954ms)
+Ô£ö rede OK + downgrade ÔåÆ none (nunca instala vers├úo menor) (0.6867ms)
+Ô£ö manifesto inv├ílido sem cache ÔåÆ error (0.8706ms)
+Ô£ö manifesto inv├ílido com cache v├ílido ÔåÆ usa cache revalidado (0.8957ms)
+Ô£ö internet indispon├¡vel sem cache ÔåÆ offline (1.0765ms)
+Ô£ö internet indispon├¡vel com cache antigo ÔåÆ ainda avisa atualiza├º├úo (1.9711ms)
+Ô£ö cache corrompido n├úo vira atualiza├º├úo (0.5851ms)
+Ô£ö HTTP n├úo-2xx ├® tratado como falha de rede (1.666ms)
+Ô£ö abort por timeout cai para cache/offline sem travar (1.1806ms)
+Ô£ö nome do arquivo baixado ├® est├ível e sem path (0.3665ms)
+(node:1400) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/mathe/OneDrive/Desktop/automa%C3%A7%C3%A3o%20zap/GasFlow/mobile/tests/versionSync.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\mathe\OneDrive\Desktop\automa├º├úo zap\GasFlow\mobile\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Ô£ö version.json: campos obrigat├│rios e tipos v├ílidos (2.6801ms)
+Ô£ö src/generated/version.ts espelha version.json (0.3771ms)
+Ô£ö package.json e package-lock.json usam a mesma vers├úo (0.5004ms)
+Ô£ö Gradle l├¬ version.json e n├úo tem vers├úo digitada ├á m├úo (0.5234ms)
+Ô£ö Release sem keystore falha e nunca cai na debug key (0.4658ms)
+Ôä╣ tests 313
+Ôä╣ suites 9
+Ôä╣ pass 313
+Ôä╣ fail 0
+Ôä╣ cancelled 0
+Ôä╣ skipped 0
+Ôä╣ todo 0
+Ôä╣ duration_ms 17594.9047

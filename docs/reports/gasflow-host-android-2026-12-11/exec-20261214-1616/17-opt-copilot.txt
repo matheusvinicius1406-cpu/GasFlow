@@ -1,0 +1,15 @@
+﻿== 2026-12-14T17:01:07 ==
+FreeRAM_MB antes=2563
+copilotapp count=10 MB=581
+stop copilotapp pid=5104
+stop copilotapp pid=5144
+stop copilotapp pid=5972
+stop copilotapp pid=6628
+stop copilotapp pid=6724
+stop copilotapp pid=10212
+stop copilotapp pid=10452
+stop copilotapp pid=10856
+stop copilotapp pid=11648
+stop copilotapp pid=12136
+FreeRAM_MB depois=2508
+(reversivel: reabrir o app Copilot)

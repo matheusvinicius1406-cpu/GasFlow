@@ -1,0 +1,5 @@
+﻿zrok CLI: ausente (Get-Command/where.exe)
+~/.zrok: ausente
+container zrok/cloudflared: ausente
+winget zrok: ausente
+token/agent zrok: nao configurado

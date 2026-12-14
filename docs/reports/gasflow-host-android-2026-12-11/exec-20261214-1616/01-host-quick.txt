@@ -1,0 +1,12 @@
+﻿== WHEN ==
+2026-12-14T16:16:26
+== OS ==
+Caption=Microsoft Windows 11 Home Single Language Version=10.0.26300 Build=26300
+LastBoot=12/14/2026 08:29:56
+TotalRAM_MB=12103 FreeRAM_MB=2625
+Model=550XCJ/550XCR LogicalCPU=4
+== CPU ==
+LoadPct=90
+== DISK ==
+C: used=310.3GB free=620GB
+Z: used=0.1GB free=111.7GB

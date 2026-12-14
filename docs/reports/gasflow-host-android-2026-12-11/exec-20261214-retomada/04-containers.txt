@@ -1,0 +1,9 @@
+﻿when=2026-12-14T16:53:27.9459583-03:00
+image versions:
+
+gasflow-hs-lab-frontend|Up About a minute (healthy)|0.0.0.0:8088->80/tcp, [::]:8088->80/tcp
+gasflow-hs-lab-caddy|Up 56 minutes (healthy)|0.0.0.0:443->443/tcp, [::]:443->443/tcp
+gasflow-hs-lab-backend|Up 56 minutes (healthy)|0.0.0.0:8090->8000/tcp, [::]:8090->8000/tcp
+gasflow-hs-lab-postgres|Up 3 hours (healthy)|5432/tcp
+gasflow-hs-lab-whatsapp|Up 5 hours (healthy)|3000/tcp
+gasflow-hs-lab-redis|Up 5 hours (healthy)|6379/tcp
