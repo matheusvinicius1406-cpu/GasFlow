@@ -154,114 +154,223 @@ npm test          → 200 testes, 200 passam, 0 falham
 conteúdo (só fim de linha), ou seja, o dist versionado corresponde ao fonte.
 Migração para Tauri continua **não recomendada** sem medição.
 
-## 7. Home Server e acesso externo
+## 7. Home Server (recuperado nesta janela)
 
-Estado ao começar a janela: **Docker Desktop desligado**, nenhum serviço
-GasFlow respondendo (portas 8000/8090 fechadas), `adb devices` vazio.
+Estado ao começar a segunda janela: PostgreSQL em crash recovery havia 35+ min,
+backend em `Restarting` (12 reinícios), Docker Desktop ligado.
 
-Docker Desktop foi iniciado. A stack `gasflow-hs-lab-*` subiu por política
-`restart: unless-stopped`:
+Estado ao terminar a janela, lido com `docker ps`:
 
-| Container | Estado observado |
+```
+gasflow-hs-lab-postgres   Up (healthy)
+gasflow-hs-lab-redis      Up (healthy)
+gasflow-hs-lab-backend    Up (healthy)  192.168.0.218:8090->8000/tcp
+gasflow-hs-lab-whatsapp   Up (healthy)
+gasflow-hs-lab-frontend   Up (healthy)
+gasflow-hs-lab-caddy      Up (healthy)
+```
+
+A recuperação do PostgreSQL terminou sozinha. Nenhum volume foi apagado,
+nenhum banco foi recriado, nenhuma migration destrutiva foi executada.
+Disco no fim: 622 GB livres de 931 GB.
+
+### Defeitos reais encontrados e corrigidos
+
+1. **`/.well-known/gasflow-server.json` respondia 500 no container.**
+   `app/application/security/server_identity.py` importa `cryptography`, que não
+   estava em `backend/requirements.txt`. Passava no venv de desenvolvimento e
+   falhava na imagem. `cryptography>=42.0.0` foi adicionado.
+2. **O discovery anunciava o IP do bridge do Docker.**
+   Rodando em container, `_private_ipv4_addresses()` devolvia o IP interno
+   (`172.21.0.5`) — o celular nunca alcança esse endereço. Agora, dentro de
+   container, a detecção automática devolve lista vazia e os endpoints vêm de
+   `GASFLOW_LAN_ENDPOINTS`.
+3. **O endpoint anunciado (`http://<ip>:8090`) não era publicado.**
+   `docker-compose.homeserver.lan.yml` publicava só a 443 do Caddy. O backend
+   agora publica `${GASFLOW_LAN_IP}:${GASFLOW_LAN_PORT:-8090}:8000`.
+4. **O Caddy não subia com o endurecimento do compose.**
+   `cap_drop: ALL` mais a file capability do binário oficial davam
+   `exec /usr/bin/caddy: operation not permitted`. Foi adicionado
+   `cap_add: [NET_BIND_SERVICE]`; o container passou a `healthy` e emitiu
+   certificado local para `192.168.0.218`.
+
+### Evidências de `/health`, `/ready` e descoberta (container)
+
+```
+GET /health  -> 200 {"status":"healthy","service":"gasflow-backend",...}
+GET /ready   -> 200 {"status":"ready","checks":{"database":"ok","redis":"ok","whatsapp":"ok"}}
+GET /.well-known/gasflow-server.json -> 200
+  server_id        2b127ee8-8905-447b-9c5f-b447cf178bf9
+  fingerprint      sha256:278eea58b4dc0414ef375207e612b9d8c71c46b2f40534846368dbae923d139c
+  lan_endpoints    ["http://192.168.0.218:8090"]
+  public_endpoint  https://gasflow-server.shares.zrok.io
+GET /api/v1/mobile/version -> 200 latest_version 1.2.5
+```
+
+O `server_id` foi criado às `16:39:46Z` e continuou idêntico depois de recriar
+o container — persistência do volume `gasflow-hs-lab_gasflow_secrets` comprovada.
+
+Frontend e borda, verificados do host:
+
+```
+http://127.0.0.1:8088/   -> 200  (frontend no loopback do lab)
+https://127.0.0.1/       -> 200  (Caddy, certificado local)
+https://192.168.0.218/   -> sem resposta (ver abaixo)
+```
+
+### Bloqueio real da LAN: perfil de rede "Public" no Windows
+
+`Get-NetConnectionProfile` mostra `CLARO_5GA4FFB2 / Wi-Fi / Public`. O firewall
+bloqueia qualquer bind no IPv4 da Wi-Fi. Prova isolada, sem envolver o GasFlow:
+
+```
+docker run -p 127.0.0.1:18099:9000   -> http://127.0.0.1:18099   = 200
+docker run -p 192.168.0.218:18098:9000 -> http://192.168.0.218:18098 = timeout
+```
+
+Ação necessária (exige o dono da máquina, muda configuração de sistema):
+`Set-NetConnectionProfile -InterfaceAlias "Wi-Fi" -NetworkCategory Private`
+(como administrador) ou liberar a porta 8090 no firewall só para a sub-rede
+local. Depois disso o S10 alcança `http://192.168.0.218:8090`.
+
+## 8. Acesso externo (Zrok)
+
+`https://gasflow-server.shares.zrok.io/health` = **502** no fim da janela.
+Busca feita: não existe binário `zrok` no Windows, nem em `~/.zrok`, nem em
+`%LOCALAPPDATA%\zrok`, nem em `C:\ProgramData\zrok`, nem no WSL; também não há
+serviço nem processo de agente. Sem executável e sem ambiente autenticado não
+há como republicar o share reservado — e recriar o share não é permitido.
+
+Caminho alternativo documentado no repositório:
+`docker-compose.homeserver.tunnel.yml` (cloudflared) exige `TUNNEL_TOKEN`.
+
+Ação necessária: instalar o CLI do Zrok, habilitar o ambiente da conta
+(`zrok enable <token>`) e publicar `gasflow-server` apontando para `caddy:443`.
+Nenhum token foi lido, impresso ou commitado.
+
+## 9. Rede dinâmica
+
+| Item | Evidência |
 |---|---|
-| frontend, caddy, whatsapp, redis | Up (healthy) |
-| postgres | Up, **unhealthy** — `pg_isready` recusando conexões após ~35 min |
-| backend | **Restarting** (12 reinícios) enquanto o banco recuperava |
+| Persistência do `server_id` | mesmo UUID antes e depois de recriar o container |
+| Fingerprint estável | `sha256:278eea58…` idêntico nas duas leituras |
+| Endpoints descobertos | `["http://192.168.0.218:8090"]`, sem loopback e sem bridge |
+| Filtro de interfaces virtuais | `tests/test_server_identity.py` 11/11 (VirtualBox 192.168.56, QEMU 10.0.2, link-local, bridge em container) |
+| Preferência pela interface principal | teste novo: rota default em `172.20.10.5` entra; `127.0.0.1` não entra |
+| Descoberta no app | `node --test tests/serverDiscovery.test.ts tests/serverUrl.test.ts` → 14/14, exit 0 |
+| Reconfiguração após mudança de rede | não executada (não havia aparelho para acompanhar) |
 
-O PostgreSQL estava em crash recovery com fsync lento (logs de 5+ min de
-`syncing data directory`). Não há porta publicada no host no perfil lab
-(`docker-compose.homeserver.lab.yml`), então a verificação de `/health` do
-container não pôde ser feita pelo host. Comandos `docker exec`/`docker logs`
-passaram a estourar tempo com o host saturado.
+## 10. IA multi-provider
 
-**Acesso externo:** `https://gasflow-server.shares.zrok.io/health` continua
-**502** no fim da janela. O CLI `zrok` não está no PATH desta máquina e o agente
-não está publicando. Nada foi apagado nem recriado.
+Inventário (só nomes e presença, nenhum valor lido):
 
-Ação externa necessária (não destrutiva): iniciar o agente/túnel Zrok com o
-share reservado apontando para o Caddy do Home Server (porta 443 do container
-`gasflow-hs-lab-caddy`), e manter o PostgreSQL em volume local com desligamento
-limpo para não repetir o recovery longo.
+| Variável em `.env` | Situação |
+|---|---|
+| `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY` | vazia |
+| `SAMBANOVA_API_KEY`, `COHERE_API_KEY`, `ZAI_API_KEY` | vazia |
+| Ambiente do usuário do Windows | nenhuma variável `*_API_KEY` ou `AI_*` |
+| Ambiente do container do backend | nenhuma chave de IA |
 
-## 8. Homologação no S10
+Testes executados agora, sem credencial:
 
-O Samsung Galaxy S10 (SM-G973F) **não estava conectado** (`adb devices` vazio).
-Nenhum APK foi instalado, nenhum fluxo foi percorrido no aparelho, nenhuma
-captura foi feita. Isso inclui câmera, QR Code, comprovantes e sincronização
-offline.
+```
+python -m pytest tests/test_ai.py tests/test_ai_multi_provider.py
+  tests/test_ai_openrouter_core.py tests/test_ai_operational_boundaries.py
+  tests/test_ai_provider.py tests/test_ai_providers.py tests/test_ai_security_fixes.py
+  -q -m "not slow and not live"
+-> 173 passed, exit 0
+```
 
-## 9. IA multi-provider
+Isso cobre seleção de provider, fallback, timeout, 402/429, Cost Guard e
+privacidade contra transporte falso. Chamada real segue **bloqueada por
+credencial**; Ollama não foi usado e nenhuma despesa foi gerada.
 
-Não reexecutada nesta janela. O estado anterior permanece: 173 testes de
-contrato/orquestrador passam sem chave (parte da suíte completa acima);
-chamada real por provedor segue **bloqueada por credencial**. Nenhuma chave foi
-lida, impressa ou commitada. Ollama não foi usado.
+## 11. WhatsApp (Baileys)
 
-## 10. WhatsApp
+`GET /api/health` autenticado no container:
 
-Sem pareamento e sem envio real (a missão proíbe disparo durante homologação e
-não houve autorização do responsável). O serviço Baileys está de pé no container
-e responder 200 no `/api/health` não prova sessão conectada — não foi verificado
-o estado da sessão.
+```json
+{"ok":true,"uptimeSeconds":3704,
+ "whatsapp":{"accounts":[
+   {"id":"primary","name":"Marcos Gás","status":{"state":"disconnected","connected":false,"hasQr":false},"phone":null},
+   {"id":"secondary","name":"Marcos Gás 2","status":{"state":"disconnected","connected":false,"hasQr":false},"phone":null}],
+  "total":2}}
+```
 
-## 11. Desempenho
+Ou seja: HTTP 200 no health **não** significa sessão conectada — as duas contas
+estão desconectadas e sem QR pendente. `/api/ready` responde 200 porque o
+provider manager tem contas carregadas, não porque há sessão.
 
-Observações reais desta janela: suíte backend 23m36s; Vitest 9 min com jsdom
-criando 91 ambientes; build frontend 36 s; WSL/Postgres consumindo ~1,8 GB e
-recuperação de banco em disco lento dominando o boot. A alta carga foi a causa
-dos timeouts de worker do Vitest e da lentidão de `docker exec`. Builds e pulls
-não foram executados em paralelo de propósito.
+`WA_BROADCAST_ENABLED=false` no container: disparo fica em dry-run
+(`broadcast.outbound_dry_run`). Nenhuma mensagem foi enviada a cliente.
 
----
+Para reconectar é preciso pareamento por QR com o aparelho do responsável
+(`/connect` no gateway) — ação do dono do número.
 
-## 12. Commits e push desta janela
+## 12. Mobile e Samsung S10
+
+`adb devices` → vazio nas duas verificações da janela. Nada foi instalado nem
+homologado no aparelho: login, HUD, entregas, câmera, QR, comprovantes e
+reconexão continuam **não testados**.
+
+O APK que existe na árvore está pronto e íntegro:
+
+```
+app-release.apk   versionName 1.2.5  versionCode 8  minSdk 24
+package           com.gasflowdriver
+assinatura        V2, CN=GasFlow Driver, O=GasFlow, C=BR
+sha256            9de24fe6d93ab312db99ac21144158f8056126861f2e4fd760a420054f57ad44
+```
+
+`mobile/android/keystore.properties` existe (fora do git) e o `build.gradle`
+assina o release com ele. Nenhum certificado foi substituído e nenhum dado de
+app foi apagado.
+
+`npm run version:check` → `1.2.5 (8) sincronizado`, exit 0.
+
+## 13. Atualizações (OTA)
+
+`GET /api/v1/mobile/version` → `latest_version 1.2.5`, `min_required 1.2.1`,
+`download_url` **vazio**: nada anuncia um arquivo que não existe. O repositório
+continua privado; nenhum asset foi publicado e nenhum download anônimo foi
+habilitado. Download, validação de SHA-256 e instalação por OTA **não foram
+testados** — sem APK publicado não há o que baixar.
+
+## 14. Commits e push desta janela
 
 | Hash | Mensagem |
 |---|---|
-| `7030db5` | merge: integrate mobile HUD branch (d386281, cafb448) |
-| `4ffd2d0` | fix(mobile): version:check ignores CRLF so it passes on a Windows checkout |
-| `775e57b` | test(frontend): cap the vitest worker pool so jsdom forks stop timing out on a small host |
-| `9e96854` | fix(backend): wait a bounded time for a recovering PostgreSQL instead of crash-looping |
+| `a1b4f52` | fix(server): install cryptography for the discovery identity and accept a legitimate 172.x primary interface |
+| `2e2911b` | fix(home-server): publish the backend on the LAN port the discovery announces and never announce the Docker bridge IP |
+| `10a9379` | fix(home-server): let Caddy start as non-root with cap_drop ALL (file capability on the binary) |
 
-Push normal (sem force): `7102cf3..775e57b main -> main` e depois
-`775e57b..f7b9f22 main -> main`.
+Push normal (sem force) feito nesta janela.
 
-`main` = `origin/main` = `f7b9f22a04c55ebd5fa83d6052dc246bc38c61dc`,
-árvore de trabalho limpa.
-
-Commits publicados:
-
-- https://github.com/matheusvinicius1406-cpu/GasFlow/commit/7030db5
-- https://github.com/matheusvinicius1406-cpu/GasFlow/commit/4ffd2d0
-- https://github.com/matheusvinicius1406-cpu/GasFlow/commit/775e57b
-- https://github.com/matheusvinicius1406-cpu/GasFlow/commit/9e96854
-- https://github.com/matheusvinicius1406-cpu/GasFlow/commit/f7b9f22
-
-## 13. Tabela de aceitação
+## 15. Tabela de aceitação
 
 | Área | Código | Testes | Build | Homologação | Estado |
 |---|---|---|---|---|---|
-| Backend | Sim | 3005/3005 + 5 novos | imagem não reconstruída | `/health`, `/ready`, `/.well-known` ao vivo (dev) | Parcialmente concluído |
-| Frontend | Sim | 531/531 | Sim (exit 0) | Interface não vista no navegador | Parcialmente concluído |
-| Mobile | Sim (branch mobile integrada) | 313/313 + typecheck | APK não gerado nesta janela | Nenhuma no aparelho | Parcialmente concluído |
+| Backend | Sim | 3005/3005 + 173 de IA + 11 de identidade | imagem reconstruída e no ar | `/health`, `/ready`, `/.well-known`, `/api/v1/mobile/version` 200 | Concluído e comprovado |
+| Home Server | Sim (4 correções) | — | 6 containers `healthy` | Postgres recuperado; descoberta e frontend respondendo | Concluído e comprovado |
+| LAN a partir do celular | Config pronta | — | porta 8090 publicada | Bloqueada pelo perfil "Public" do Windows | Bloqueado externamente |
+| Acesso externo | Config pronta | — | — | Zrok 502; CLI ausente | Bloqueado por credencial |
+| Rede dinâmica | Sim | 11 + 14 testes | — | Troca de rede real não executada | Parcialmente concluído |
+| Frontend | Sim | 531/531 | Sim (exit 0) | `http://127.0.0.1:8088/` 200; interface não vista no navegador | Parcialmente concluído |
 | Desktop | Sim | 200/200 | Sim (exit 0) | App não aberto nesta janela | Parcialmente concluído |
-| Home Server | Sem alteração | — | — | Containers sobem; Postgres unhealthy, backend em restart | Bloqueado externamente |
-| Rede dinâmica | Sim | Testes unitários na suíte mobile | — | Troca real de IP/Wi-Fi não executada | Parcialmente concluído |
-| IA multi-provider | Sem alteração | Contratos passam | — | Chamada real sem credencial | Bloqueado externamente |
-| WhatsApp | Sem alteração | — | — | Sessão e envio não verifiçados | Não testado |
-| Atualizações | Sim (`version:check` corrigido) | Contrato de versão passa | APK não gerado | OTA desabilitado (repo privado) | Parcialmente concluído |
+| Mobile | Sim | 313/313 + 14 de descoberta + typecheck | APK 1.2.5 assinado | Nenhuma no aparelho | Bloqueado por dispositivo |
+| IA multi-provider | Sim | 173/173 sem chave | — | Chamada real sem credencial | Bloqueado por credencial |
+| WhatsApp | Sem alteração | — | Serviço `healthy` | 2 contas desconectadas, sem QR | Parcialmente concluído |
+| Atualizações | Sim | `version:check` 1.2.5 (8) | APK assinado | OTA sem download publicado; não testado | Parcialmente concluído |
 
-## 14. Pendências inevitáveis (com a ação exata)
+## 16. Ações que dependem do usuário (exatas)
 
-1. **S10 por USB** — conectar o aparelho com depuração USB e repetir a
-   homologação física (login, HUD, entregas, câmera, QR, comprovante, offline).
-2. **Zrok** — iniciar o agente com o share reservado; hoje responde 502.
-3. **PostgreSQL** — concluir a recuperação e desligar o host de forma limpa da
-   próxima vez; reconstruir a imagem do backend para levar a espera limitada de
-   boot ao container.
-4. **Credenciais de IA** — sem chave gratuita, a chamada real por provedor não
-   pode ser provada.
-5. **Keystore de produção** — necessária para gerar APK assinado para o S10;
-   nenhum certificado foi substituído.
-6. **Assinatura de manifest/APK e download retomável** — exigem chave segura e
-   trabalho nativo; permanecem não implementados.
+1. **LAN/Windows** — mudar a rede `CLARO_5GA4FFB2` para perfil Privado
+   (`Set-NetConnectionProfile -InterfaceAlias "Wi-Fi" -NetworkCategory Private`,
+   como administrador) ou liberar a porta 8090 só na sub-rede local.
+2. **Zrok** — instalar o CLI e habilitar o ambiente da conta, depois publicar o
+   share reservado `gasflow-server` apontando para o Caddy.
+3. **S10** — conectar por USB com depuração ativada e autorizar o computador.
+4. **IA** — informar chaves gratuitas (Groq, Gemini, OpenRouter free) em `.env`;
+   nenhum valor foi lido desta máquina.
+5. **WhatsApp** — parear por QR com o aparelho do responsável, fora do horário
+   de atendimento.
