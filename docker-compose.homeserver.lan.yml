@@ -85,6 +85,12 @@ services:
     user: "1000:1000"
     cap_drop:
       - ALL
+    cap_add:
+      # O binário do Caddy na imagem oficial tem file capability
+      # (CAP_NET_BIND_SERVICE). Com `cap_drop: ALL` o kernel recusa o exec
+      # ("exec /usr/bin/caddy: operation not permitted"): a capability
+      # precisa voltar ao conjunto permitido, senão o container não sobe.
+      - NET_BIND_SERVICE
     sysctls:
       # Permite o bind da 443 (dentro do netns do container) por usuário
       # não-root. File capabilities não servem aqui: o NNP as anula.
