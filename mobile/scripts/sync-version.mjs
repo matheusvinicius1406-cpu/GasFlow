@@ -163,6 +163,15 @@ function renderPackageLock(version, current) {
   );
 }
 
+/**
+ * Compara ignorando o tipo de fim de linha. Os arquivos são gravados com \n,
+ * mas o checkout do Git no Windows (core.autocrlf) entrega \r\n — comparar o
+ * texto cru fazia o `--check` acusar drift em todo arquivo já commitado.
+ */
+function sameContent(current, expected) {
+  return current !== null && current.replace(/\r\n/g, "\n") === expected.replace(/\r\n/g, "\n");
+}
+
 function writeOrCheck(path, expected, checkOnly, drift) {
   let current = null;
   try {
@@ -170,7 +179,7 @@ function writeOrCheck(path, expected, checkOnly, drift) {
   } catch {
     current = null;
   }
-  if (current === expected) return;
+  if (sameContent(current, expected)) return;
   if (checkOnly) {
     drift.push(path);
     return;
