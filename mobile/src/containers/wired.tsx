@@ -726,6 +726,11 @@ export function RouteTodayScreenWired({ navigation }: NativeStackScreenProps<Roo
   const { connection } = useConnectionStore();
   const [deliveries, setDeliveries] = useState<RouteDelivery[]>([]);
   const [error, setError] = useState<string | null>(null);
+  // Estado de dados do dashboard (briefing §5.2): primeira carga, falha e hora
+  // da última resposta boa. A tela decide o que mostrar a partir disso.
+  const [loading, setLoading] = useState(true);
+  const [dataError, setDataError] = useState(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
   // Fase 7.5: km do dia (calculado do histórico no backend).
   const [todayDistanceKm, setTodayDistanceKm] = useState<number | null>(null);
   // Estado confirmado pelo servidor — não é inferido da conexão.
@@ -739,14 +744,23 @@ export function RouteTodayScreenWired({ navigation }: NativeStackScreenProps<Roo
   const reload = useCallback(async () => {
     if (!token || !connection.baseUrl) {
       // Offline: mostra o último snapshot em memória (a fila reenvia as ações).
+      // Sem snapshot não há contador verdadeiro — a tela vai para o estado
+      // próprio em vez de exibir "0 de 0".
+      setLoading(false);
+      setDataError(true);
       return;
     }
     try {
       const list = await fetchMyDeliveries(authorizedFetch, connection.baseUrl, token);
       setDeliveries(list.map(toRoute));
       setError(null);
+      setDataError(false);
+      setLastUpdatedAt(Date.now());
     } catch {
       setError("Não foi possível atualizar a rota — confira a conexão.");
+      setDataError(true);
+    } finally {
+      setLoading(false);
     }
   }, [token, connection.baseUrl]);
 
@@ -854,6 +868,10 @@ export function RouteTodayScreenWired({ navigation }: NativeStackScreenProps<Roo
       {error ? <Banner tone="danger">{error}</Banner> : null}
       <RouteTodayScreen
         deliveries={deliveries}
+        loading={loading}
+        dataError={dataError}
+        lastUpdatedAt={lastUpdatedAt}
+        onRetry={() => void reload()}
         todayDistanceKm={todayDistanceKm ?? undefined}
         availability={availability}
         availabilityBusy={availabilityBusy}

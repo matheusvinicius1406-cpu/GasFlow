@@ -8,7 +8,7 @@
 import React from "react";
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 
-import { colors, radius, spacing, typography } from "../../theme";
+import { colors, fonts, radius, spacing, typography } from "../../theme";
 import Glyph, { type GlyphName } from "./Glyph";
 
 interface Props {
@@ -63,6 +63,7 @@ const styles = StyleSheet.create({
   },
   top: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.xs },
   label: {
+    fontFamily: fonts.text,
     color: colors.mutedForeground,
     fontSize: typography.micro,
     fontWeight: "700",
@@ -70,6 +71,6 @@ const styles = StyleSheet.create({
     textTransform: "uppercase",
     flexShrink: 1,
   },
-  value: { fontSize: 24, fontWeight: "800", marginTop: spacing.xs },
+  value: { fontFamily: fonts.display, fontSize: 24, fontWeight: "700", marginTop: spacing.xs },
   hint: { color: colors.mutedForeground, fontSize: typography.micro, marginTop: 2 },
 });

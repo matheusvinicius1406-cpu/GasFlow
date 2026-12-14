@@ -12,7 +12,7 @@
  */
 
 import React, { useEffect, useState } from "react";
-import { AppState, StatusBar } from "react-native";
+import { AppState, StatusBar, Text } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import * as Keychain from "react-native-keychain";
@@ -47,7 +47,7 @@ import {
 import { withTimeout, safeStep } from "./src/logic/async";
 import { hydrateOfflineQueue, flushPendingQueue } from "./src/containers/wired";
 import { requestLocationPermission } from "./src/logic/permissions";
-import { colors } from "./src/theme";
+import { colors, fonts } from "./src/theme";
 import UpdateScreen from "./src/screens/UpdateScreen";
 
 /**
@@ -109,6 +109,18 @@ try {
 } catch {
   setServerPinStorage(createMemoryServerPinStorage());
 }
+
+/**
+ * Tipografia base: Inter no corpo do texto, uma vez só. Títulos que pedem
+ * Sora declaram `fontFamily: fonts.display` no próprio estilo (a folha de
+ * estilo da tela vence este padrão). Sem os arquivos no build, o Android cai
+ * na fonte do sistema — nenhuma tela deixa de renderizar.
+ */
+const textWithDefaults = Text as unknown as { defaultProps?: { style?: unknown; [key: string]: unknown } };
+textWithDefaults.defaultProps = {
+  ...(textWithDefaults.defaultProps ?? {}),
+  style: [{ fontFamily: fonts.text }, textWithDefaults.defaultProps?.style],
+};
 
 /** Tempo máximo de hidratação antes de abrir a UI em modo degradado. */
 const BOOT_BUDGET_MS = 4_000;

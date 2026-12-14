@@ -100,8 +100,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
   },
   fieldFocused: {
-    borderColor: "rgba(249, 115, 22, 0.55)",
-    backgroundColor: "rgba(249, 115, 22, 0.05)",
+    borderColor: "rgba(255, 107, 0, 0.55)",
+    backgroundColor: "rgba(255, 107, 0, 0.05)",
   },
   fieldError: { borderColor: "rgba(248, 113, 113, 0.6)" },
   leading: { marginRight: spacing.sm },

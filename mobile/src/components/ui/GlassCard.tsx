@@ -34,7 +34,7 @@ interface Props {
 
 const TONE_BORDER: Record<GlassTone, string> = {
   default: glass.border,
-  brand: "rgba(249, 115, 22, 0.30)",
+  brand: "rgba(255, 107, 0, 0.30)",
   success: "rgba(52, 211, 153, 0.26)",
   danger: "rgba(248, 113, 113, 0.28)",
   info: "rgba(96, 165, 250, 0.26)",
@@ -43,7 +43,7 @@ const TONE_BORDER: Record<GlassTone, string> = {
 
 const TONE_TINT: Record<GlassTone, string | null> = {
   default: null,
-  brand: "rgba(249, 115, 22, 0.05)",
+  brand: "rgba(255, 107, 0, 0.05)",
   success: "rgba(52, 211, 153, 0.04)",
   danger: "rgba(248, 113, 113, 0.04)",
   info: "rgba(96, 165, 250, 0.04)",

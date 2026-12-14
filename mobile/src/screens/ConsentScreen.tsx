@@ -102,7 +102,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.xl,
     backgroundColor: glass.surface,
     borderWidth: 1,
-    borderColor: "rgba(249, 115, 22, 0.3)",
+    borderColor: "rgba(255, 107, 0, 0.3)",
     alignItems: "center",
     justifyContent: "center",
     marginBottom: spacing.md,

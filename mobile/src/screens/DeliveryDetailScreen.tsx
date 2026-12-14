@@ -39,7 +39,7 @@ import {
 } from "../logic/location/navigation";
 import { canAttachProof } from "../logic/proofs";
 import { useResponsive } from "../hooks/useResponsive";
-import { colors, glass, radius, spacing, typography } from "../theme";
+import { colors, fonts, glass, radius, spacing, typography } from "../theme";
 
 export interface DeliveryDetail {
   delivery_id: string;
@@ -361,7 +361,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.6,
     textTransform: "uppercase",
   },
-  name: { color: colors.foreground, fontSize: typography.h2, fontWeight: "800", marginTop: 2 },
+  name: { fontFamily: fonts.display, color: colors.foreground, fontSize: typography.h2, fontWeight: "700", marginTop: 2 },
   infoRow: { flexDirection: "row", gap: spacing.md, marginBottom: spacing.md, alignItems: "flex-start" },
   infoBadge: {
     width: 34,
@@ -384,6 +384,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.md,
   },
   sectionTitle: {
+    fontFamily: fonts.display,
     color: colors.foreground,
     fontSize: typography.h3,
     fontWeight: "700",
@@ -413,7 +414,7 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   timelineDotDone: { backgroundColor: colors.success, borderColor: colors.success },
-  timelineDotCurrent: { borderColor: colors.brand, backgroundColor: "rgba(249,115,22,0.18)" },
+  timelineDotCurrent: { borderColor: colors.brand, backgroundColor: "rgba(255, 107, 0,0.18)" },
   timelineLine: { width: 2, flex: 1, minHeight: 22, backgroundColor: "rgba(255,255,255,0.10)" },
   timelineLineDone: { backgroundColor: "rgba(52, 211, 153, 0.45)" },
   timelineLabel: { flex: 1, color: colors.mutedForeground, fontSize: typography.bodySm, paddingTop: 1, lineHeight: 20 },

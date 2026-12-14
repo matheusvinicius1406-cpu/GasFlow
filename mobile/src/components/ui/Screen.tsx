@@ -53,9 +53,11 @@ export default function Screen({
   const responsive = useResponsive();
 
   const horizontal = responsive.gutter + responsive.sidebarInset;
+  // Reserva a altura TOTAL da barra (barra + folga + safe area) para o último
+  // card da lista nunca ficar sob a navegação (briefing mobile §5.3).
   const bottom =
-    (reserveNav && responsive.navigation === "tabs" ? layout.tabBarHeight + insets.bottom : 0) +
-    spacing.xl;
+    (reserveNav && responsive.navigation === "tabs" ? layout.tabBarReserve + insets.bottom : 0) +
+    spacing.lg;
 
   const inner = (
     <View
@@ -118,7 +120,7 @@ const styles = StyleSheet.create({
     height: 320,
     top: -160,
     left: -110,
-    backgroundColor: "rgba(249, 115, 22, 0.07)",
+    backgroundColor: "rgba(255, 107, 0, 0.06)",
   },
   glowInfo: {
     width: 280,

@@ -9,7 +9,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Animated, Easing, StyleSheet, Text, View } from "react-native";
 
-import { colors, glass, radius, spacing, typography } from "../../theme";
+import { colors, fonts, glass, radius, spacing, typography } from "../../theme";
 
 interface Props {
   label?: string;
@@ -91,6 +91,6 @@ const styles = StyleSheet.create({
     width: "72%",
   },
   skeletonLineShort: { width: "45%", backgroundColor: "rgba(255, 255, 255, 0.06)" },
-  label: { color: colors.foreground, fontSize: typography.bodySm, fontWeight: "600" },
+  label: { fontFamily: fonts.display, color: colors.foreground, fontSize: typography.bodySm, fontWeight: "700" },
   message: { color: colors.mutedForeground, fontSize: typography.caption, textAlign: "center" },
 });
