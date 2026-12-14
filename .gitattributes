@@ -1,0 +1,5 @@
+# O checkout do Windows usa core.autocrlf=true, mas bash e systemd não aceitam
+# CRLF: o script morre com "set: pipefail\r: invalid option name" e a unit não
+# sobe. Estes arquivos ficam sempre com LF, inclusive no disco.
+*.sh text eol=lf
+deploy/home-server/systemd/** text eol=lf
