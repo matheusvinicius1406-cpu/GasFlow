@@ -223,8 +223,19 @@ não foram executados em paralelo de propósito.
 | `775e57b` | test(frontend): cap the vitest worker pool so jsdom forks stop timing out on a small host |
 | `9e96854` | fix(backend): wait a bounded time for a recovering PostgreSQL instead of crash-looping |
 
-Push normal: `7102cf3..9e96854 main -> main` (sem force).
-Hash final da `main`: ver a seção 20 (preenchido após o push do relatório).
+Push normal (sem force): `7102cf3..775e57b main -> main` e depois
+`775e57b..f7b9f22 main -> main`.
+
+`main` = `origin/main` = `f7b9f22a04c55ebd5fa83d6052dc246bc38c61dc`,
+árvore de trabalho limpa.
+
+Commits publicados:
+
+- https://github.com/matheusvinicius1406-cpu/GasFlow/commit/7030db5
+- https://github.com/matheusvinicius1406-cpu/GasFlow/commit/4ffd2d0
+- https://github.com/matheusvinicius1406-cpu/GasFlow/commit/775e57b
+- https://github.com/matheusvinicius1406-cpu/GasFlow/commit/9e96854
+- https://github.com/matheusvinicius1406-cpu/GasFlow/commit/f7b9f22
 
 ## 13. Tabela de aceitação
 
