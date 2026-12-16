@@ -174,19 +174,35 @@ Revisão das telas e componentes alterados: alvos de toque, contraste, rótulos 
 - Conferido sem pendência: alvos de 44–48 dp nos botões, chips, busca, avatar, link do Perfil e ações do detalhe; contraste de `faint`, `mutedForeground`, `brand`, `gold`, `success` e `danger` sobre as superfícies; ícones `Glyph` são Views decorativas, sem ruído para leitor de tela.
 - Limite: auditoria estática. TalkBack, foco de teclado e ordem de leitura não foram testados em aparelho.
 
+## 13.2 Testes de renderização de UI (2026-12-16)
+
+Instalados como dependências de desenvolvimento: `jest@29.7.0`, `babel-jest@29.7.0`, `@types/jest@29.5.14`, `react-test-renderer@18.3.1` e `@testing-library/react-native@12.9.0` (compatíveis com React 18.3.1 e RN 0.76).
+
+- Configuração: `jest.config.js` (preset `react-native`, `testMatch` em `tests/ui/**/*.test.tsx`) e `jest.setup.js` (matchers da RNTL e mock de safe area com 393 dp).
+- Scripts: `npm test` roda `node --test` e depois `npm run test:ui` (`jest --runInBand`). `tsconfig.json` passou a incluir `tests/**/*.tsx`.
+- 28 testes em 7 arquivos, todos passando:
+  - `tests/ui/LoginScreen.test.tsx`: rótulo dos campos, botão mostrar/ocultar senha com estado `selected`, botão Entrar com `busy`/`disabled` durante envio, erros de validação e tentar conexão offline.
+  - `tests/ui/DeliveriesScreen.test.tsx`: papel `tab` e estado `selected` dos 7 filtros, troca de filtro, rótulo da busca e botão limpar, anúncio de sincronização no card.
+  - `tests/ui/DeliveryDetailScreen.test.tsx`: estados da linha do tempo por texto, entrega pendente, selo de sincronização, falha pendente, estado `expanded` de “Reportar problema” e confirmação de conclusão.
+  - `tests/ui/RouteTodayScreen.test.tsx`: barra de progresso com rótulo e valor, avatar, disponibilidade, ações e ausência de progresso no carregamento.
+  - `tests/ui/ConsentScreen.test.tsx`: papel `checkbox`, estado `checked` e botão Aceitar habilitado só após marcar.
+  - `tests/ui/ProofAndUpdate.test.tsx`: rótulo e dica da área de assinatura, botões desabilitados, aviso sem módulo nativo, título como cabeçalho e barra de download como `progressbar`.
+  - `tests/ui/ProfileAndAssistant.test.tsx`: rótulos de link e saída, dados de fila/consentimento, campo de mensagem e envio bloqueado (inclusive offline).
+- A barra de progresso do `RouteTodayScreen` recebeu `accessible` para ser exposta como elemento próprio ao leitor de tela.
+- Limite: os testes rodam em ambiente simulado (Jest/RNTL), não em aparelho. TalkBack, teclado e leitura em tela real continuam pendentes de homologação.
+
 ## 14. Pendências
 
 - Gerar APK release no computador com SDK/Java/keystore.
 - Homologar no S10: login com teclado aberto, dashboard nos cinco estados, busca/filtros, detalhe com confirmação, falha com motivo, comprovante (foto + assinatura), offline → online com fila, assistente online/offline, QR/pareamento.
 - Validar TalkBack e fonte ampliada.
 - Validar visualmente as telas em 360, 384, 393, 411 e 430 dp (o teste de layout cobre o cálculo, não a renderização).
-- Avaliar teste de renderização de componentes em etapa futura, caso a equipe decida instalar biblioteca de testes de UI.
 - Evoluir câmera/QR nativos, se desejado, em missão própria com dependências nativas e build no computador.
 
 ## 15. Evidências
 
 - `npm run typecheck` → exit 0 (sem saída de erro).
-- `npm test` → 317 pass / 0 fail.
+- `npm test` → 317 testes de lógica pass / 0 fail + 28 testes de UI (7 suítes) pass / 0 fail.
 - `npm run version:check` → `[version] OK — 1.2.5 (8) sincronizado`.
 - Bundle Metro → `/tmp/gasflow-mobile.bundle` (1,5 MB), `/tmp/gasflow-mobile-assets` (21 assets), exit 0.
 - `git status --short` → 35 arquivos modificados em `mobile/` + este relatório em `docs/`; nenhum arquivo fora do escopo.
@@ -223,12 +239,12 @@ Critério: cada item abaixo só conta como comprovado quando o código está apl
 | 22 | Rótulos e estados de acessibilidade nos componentes alterados | Concluído + corrigido (auditoria estática) |
 | 23 | Performance: memo, FlatList, busca local, sem novas dependências | Concluído |
 | 24 | `npm run typecheck` | Concluído |
-| 25 | `npm test` | Concluído — 317/317 |
+| 25 | `npm test` | Concluído — 317/317 lógica + 28/28 UI |
 | 26 | `npm run version:check` | Concluído |
 | 27 | Bundle JS de produção Android | Concluído |
-| 28 | Testes automatizados de renderização dos componentes alterados | Não executado (sem biblioteca de UI) |
+| 28 | Testes automatizados de renderização dos componentes alterados | Concluído + testado — 28 testes de UI |
 | 29 | Build APK | Bloqueado (sem Java/Android SDK/keystore) |
 | 30 | Homologação física no S10 (inclui teclado, overflow visual, TalkBack, câmera/QR) | Bloqueado (sem adb/aparelho) |
 
-**Cobertura comprovada: 27 de 30 itens = 90%.**  
-Itens 28–30 (10%) não foram concluídos: um não executado e dois bloqueados pelo ambiente. A implementação visual das telas está feita e compila, mas **não foi vista em execução**; a validação visual e física depende do build e da homologação no aparelho.
+**Cobertura comprovada: 28 de 30 itens = 93%.**  
+Itens 29–30 (7%) estão bloqueados pelo ambiente: build APK e homologação física no aparelho. A implementação visual das telas está feita, compila e tem testes de renderização em ambiente simulado, mas **não foi vista em execução em aparelho**; a validação visual e física depende do build e da homologação no S10.

@@ -317,6 +317,7 @@ export default function RouteTodayScreen({
                 {view.showCounters ? (
                   <View
                     style={styles.track}
+                    accessible
                     accessibilityRole="progressbar"
                     accessibilityLabel="Progresso das entregas de hoje"
                     accessibilityValue={{ min: 0, max: 100, now: percent, text: `${percent}%` }}
