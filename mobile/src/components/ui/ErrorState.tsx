@@ -9,7 +9,7 @@
 import React from "react";
 import { StyleSheet, Text, View } from "react-native";
 
-import { colors, fonts, glass, radius, spacing, typography } from "../../theme";
+import { colors, fonts, radius, spacing, typography } from "../../theme";
 import Button from "./Button";
 import Glyph from "./Glyph";
 
@@ -49,10 +49,10 @@ const styles = StyleSheet.create({
   wrap: {
     alignItems: "center",
     padding: spacing.xl,
-    backgroundColor: glass.surfaceSoft,
+    backgroundColor: colors.surfaceCard,
     borderRadius: radius.xl,
     borderWidth: 1,
-    borderColor: glass.border,
+    borderColor: colors.border,
     gap: spacing.sm,
   },
   badge: {

@@ -2,56 +2,73 @@
  * Design system do GasFlow Driver — identidade Obsidian/Energia.
  *
  * Uma única fonte de verdade para cor, tipografia, espaçamento, raio, sombra,
- * vidro, movimento e layout. Nenhuma tela deve escrever hex solto.
+ * movimento e layout. Nenhuma tela deve escrever hex solto.
  *
- * Direção visual (briefing mobile §5.1):
- * - Obsidian #101114 como fundo; Grafite #24262B como superfície;
- * - Laranja Energia #FF6B00 só para ação/destaque, nunca como decoração;
+ * Direção visual:
+ * - Obsidian #101114 como fundo;
+ * - superfícies discretas em camadas (card, card elevado, Grafite #24262B para
+ *   controles e estados elevados);
+ * - Laranja Energia #FF6B00 só para ação/destaque;
  * - Dourado Confiança #F5B52E para atenção e pendência de sincronização;
+ * - Verde de sucesso para confirmações, nunca para ações primárias;
  * - Branco #F4F4F4 para texto principal (nunca #fff puro);
  * - Sora nos títulos, Inter no corpo. Os arquivos estão em
- *   `android/app/src/main/assets/fonts` (RN resolve a família pelo nome);
- * - minimalista: camadas discretas, sem excesso de gradiente, vidro ou sombra.
+ *   `android/app/src/main/assets/fonts` (RN resolve a família pelo nome).
+ *
+ * A superfície é sólida e calma: sem brilho, sem vidro decorativo e sem sombra
+ * pesada. Profundidade vem de luminosidade e borda de 1 dp.
  */
 
 export const colors = {
   /** Obsidian — fundo base. */
   background: "#101114",
-  /** Fundo elevado (headers, sheet). */
+  /** Fundo elevado (cabeçalhos, barras, sheet). */
   backgroundSecondary: "#16181C",
-  /** Grafite — superfície de card sólida (fallback do vidro). */
+  /** Card discreto — primeira camada acima do Obsidian. */
+  surfaceCard: "#181A1F",
+  /** Card em destaque (próxima entrega, hero). */
+  surfaceCardStrong: "#1D1F25",
+  /** Poço de campo/trilha — abaixo do card. */
+  surfaceInset: "#0D0F12",
+  /** Grafite — superfície oficial de controles e estados elevados. */
   surface: "#24262B",
   /** Grafite interativo (linha pressionada). */
   surfaceHover: "#2C2F36",
   /** Superfície muted (trilhas, chips neutros). */
   surfaceMuted: "#33363D",
-  border: "rgba(255, 255, 255, 0.09)",
-  borderStrong: "rgba(255, 255, 255, 0.16)",
+  border: "rgba(244, 244, 244, 0.09)",
+  borderStrong: "rgba(244, 244, 244, 0.16)",
   /** Texto principal — branco suave (#F4F4F4), nunca #fff puro. */
   foreground: "#F4F4F4",
   /** Texto secundário com contraste AA sobre o Obsidian. */
-  mutedForeground: "#A7ACB8",
+  mutedForeground: "#B0B4BE",
+  /** Texto terciário (placeholders, legendas não essenciais). */
+  faint: "#8E919C",
   /** Laranja Energia — ação e destaque. */
   brand: "#FF6B00",
-  brandHover: "#FF8533",
-  brandSoft: "rgba(255, 107, 0, 0.16)",
+  brandHover: "#FF8A33",
+  brandSoft: "rgba(255, 107, 0, 0.14)",
   brandGlow: "rgba(255, 107, 0, 0.28)",
   /** Borda/realce laranja padronizada (evita rgba solto nas telas). */
   brandBorder: "rgba(255, 107, 0, 0.38)",
   /** Dourado Confiança — atenção, pendência de sincronização. */
   gold: "#F5B52E",
-  goldSoft: "rgba(245, 181, 46, 0.15)",
-  goldBorder: "rgba(245, 181, 46, 0.38)",
+  goldSoft: "rgba(245, 181, 46, 0.13)",
+  goldBorder: "rgba(245, 181, 46, 0.36)",
   success: "#34D399",
-  successSoft: "rgba(52, 211, 153, 0.14)",
+  successSoft: "rgba(52, 211, 153, 0.13)",
+  successBorder: "rgba(52, 211, 153, 0.34)",
   warning: "#F5B52E",
-  warningSoft: "rgba(245, 181, 46, 0.15)",
+  warningSoft: "rgba(245, 181, 46, 0.13)",
+  warningBorder: "rgba(245, 181, 46, 0.36)",
   danger: "#F87171",
-  dangerSoft: "rgba(248, 113, 113, 0.14)",
+  dangerSoft: "rgba(248, 113, 113, 0.13)",
+  dangerBorder: "rgba(248, 113, 113, 0.34)",
   info: "#60A5FA",
-  infoSoft: "rgba(96, 165, 250, 0.14)",
+  infoSoft: "rgba(96, 165, 250, 0.13)",
+  infoBorder: "rgba(96, 165, 250, 0.32)",
   white: "#F4F4F4",
-  overlay: "rgba(10, 11, 13, 0.72)",
+  overlay: "rgba(10, 11, 13, 0.76)",
 } as const;
 
 /**
@@ -67,27 +84,23 @@ export const fonts = {
 } as const;
 
 /**
- * Tokens do vidro. `surface` é aplicado sobre o fundo com camadas; `border` e
- * `highlight` criam a aresta iluminada discreta.
+ * Tokens de vidro mantidos para compatibilidade de imports antigos. O visual
+ * atual usa superfícies sólidas; estes valores não são aplicados em cards.
  */
 export const glass = {
-  /** Superfície translúcida padrão. */
   surface: "rgba(255, 255, 255, 0.055)",
-  /** Superfície mais presente (hero, barra de navegação). */
   surfaceStrong: "rgba(255, 255, 255, 0.085)",
-  /** Superfície sutil (linhas, chips). */
   surfaceSoft: "rgba(255, 255, 255, 0.035)",
   border: "rgba(255, 255, 255, 0.10)",
   borderStrong: "rgba(255, 255, 255, 0.17)",
-  /** Linha interna superior que simula o reflexo. */
   highlight: "rgba(255, 255, 255, 0.20)",
-  /** Base sólida usada quando o efeito translúcido não é suportado. */
   fallbackSurface: "#24262B",
-  /** Sombra de elevação (leve — vidro não tem sombra dura). */
   shadowColor: "#000000",
 } as const;
 
+/** Grade de 4 dp. Respiros de layout usam múltiplos de 8 quando possível. */
 export const spacing = {
+  xxs: 2,
   xs: 4,
   sm: 8,
   md: 12,
@@ -97,12 +110,14 @@ export const spacing = {
   xxxl: 32,
 } as const;
 
+/** Raios por nível: chip/controle curto, card, sheet e pílula. */
 export const radius = {
   sm: 8,
   md: 12,
+  control: 14,
   lg: 16,
-  xl: 22,
-  xxl: 28,
+  xl: 20,
+  xxl: 24,
   full: 999,
 } as const;
 
@@ -118,21 +133,21 @@ export const typography = {
   micro: 11,
 } as const;
 
-/** Sombras suaves (nada de elevação pesada sobre o vidro). */
+/** Sombras suaves — usadas só em overlays e navegação flutuante. */
 export const shadows = {
   card: {
     shadowColor: glass.shadowColor,
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.28,
-    shadowRadius: 14,
-    elevation: 2,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.2,
+    shadowRadius: 10,
+    elevation: 1,
   },
   floating: {
     shadowColor: glass.shadowColor,
-    shadowOffset: { width: 0, height: 14 },
-    shadowOpacity: 0.42,
-    shadowRadius: 28,
-    elevation: 12,
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.36,
+    shadowRadius: 24,
+    elevation: 10,
   },
 } as const;
 
@@ -148,14 +163,10 @@ export const breakpoints = {
 
 /** Dimensões de layout compartilhadas (dp). */
 export const layout = {
-  /** Altura da barra inferior (sem a safe area e sem o padding superior). */
-  tabBarHeight: 68,
-  /**
-   * Altura total ocupada pela barra acima da safe area: altura + padding
-   * superior + folga inferior. As telas reservam este valor para nenhum item
-   * da lista ficar sob a barra.
-   */
-  tabBarReserve: 84,
+  /** Altura da barra inferior (sem a safe area). */
+  tabBarHeight: 64,
+  /** Altura total reservada acima da safe area para a barra + respiro. */
+  tabBarReserve: 76,
   /** Largura da sidebar recolhida (rail de ícones). */
   sidebarRail: 84,
   /** Largura da sidebar expandida. */
@@ -173,7 +184,7 @@ export const layout = {
 } as const;
 
 /**
- * Movimento (briefing mobile §11). Curvas e durações iguais em todo o app:
+ * Movimento. Curvas e durações iguais em todo o app:
  * toque 120–150 ms, entrada 250 ms, saída 175 ms, hero 500 ms, stagger 50 ms.
  */
 export const motion = {
@@ -208,6 +219,6 @@ export const statusTheme: Record<string, { label: string; fg: string; bg: string
   DELIVERED: { label: "Entregue", fg: colors.success, bg: colors.successSoft },
   FAILED: { label: "Falhou", fg: colors.danger, bg: colors.dangerSoft },
   /** Cancelada é desfecho próprio, não uma falha: rótulo e cor separados. */
-  CANCELLED: { label: "Cancelada", fg: colors.mutedForeground, bg: "rgba(255,255,255,0.05)" },
-  CANCELED: { label: "Cancelada", fg: colors.mutedForeground, bg: "rgba(255,255,255,0.05)" },
+  CANCELLED: { label: "Cancelada", fg: colors.mutedForeground, bg: colors.surface },
+  CANCELED: { label: "Cancelada", fg: colors.mutedForeground, bg: colors.surface },
 };

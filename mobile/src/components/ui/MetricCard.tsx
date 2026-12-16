@@ -1,5 +1,5 @@
 /**
- * MetricCard — número + rótulo em vidro (contadores do dashboard).
+ * MetricCard — número + rótulo (indicadores do dashboard e histórico).
  *
  * Recebe a largura calculada pela tela (grade responsiva) para não depender de
  * `flex: 1` em listas que quebram em 1 coluna no celular compacto.
@@ -28,17 +28,29 @@ const TONE: Record<NonNullable<Props["tone"]>, string> = {
   info: colors.info,
 };
 
-export default function MetricCard({ label, value, hint, tone = "default", glyph, style }: Props) {
+function MetricCard({ label, value, hint, tone = "default", glyph, style }: Props) {
   const color = TONE[tone];
   return (
-    <View style={[styles.card, style]}>
+    <View
+      style={[styles.card, style]}
+      accessible
+      accessibilityLabel={`${label}: ${value}${hint ? `, ${hint}` : ""}`}
+    >
       <View style={styles.top}>
         <Text style={styles.label} numberOfLines={1}>
           {label}
         </Text>
-        {glyph ? <Glyph name={glyph} size={15} color={tone === "default" ? colors.mutedForeground : color} /> : null}
+        {glyph ? (
+          <Glyph name={glyph} size={15} color={tone === "default" ? colors.faint : color} />
+        ) : null}
       </View>
-      <Text style={[styles.value, { color }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+      <Text
+        style={[styles.value, { color }]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.7}
+        maxFontSizeMultiplier={1.2}
+      >
         {value}
       </Text>
       {hint ? (
@@ -50,27 +62,33 @@ export default function MetricCard({ label, value, hint, tone = "default", glyph
   );
 }
 
+export default React.memo(MetricCard);
+
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: "rgba(255, 255, 255, 0.045)",
+    backgroundColor: colors.surfaceCard,
     borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.08)",
+    borderColor: colors.border,
     borderRadius: radius.lg,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.md,
-    minHeight: 82,
+    minHeight: 80,
     justifyContent: "space-between",
   },
   top: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.xs },
   label: {
     fontFamily: fonts.text,
     color: colors.mutedForeground,
-    fontSize: typography.micro,
-    fontWeight: "700",
-    letterSpacing: 0.7,
-    textTransform: "uppercase",
+    fontSize: typography.caption,
+    fontWeight: "600",
     flexShrink: 1,
   },
-  value: { fontFamily: fonts.display, fontSize: 24, fontWeight: "700", marginTop: spacing.xs },
-  hint: { color: colors.mutedForeground, fontSize: typography.micro, marginTop: 2 },
+  value: {
+    fontFamily: fonts.display,
+    fontSize: 24,
+    fontWeight: "700",
+    marginTop: spacing.xs,
+    fontVariant: ["tabular-nums"],
+  },
+  hint: { color: colors.faint, fontSize: typography.micro, marginTop: 2 },
 });

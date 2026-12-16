@@ -28,7 +28,7 @@ export const CONNECTION_INFO: Record<ConnectionMode, { label: string; fg: string
   lan: { label: "Depósito (LAN)", fg: colors.success, bg: colors.successSoft },
   cloud: { label: "Nuvem", fg: colors.info, bg: colors.infoSoft },
   offline: { label: "Offline", fg: colors.warning, bg: colors.warningSoft },
-  checking: { label: "Conectando…", fg: colors.mutedForeground, bg: "rgba(255,255,255,0.06)" },
+  checking: { label: "Conectando…", fg: colors.mutedForeground, bg: colors.surface },
 };
 
 export default function ConnectionIndicator({
@@ -106,6 +106,6 @@ const styles = StyleSheet.create({
     lineHeight: 15,
     maxWidth: 300,
   },
-  retry: { paddingVertical: 2, paddingHorizontal: spacing.sm, minHeight: 32, justifyContent: "center" },
+  retry: { paddingVertical: 2, paddingHorizontal: spacing.md, minHeight: 44, justifyContent: "center" },
   retryText: { color: colors.brand, fontSize: typography.caption, fontWeight: "800" },
 });

@@ -8,18 +8,16 @@
 
 import React, { useEffect, useRef } from "react";
 import {
+  AccessibilityInfo,
   View,
   Text,
   Animated,
   StyleSheet,
   StatusBar,
-  Dimensions,
 } from "react-native";
 
 import Logo from "../components/ui/Logo";
-import { colors, spacing, typography } from "../theme";
-
-const { width } = Dimensions.get("window");
+import { colors, fonts, motion, spacing, typography } from "../theme";
 
 interface AnimatedSplashProps {
   visible: boolean;
@@ -34,64 +32,81 @@ export default function AnimatedSplash({ visible }: AnimatedSplashProps) {
   const containerOpacity = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
+    let alive = true;
+    let pulse: Animated.CompositeAnimation | null = null;
+
+    const start = (reduce: boolean) => {
+      if (!alive) return;
+      if (reduce) {
+        logoScale.setValue(1);
+        logoOpacity.setValue(1);
+        textOpacity.setValue(1);
+        subtitleOpacity.setValue(1);
+        return;
+      }
+
+      Animated.sequence([
+        Animated.parallel([
+          Animated.spring(logoScale, {
+            toValue: 1,
+            friction: 7,
+            tension: 40,
+            useNativeDriver: true,
+          }),
+          Animated.timing(logoOpacity, {
+            toValue: 1,
+            duration: motion.hero,
+            useNativeDriver: true,
+          }),
+        ]),
+        Animated.timing(textOpacity, {
+          toValue: 1,
+          duration: motion.enter,
+          useNativeDriver: true,
+        }),
+        Animated.timing(subtitleOpacity, {
+          toValue: 1,
+          duration: motion.enter,
+          useNativeDriver: true,
+        }),
+      ]).start();
+
+      pulse = Animated.loop(
+        Animated.sequence([
+          Animated.timing(pulseScale, {
+            toValue: 1.04,
+            duration: motion.hero * 2,
+            useNativeDriver: true,
+          }),
+          Animated.timing(pulseScale, {
+            toValue: 1,
+            duration: motion.hero * 2,
+            useNativeDriver: true,
+          }),
+        ]),
+      );
+      pulse.start();
+    };
+
     if (!visible) {
-      // Fade-out quando o boot termina
       Animated.timing(containerOpacity, {
         toValue: 0,
-        duration: 400,
+        duration: motion.exit,
         useNativeDriver: true,
       }).start();
-      return;
+      return () => {
+        alive = false;
+      };
     }
 
-    // Sequência de entrada
-    Animated.sequence([
-      // Logo aparece com scale
-      Animated.parallel([
-        Animated.spring(logoScale, {
-          toValue: 1,
-          friction: 6,
-          tension: 40,
-          useNativeDriver: true,
-        }),
-        Animated.timing(logoOpacity, {
-          toValue: 1,
-          duration: 500,
-          useNativeDriver: true,
-        }),
-      ]),
-      // Texto aparece
-      Animated.timing(textOpacity, {
-        toValue: 1,
-        duration: 400,
-        useNativeDriver: true,
-      }),
-      // Subtítulo aparece
-      Animated.timing(subtitleOpacity, {
-        toValue: 1,
-        duration: 400,
-        useNativeDriver: true,
-      }),
-    ]).start();
+    void AccessibilityInfo.isReduceMotionEnabled()
+      .then(start)
+      .catch(() => start(false));
 
-    // Pulse contínuo no logo
-    const pulse = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseScale, {
-          toValue: 1.08,
-          duration: 1200,
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulseScale, {
-          toValue: 1,
-          duration: 1200,
-          useNativeDriver: true,
-        }),
-      ])
-    );
-    pulse.start();
-
-    return () => pulse.stop();
+    return () => {
+      alive = false;
+      pulse?.stop();
+    };
   }, [visible, logoScale, logoOpacity, textOpacity, subtitleOpacity, pulseScale, containerOpacity]);
 
   if (!visible) return null;
@@ -99,9 +114,6 @@ export default function AnimatedSplash({ visible }: AnimatedSplashProps) {
   return (
     <Animated.View style={[styles.container, { opacity: containerOpacity }]} testID="animated-splash">
       <StatusBar barStyle="light-content" backgroundColor={colors.background} />
-
-      {/* Glow de fundo */}
-      <View style={styles.glow} />
 
       {/* Logo com pulse */}
       <Animated.View
@@ -151,18 +163,11 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     zIndex: 9999,
   },
-  glow: {
-    position: "absolute",
-    width: width * 0.7,
-    height: width * 0.7,
-    borderRadius: (width * 0.7) / 2,
-    backgroundColor: colors.brandSoft,
-    top: "28%",
-  },
   logoContainer: {
     marginBottom: spacing.xl,
   },
   title: {
+    fontFamily: fonts.display,
     fontSize: typography.display,
     fontWeight: "800",
     color: colors.foreground,

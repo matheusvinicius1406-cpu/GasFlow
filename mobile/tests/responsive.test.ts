@@ -59,6 +59,17 @@ test("412/440 dp continuam em barra inferior (não viram tablet)", () => {
   }
 });
 
+test("larguras de aparelho reais (360, 384, 393, 411 e 430 dp) cabem em 2 colunas", () => {
+  for (const width of [360, 384, 393, 411, 430]) {
+    const result = layout(width, 869);
+    assert.equal(result.navigation, "tabs", `largura ${width}`);
+    assert.equal(result.columns, 2, `largura ${width}`);
+    assert.equal(result.compact, false, `largura ${width}`);
+    assert.equal(result.gutter, 16, `largura ${width}`);
+    assert.ok(gridItemWidth(width - result.gutter * 2, result.columns, 0, 8) >= 150, `largura ${width}`);
+  }
+});
+
 test("600+ dp: navegação lateral, 4 colunas e largura máxima de leitura", () => {
   const tablet = layout(600, 960);
   assert.equal(tablet.navigation, "rail");

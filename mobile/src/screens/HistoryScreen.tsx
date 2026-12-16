@@ -6,7 +6,7 @@
  * - data inválida não é inventada: aparece "data não registrada";
  * - comprovante é mostrado como contagem/assinatura, sem thumbnail.
  *
- * Visual: resumo em métricas de vidro, linhas com status e estados de
+ * Visual: resumo em métricas discretas, linhas com status e estados de
  * carregamento/erro/vazio consistentes com o resto do app.
  */
 
@@ -26,7 +26,7 @@ import Screen from "../components/ui/Screen";
 import StatusChip from "../components/ui/StatusChip";
 import { useResponsive } from "../hooks/useResponsive";
 import { formatHistoryDate, historySummary, type HistoryItem } from "../logic/history";
-import { colors, glass, radius, spacing, typography } from "../theme";
+import { colors, fonts, radius, spacing, typography } from "../theme";
 import { gridItemWidth } from "../theme/responsive";
 
 interface Props {
@@ -133,14 +133,11 @@ export default function HistoryScreen({
         ListHeaderComponent={
           <View style={styles.header}>
             <View style={styles.titleRow}>
-              <View>
+              <View style={styles.titleText}>
                 <Text style={styles.title} allowFontScaling maxFontSizeMultiplier={1.2}>
                   Histórico
                 </Text>
                 <Text style={styles.subtitle}>Entregas finalizadas e sincronizadas</Text>
-              </View>
-              <View style={styles.titleBadge}>
-                <Glyph name="history" size={19} color={colors.brand} />
               </View>
             </View>
 
@@ -219,19 +216,16 @@ const styles = StyleSheet.create({
   list: { flex: 1 },
   content: { paddingBottom: spacing.xxl, flexGrow: 1 },
   header: { marginBottom: spacing.md },
-  titleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.md },
-  title: { color: colors.foreground, fontSize: typography.h1, fontWeight: "800", letterSpacing: -0.4 },
-  subtitle: { color: colors.mutedForeground, fontSize: typography.caption, marginTop: 2 },
-  titleBadge: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: "rgba(255, 107, 0, 0.32)",
-    backgroundColor: colors.brandSoft,
-    alignItems: "center",
-    justifyContent: "center",
+  titleRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
+  titleText: { flex: 1 },
+  title: {
+    fontFamily: fonts.display,
+    color: colors.foreground,
+    fontSize: typography.h1,
+    fontWeight: "800",
+    letterSpacing: -0.4,
   },
+  subtitle: { color: colors.mutedForeground, fontSize: typography.label, marginTop: 3 },
   metricsGrid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginTop: spacing.lg },
   errorWrap: { marginTop: spacing.lg },
   row: { overflow: "hidden" },
@@ -242,9 +236,9 @@ const styles = StyleSheet.create({
   address: { flex: 1, color: colors.mutedForeground, fontSize: typography.bodySm, lineHeight: 19 },
   metaRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs + 2, marginTop: spacing.sm },
   metaPill: {
-    backgroundColor: glass.surfaceSoft,
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: glass.border,
+    borderColor: colors.border,
     borderRadius: radius.full,
     paddingHorizontal: spacing.sm + 2,
     paddingVertical: 3,

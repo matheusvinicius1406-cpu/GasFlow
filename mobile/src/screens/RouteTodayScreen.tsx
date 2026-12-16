@@ -11,7 +11,8 @@
  * - disponibilidade exibida é a confirmada pelo servidor;
  * - GPS vem de `LocationState`; leitura velha NUNCA aparece como atual;
  * - distância só quando o servidor calculou (`todayDistanceKm`) ou quando há as
- *   duas coordenadas — e sempre rotulada como linha reta.
+ *   duas coordenadas — e sempre rotulada como linha reta;
+ * - carregamento/erro/sem dados nunca viram "0 de 0".
  */
 
 import React from "react";
@@ -31,6 +32,7 @@ import LoadingState from "../components/ui/LoadingState";
 import MetricCard from "../components/ui/MetricCard";
 import PressableScale from "../components/ui/PressableScale";
 import Screen from "../components/ui/Screen";
+import StatusChip from "../components/ui/StatusChip";
 import {
   type DriverAvailability,
   availabilityActionLabel,
@@ -41,7 +43,7 @@ import { straightLineDistance } from "../logic/location/geo";
 import type { LocationState } from "../logic/location/provider";
 import { resolveRouteView } from "../logic/routeViewState";
 import { useResponsive } from "../hooks/useResponsive";
-import { colors, fonts, glass, radius, spacing, typography } from "../theme";
+import { colors, fonts, radius, spacing, typography } from "../theme";
 import { gridItemWidth } from "../theme/responsive";
 
 export interface RouteDelivery {
@@ -94,6 +96,7 @@ interface Props {
 
 const PENDING_STATUSES = ["PENDING", "ASSIGNED", "DISPATCHED"];
 const ACTIVE_STATUSES = ["EN_ROUTE", "ARRIVED"];
+const TERMINAL_STATUSES = ["DELIVERED", "FAILED", "CANCELLED", "CANCELED"];
 
 function greeting(now: Date = new Date()): string {
   const hour = now.getHours();
@@ -143,8 +146,12 @@ export default function RouteTodayScreen({
   const failed = deliveries.filter((d) => d.status === "FAILED").length;
   const active = deliveries.filter((d) => ACTIVE_STATUSES.includes(d.status)).length;
   const waiting = deliveries.filter((d) => PENDING_STATUSES.includes(d.status)).length;
+  const open = deliveries.filter((d) => !TERMINAL_STATUSES.includes(d.status)).length;
   const percent = total > 0 ? Math.round((done / total) * 100) : 0;
-  const next = deliveries.find((d) => !["DELIVERED", "FAILED"].includes(d.status)) ?? null;
+  const complete = total > 0 && done === total;
+  const allFinished = total > 0 && open === 0;
+  const started = active > 0 || done > 0;
+  const next = deliveries.find((d) => !TERMINAL_STATUSES.includes(d.status)) ?? null;
   const nextIndex = next ? deliveries.indexOf(next) + 1 : 0;
 
   const currentFix =
@@ -181,6 +188,13 @@ export default function RouteTodayScreen({
     ) || responsive.width - responsive.gutter * 2;
   const metricWidth = gridItemWidth(contentWidth, metricColumns, 0, spacing.sm);
   const stackActions = responsive.compact || contentWidth < 340;
+
+  const routeActionLabel = allFinished
+    ? "Rota concluída"
+    : started
+      ? "Continuar rota"
+      : "Iniciar rota";
+  const routeActionIcon = allFinished ? "check" : started ? "navigation" : "play";
 
   const goTab = (tab: TabKey) => {
     if (tab === "deliveries") onOpenDeliveries?.();
@@ -237,8 +251,10 @@ export default function RouteTodayScreen({
 
             {view.freshness ? (
               <View style={styles.freshnessRow}>
-                <View
-                  style={[styles.freshnessDot, view.status === "stale" && styles.freshnessDotStale]}
+                <Glyph
+                  name="clock"
+                  size={13}
+                  color={view.status === "stale" ? colors.gold : colors.faint}
                 />
                 <Text style={styles.freshnessText} numberOfLines={1}>
                   {view.freshness}
@@ -247,7 +263,7 @@ export default function RouteTodayScreen({
             ) : null}
 
             {view.status === "loading" ? (
-              <GlassCard style={styles.hero} solid>
+              <GlassCard style={styles.hero}>
                 <LoadingState
                   label="Carregando rota do dia…"
                   message={view.detail ?? undefined}
@@ -255,7 +271,7 @@ export default function RouteTodayScreen({
                 />
               </GlassCard>
             ) : view.status === "error" ? (
-              <GlassCard style={styles.hero} solid>
+              <GlassCard style={styles.hero}>
                 <ErrorState
                   title={view.headline}
                   message={view.detail ?? "Não foi possível carregar a rota."}
@@ -263,92 +279,158 @@ export default function RouteTodayScreen({
                 />
               </GlassCard>
             ) : (
-            <GlassCard strong accent={!paused} tone={paused ? "muted" : "brand"} style={styles.hero}>
-              <View style={styles.heroTop}>
-                <View style={styles.heroText}>
-                  <Text style={styles.heroLabel}>
-                    {view.showCounters ? "Progresso de hoje" : "Aguardando a operação"}
-                  </Text>
+              <GlassCard
+                strong
+                accent={!paused && view.showCounters}
+                tone={paused ? "muted" : "brand"}
+                style={styles.hero}
+              >
+                <View style={styles.heroTop}>
+                  <View style={styles.heroText}>
+                    <Text style={styles.heroLabel}>
+                      {view.showCounters ? "Progresso de hoje" : "Aguardando a operação"}
+                    </Text>
+                    {view.showCounters ? (
+                      <Text style={styles.heroValue} allowFontScaling maxFontSizeMultiplier={1.15}>
+                        {done}
+                        <Text style={styles.heroTotal}> de {total}</Text>
+                      </Text>
+                    ) : (
+                      <Text style={styles.heroHeadline} allowFontScaling maxFontSizeMultiplier={1.15}>
+                        {view.headline}
+                      </Text>
+                    )}
+                  </View>
                   {view.showCounters ? (
-                    <Text style={styles.heroValue} allowFontScaling maxFontSizeMultiplier={1.15}>
-                      {done}
-                      <Text style={styles.heroTotal}> de {total}</Text>
-                    </Text>
-                  ) : (
-                    <Text style={styles.heroHeadline} allowFontScaling maxFontSizeMultiplier={1.15}>
-                      {view.headline}
-                    </Text>
-                  )}
+                    <View
+                      style={[styles.percentBadge, complete && styles.percentBadgeDone]}
+                      accessible
+                      accessibilityLabel={`${percent}% das entregas concluídas`}
+                    >
+                      <Text style={[styles.percentText, complete && styles.percentTextDone]}>
+                        {percent}%
+                      </Text>
+                    </View>
+                  ) : null}
                 </View>
+
                 {view.showCounters ? (
-                  <View style={styles.percentBadge}>
-                    <Text style={styles.percentText}>{percent}%</Text>
+                  <View
+                    style={styles.track}
+                    accessibilityRole="progressbar"
+                    accessibilityLabel="Progresso das entregas de hoje"
+                    accessibilityValue={{ min: 0, max: 100, now: percent, text: `${percent}%` }}
+                  >
+                    <View
+                      style={[
+                        styles.trackFill,
+                        { width: `${percent}%` },
+                        complete && styles.trackFillDone,
+                      ]}
+                    />
+                  </View>
+                ) : view.detail ? (
+                  <Text style={styles.heroDetail}>{view.detail}</Text>
+                ) : null}
+
+                <View style={styles.availabilityRow}>
+                  <View style={[styles.availabilityDot, paused ? styles.dotPaused : styles.dotOnline]} />
+                  <Text style={styles.availabilityText} numberOfLines={1}>
+                    {availabilityLabel(availability)}
+                  </Text>
+                  <PressableScale
+                    onPress={onToggleAvailability}
+                    disabled={availabilityBusy}
+                    testID="toggle-availability"
+                    accessibilityLabel={availabilityActionLabel(availability)}
+                    accessibilityState={{ disabled: availabilityBusy, busy: availabilityBusy }}
+                    style={[styles.availabilityButton, availabilityBusy && styles.busy]}
+                  >
+                    <Glyph
+                      name={paused ? "play" : "pause"}
+                      size={13}
+                      color={colors.foreground}
+                    />
+                    <Text style={styles.availabilityButtonText}>
+                      {availabilityActionLabel(availability)}
+                    </Text>
+                  </PressableScale>
+                </View>
+
+                {failed > 0 ? (
+                  <View style={styles.alertRow}>
+                    <Glyph name="alert" size={14} color={colors.warning} />
+                    <Text style={styles.alertText}>
+                      {failed} entrega{failed > 1 ? "s" : ""} com problema. Abra a entrega para ver o motivo.
+                    </Text>
                   </View>
                 ) : null}
-              </View>
 
-              {view.showCounters ? (
-                <View style={styles.track}>
-                  <View style={[styles.trackFill, { width: `${percent}%` }]} />
+                <View style={styles.heroAction}>
+                  {view.status === "empty" ? (
+                    onRetry ? (
+                      <Button
+                        title="Atualizar rota"
+                        icon="refresh"
+                        onPress={onRetry}
+                        testID="refresh-route"
+                        accessibilityLabel="Consultar novamente as entregas do dia"
+                      />
+                    ) : null
+                  ) : (
+                    <>
+                      <Button
+                        title={routeActionLabel}
+                        icon={routeActionIcon}
+                        onPress={onStartRoute}
+                        disabled={allFinished}
+                        variant={allFinished ? "secondary" : "primary"}
+                        testID="start-route"
+                        accessibilityLabel={
+                          allFinished
+                            ? "Rota de hoje concluída"
+                            : "Iniciar ou continuar a rota do dia e ativar o rastreamento"
+                        }
+                      />
+                      {onRetry ? (
+                        <Button
+                          title="Atualizar rota"
+                          icon="refresh"
+                          variant="glass"
+                          size="sm"
+                          onPress={onRetry}
+                          testID="refresh-route"
+                          accessibilityLabel="Consultar novamente as entregas do dia"
+                        />
+                      ) : null}
+                    </>
+                  )}
+                  {onOpenAssistant ? (
+                    <Button
+                      title="Assistente"
+                      icon="bot"
+                      variant="ghost"
+                      size="sm"
+                      onPress={onOpenAssistant}
+                      testID="open-assistant"
+                      accessibilityLabel="Abrir assistente de IA"
+                    />
+                  ) : null}
                 </View>
-              ) : view.detail ? (
-                <Text style={styles.heroDetail}>{view.detail}</Text>
-              ) : null}
-
-              <View style={styles.availabilityRow}>
-                <View style={[styles.availabilityDot, paused ? styles.dotPaused : styles.dotOnline]} />
-                <Text style={styles.availabilityText} numberOfLines={1}>
-                  {availabilityLabel(availability)}
-                </Text>
-                <PressableScale
-                  onPress={onToggleAvailability}
-                  disabled={availabilityBusy}
-                  testID="toggle-availability"
-                  accessibilityLabel={availabilityActionLabel(availability)}
-                  accessibilityState={{ disabled: availabilityBusy }}
-                  style={[styles.availabilityButton, availabilityBusy && styles.busy]}
-                >
-                  <Text style={styles.availabilityButtonText}>{availabilityActionLabel(availability)}</Text>
-                </PressableScale>
-              </View>
-
-              {failed > 0 ? (
-                <View style={styles.alertRow}>
-                  <Glyph name="alert" size={14} color={colors.warning} />
-                  <Text style={styles.alertText}>
-                    {failed} entrega{failed > 1 ? "s" : ""} com problema. Abra a entrega para ver o motivo.
-                  </Text>
-                </View>
-              ) : null}
-
-              <View style={styles.heroAction}>
-                {onRetry && !view.showCounters ? (
-                  <Button
-                    title="Atualizar rota"
-                    variant="glass"
-                    onPress={onRetry}
-                    testID="refresh-route"
-                    accessibilityLabel="Consultar novamente as entregas do dia"
-                  />
-                ) : null}
-                <Button
-                  title="Iniciar Rota"
-                  onPress={onStartRoute}
-                  testID="start-route"
-                  accessibilityLabel="Iniciar rota do dia e ativar o rastreamento"
-                />
-                {onOpenAssistant ? (
-                  <Button
-                    title="Assistente"
-                    variant="ghost"
-                    onPress={onOpenAssistant}
-                    testID="open-assistant"
-                    accessibilityLabel="Abrir assistente de IA"
-                  />
-                ) : null}
-              </View>
-            </GlassCard>
+              </GlassCard>
             )}
+
+            {onOpenAssistant && (view.status === "loading" || view.status === "error") ? (
+              <Button
+                title="Abrir assistente"
+                icon="bot"
+                variant="secondary"
+                size="sm"
+                onPress={onOpenAssistant}
+                testID="open-assistant"
+                style={styles.outsideAssistant}
+              />
+            ) : null}
 
             <View style={styles.metricsGrid}>
               <MetricCard
@@ -361,7 +443,7 @@ export default function RouteTodayScreen({
                 label="Em rota"
                 value={view.showCounters ? active : "—"}
                 tone="brand"
-                glyph="pin"
+                glyph="navigation"
                 style={{ width: metricWidth }}
               />
               <MetricCard
@@ -392,22 +474,26 @@ export default function RouteTodayScreen({
 
             {next ? (
               <GlassCard strong tone="brand" accent style={styles.nextCard}>
-                <Text style={styles.nextLabel}>
-                  Próxima entrega · parada {nextIndex} de {total}
-                </Text>
+                <View style={styles.nextTop}>
+                  <Text style={styles.nextLabel} numberOfLines={2}>
+                    Próxima entrega · parada {nextIndex} de {total}
+                  </Text>
+                  <StatusChip status={next.status} small />
+                </View>
                 <Text style={styles.nextName} numberOfLines={2}>
                   {next.customer_name}
                 </Text>
                 <View style={styles.nextAddressRow}>
-                  <Glyph name="pin" size={13} color={colors.mutedForeground} />
+                  <Glyph name="pin" size={14} color={colors.mutedForeground} />
                   <Text style={styles.nextAddress} numberOfLines={3}>
-                    {next.address}
+                    {next.address || "Endereço não informado"}
                   </Text>
                 </View>
                 {nextDistance ? <Text style={styles.nextDistance}>{nextDistance.label} do seu GPS</Text> : null}
                 <View style={[styles.nextActions, stackActions && styles.nextActionsStacked]}>
                   <Button
-                    title="Abrir"
+                    title={active > 0 && next.status === "EN_ROUTE" ? "Continuar" : "Abrir entrega"}
+                    icon="arrow-right"
                     onPress={() => onOpenDelivery(next.delivery_id)}
                     variant="secondary"
                     size="sm"
@@ -417,6 +503,7 @@ export default function RouteTodayScreen({
                   {onNavigateDelivery ? (
                     <Button
                       title="Navegar"
+                      icon="navigation"
                       onPress={() => onNavigateDelivery(next)}
                       size="sm"
                       style={styles.nextButton}
@@ -449,7 +536,11 @@ export default function RouteTodayScreen({
             <EmptyState
               glyph="route"
               tone="brand"
-              title={view.status === "empty" ? "Aguardando atribuição da operação" : "Nenhuma entrega por aqui"}
+              title={
+                view.status === "empty"
+                  ? "Aguardando atribuição da operação"
+                  : "Nenhuma entrega por aqui"
+              }
               message={
                 view.status === "empty"
                   ? "Quando a operação atribuir entregas, elas aparecem nesta lista na ordem da rota."
@@ -466,6 +557,7 @@ export default function RouteTodayScreen({
               onPress={() => onOpenDelivery(item.delivery_id)}
               onNavigate={onNavigateDelivery ? () => onNavigateDelivery(item) : undefined}
               compact={responsive.compact}
+              highlighted={next?.delivery_id === item.delivery_id}
             />
           </View>
         )}
@@ -486,77 +578,98 @@ const styles = StyleSheet.create({
     fontWeight: "800",
     letterSpacing: -0.5,
   },
-  greetingSub: { color: colors.mutedForeground, fontSize: typography.caption, marginTop: 2 },
+  greetingSub: { color: colors.mutedForeground, fontSize: typography.label, marginTop: 3 },
   avatar: {
-    width: 46,
-    height: 46,
-    borderRadius: radius.full,
+    width: 44,
+    height: 44,
+    borderRadius: radius.control,
     borderWidth: 1,
-    borderColor: "rgba(255, 107, 0, 0.4)",
+    borderColor: colors.brandBorder,
     backgroundColor: colors.brandSoft,
     alignItems: "center",
     justifyContent: "center",
   },
-  avatarText: { color: colors.brand, fontSize: typography.label, fontWeight: "800", letterSpacing: 0.5 },
-  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginBottom: spacing.md },
-  freshnessRow: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: spacing.lg },
-  freshnessDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.success },
-  freshnessDotStale: { backgroundColor: colors.gold },
+  avatarText: {
+    fontFamily: fonts.display,
+    color: colors.brand,
+    fontSize: typography.label,
+    fontWeight: "800",
+  },
+  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginBottom: spacing.sm },
+  freshnessRow: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: spacing.md },
   freshnessText: { color: colors.mutedForeground, fontSize: typography.caption, flexShrink: 1 },
   hero: { padding: spacing.lg },
-  heroTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  outsideAssistant: { marginBottom: spacing.md },
+  heroTop: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: spacing.md },
   heroText: { flex: 1 },
   heroLabel: {
     color: colors.mutedForeground,
-    fontSize: typography.micro,
-    fontWeight: "800",
-    textTransform: "uppercase",
-    letterSpacing: 0.9,
+    fontSize: typography.caption,
+    fontWeight: "600",
   },
-  heroValue: { fontFamily: fonts.display, color: colors.foreground, fontSize: 34, fontWeight: "800", marginTop: spacing.xs },
-  heroTotal: { color: colors.mutedForeground, fontSize: typography.h3, fontWeight: "600" },
+  heroValue: {
+    fontFamily: fonts.display,
+    color: colors.foreground,
+    fontSize: 36,
+    fontWeight: "800",
+    marginTop: spacing.xs,
+    fontVariant: ["tabular-nums"],
+    letterSpacing: -0.6,
+  },
+  heroTotal: { fontFamily: fonts.text, color: colors.mutedForeground, fontSize: typography.h3, fontWeight: "500" },
   heroHeadline: {
     fontFamily: fonts.display,
     color: colors.foreground,
     fontSize: typography.h2,
     fontWeight: "700",
     marginTop: spacing.xs,
+    lineHeight: 26,
   },
   heroDetail: { color: colors.mutedForeground, fontSize: typography.bodySm, lineHeight: 20, marginTop: spacing.md },
   percentBadge: {
-    backgroundColor: colors.brandSoft,
+    backgroundColor: colors.surfaceInset,
     borderRadius: radius.full,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs + 2,
     borderWidth: 1,
-    borderColor: "rgba(255, 107, 0, 0.4)",
+    borderColor: colors.border,
   },
-  percentText: { color: colors.brand, fontSize: typography.label, fontWeight: "800" },
+  percentBadgeDone: { backgroundColor: colors.successSoft, borderColor: colors.successBorder },
+  percentText: {
+    color: colors.foreground,
+    fontSize: typography.label,
+    fontWeight: "800",
+    fontVariant: ["tabular-nums"],
+  },
+  percentTextDone: { color: colors.success },
   track: {
     height: 8,
     borderRadius: radius.full,
-    backgroundColor: "rgba(255,255,255,0.08)",
+    backgroundColor: colors.surfaceMuted,
     overflow: "hidden",
     marginTop: spacing.lg,
   },
   trackFill: { height: "100%", borderRadius: radius.full, backgroundColor: colors.brand },
+  trackFillDone: { backgroundColor: colors.success },
   availabilityRow: { flexDirection: "row", alignItems: "center", marginTop: spacing.md, gap: spacing.sm },
   availabilityDot: { width: 8, height: 8, borderRadius: 4 },
   dotOnline: { backgroundColor: colors.success },
   dotPaused: { backgroundColor: colors.warning },
   availabilityText: { flex: 1, color: colors.foreground, fontSize: typography.bodySm, fontWeight: "600" },
   availabilityButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
     borderWidth: 1,
-    borderColor: glass.borderStrong,
-    backgroundColor: "rgba(255,255,255,0.05)",
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.surface,
     borderRadius: radius.full,
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    minHeight: 40,
-    justifyContent: "center",
+    minHeight: 44,
   },
   busy: { opacity: 0.5 },
-  availabilityButtonText: { color: colors.brand, fontSize: typography.label, fontWeight: "800" },
+  availabilityButtonText: { color: colors.foreground, fontSize: typography.label, fontWeight: "700" },
   alertRow: { flexDirection: "row", gap: spacing.sm, alignItems: "flex-start", marginTop: spacing.md },
   alertText: { flex: 1, color: colors.warning, fontSize: typography.caption, lineHeight: 17 },
   heroAction: { marginTop: spacing.lg, gap: spacing.sm },
@@ -570,17 +683,29 @@ const styles = StyleSheet.create({
   distanceText: { color: colors.mutedForeground, fontSize: typography.caption },
   distanceValue: { color: colors.foreground, fontWeight: "700" },
   nextCard: { marginTop: spacing.lg, padding: spacing.lg },
-  nextLabel: {
-    color: colors.brand,
-    fontSize: typography.micro,
-    fontWeight: "800",
-    textTransform: "uppercase",
-    letterSpacing: 0.9,
+  nextTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    flexWrap: "wrap",
+    gap: spacing.sm,
   },
-  nextName: { fontFamily: fonts.display, color: colors.foreground, fontSize: typography.h3, fontWeight: "700", marginTop: spacing.xs },
+  nextLabel: {
+    flexShrink: 1,
+    color: colors.brand,
+    fontSize: typography.caption,
+    fontWeight: "700",
+  },
+  nextName: {
+    fontFamily: fonts.display,
+    color: colors.foreground,
+    fontSize: typography.h3,
+    fontWeight: "700",
+    marginTop: spacing.sm,
+  },
   nextAddressRow: { flexDirection: "row", gap: 6, alignItems: "flex-start", marginTop: spacing.xs },
-  nextAddress: { flex: 1, color: colors.mutedForeground, fontSize: typography.bodySm, lineHeight: 19 },
-  nextDistance: { color: colors.info, fontSize: typography.caption, fontWeight: "600", marginTop: spacing.xs },
+  nextAddress: { flex: 1, color: colors.mutedForeground, fontSize: typography.bodySm, lineHeight: 20 },
+  nextDistance: { color: colors.info, fontSize: typography.caption, fontWeight: "600", marginTop: spacing.sm },
   nextActions: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.md },
   nextActionsStacked: { flexDirection: "column" },
   nextButton: { flex: 1 },
@@ -596,16 +721,16 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 4,
     marginLeft: "auto",
-    minHeight: 40,
+    minHeight: 44,
     paddingLeft: spacing.sm,
   },
-  sectionLinkText: { color: colors.brand, fontSize: typography.label, fontWeight: "800" },
+  sectionLinkText: { color: colors.brand, fontSize: typography.label, fontWeight: "700" },
   sectionTitle: { fontFamily: fonts.display, color: colors.foreground, fontSize: typography.h3, fontWeight: "700" },
   sectionCount: {
     color: colors.mutedForeground,
     fontSize: typography.caption,
     fontWeight: "700",
-    backgroundColor: "rgba(255,255,255,0.06)",
+    backgroundColor: colors.surface,
     borderRadius: radius.full,
     paddingHorizontal: spacing.sm,
     paddingVertical: 2,

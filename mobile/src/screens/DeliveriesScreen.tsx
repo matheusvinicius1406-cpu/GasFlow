@@ -4,22 +4,29 @@
  * Por que uma tela separada de Início:
  * - o Início responde "como está o meu dia" (progresso, disponibilidade,
  *   próxima parada);
- * - esta tela responde "o que eu faço agora": todas as paradas, filtráveis,
- *   com a situação real de cada uma e o selo de quem ainda não subiu.
+ * - esta tela responde "o que eu faço agora": todas as paradas, filtráveis e
+ *   pesquisáveis, com a situação real de cada uma e o selo de quem ainda não
+ *   subiu.
  *
  * Regras de honestidade:
  * - a lista vem do backend/cache da rota; nada é inventado aqui;
  * - "Aguardando sincronização" só aparece quando existe ação pendente na fila
  *   offline para aquela entrega (`pendingSyncIds`), nunca por status;
- * - filtro que ficou vazio volta para "Todas" em vez de fingir rota vazia;
- * - a ordem exibida é a da rota — filtrar não reordena.
- *
- * Responsividade: chips rolam na horizontal (nunca comprimem rótulo), o card
- * empilha ações em tela estreita e a lista é virtualizada (`FlatList`).
+ * - busca e filtro são locais e preservam a ordem e a numeração da rota;
+ * - a contagem dos chips acompanha o resultado da busca, nunca a rota inteira
+ *   escondida pelo texto digitado.
  */
 
 import React, { useMemo, useState } from "react";
-import { FlatList, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import {
+  FlatList,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 
 import AppNav from "../components/layout/AppNav";
 import type { TabKey } from "../components/layout/GlassTabBar";
@@ -41,9 +48,10 @@ import {
   filterDeliveries,
   isPendingSync,
   reconcileFilter,
+  searchDeliveries,
   type DeliveryFilter,
 } from "../logic/deliveryList";
-import { colors, glass, radius, spacing, typography } from "../theme";
+import { colors, fonts, radius, spacing, typography } from "../theme";
 import type { RouteDelivery } from "./RouteTodayScreen";
 
 interface Props {
@@ -62,6 +70,8 @@ interface Props {
   connectionMode?: ConnectionMode;
 }
 
+const CLOSED_STATUSES = ["DELIVERED", "FAILED", "CANCELLED", "CANCELED"];
+
 export default function DeliveriesScreen({
   deliveries,
   loading = false,
@@ -78,19 +88,34 @@ export default function DeliveriesScreen({
 }: Props) {
   const responsive = useResponsive();
   const [filter, setFilter] = useState<DeliveryFilter>("all");
+  const [query, setQuery] = useState("");
 
   const pendingSet = useMemo(() => new Set(pendingSyncIds), [pendingSyncIds]);
+  const searched = useMemo(() => searchDeliveries(deliveries, query), [deliveries, query]);
   const counts = useMemo(
-    () => deliveryListCounts(deliveries, pendingSet),
-    [deliveries, pendingSet],
+    () => deliveryListCounts(searched, pendingSet),
+    [searched, pendingSet],
   );
   // O filtro escolhido nunca "prende" o entregador numa tela vazia quando há
   // entregas em outras situações.
   const activeFilter = reconcileFilter(filter, counts);
   const visible = useMemo(
-    () => filterDeliveries(deliveries, activeFilter, pendingSet),
-    [deliveries, activeFilter, pendingSet],
+    () => filterDeliveries(searched, activeFilter, pendingSet),
+    [searched, activeFilter, pendingSet],
   );
+  const routePositions = useMemo(() => {
+    const map = new Map<string, number>();
+    deliveries.forEach((delivery, index) => map.set(delivery.delivery_id, index));
+    return map;
+  }, [deliveries]);
+  const nextOpenId = useMemo(
+    () => deliveries.find((delivery) => !CLOSED_STATUSES.includes(delivery.status))?.delivery_id,
+    [deliveries],
+  );
+
+  const trimmedQuery = query.trim();
+  const searching = trimmedQuery.length > 0;
+  const noSearchResults = searching && searched.length === 0 && deliveries.length > 0;
 
   const goTab = (tab: TabKey) => {
     if (tab === "today") onOpenToday?.();
@@ -99,20 +124,21 @@ export default function DeliveriesScreen({
   };
 
   return (
-    <Screen nav={<AppNav active="deliveries" onNavigate={goTab} testIDPrefix="deliveries-tab" />}>
+    <Screen topInset nav={<AppNav active="deliveries" onNavigate={goTab} testIDPrefix="deliveries-tab" />}>
       <FlatList
         data={visible}
         keyExtractor={(item) => item.delivery_id}
         style={styles.list}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
         refreshControl={
           <RefreshControl
             refreshing={Boolean(refreshing)}
             onRefresh={onRefresh}
             tintColor={colors.brand}
             colors={[colors.brand]}
-            progressBackgroundColor={colors.surface}
+            progressBackgroundColor={colors.surfaceCard}
           />
         }
         ListHeaderComponent={
@@ -124,9 +150,13 @@ export default function DeliveriesScreen({
                 </Text>
                 <Text style={styles.subtitle}>Todas as paradas da sua rota de hoje</Text>
               </View>
-              <View style={styles.titleBadge}>
-                <Glyph name="route" size={19} color={colors.brand} />
-              </View>
+              {deliveries.length > 0 ? (
+                <View style={styles.countPill}>
+                  <Text style={styles.countPillText}>
+                    {searching ? `${searched.length} de ${deliveries.length}` : `${deliveries.length}`}
+                  </Text>
+                </View>
+              ) : null}
             </View>
 
             {loading && deliveries.length === 0 ? (
@@ -148,9 +178,9 @@ export default function DeliveriesScreen({
             ) : null}
 
             {counts.pendingSync > 0 ? (
-              <GlassCard tone="brand" style={styles.syncCard}>
+              <GlassCard tone="warning" style={styles.syncCard}>
                 <View style={styles.syncRow}>
-                  <Glyph name="signal" size={16} color={colors.brand} />
+                  <Glyph name="sync" size={17} color={colors.gold} />
                   <Text style={styles.syncText}>
                     {counts.pendingSync} entrega{counts.pendingSync > 1 ? "s" : ""} com ação salva
                     neste aparelho aguardando envio ao servidor.
@@ -158,6 +188,35 @@ export default function DeliveriesScreen({
                 </View>
               </GlassCard>
             ) : null}
+
+            <View style={styles.searchBox}>
+              <Glyph name="search" size={18} color={colors.faint} />
+              <TextInput
+                value={query}
+                onChangeText={setQuery}
+                placeholder="Buscar por cliente, endereço ou pedido"
+                placeholderTextColor={colors.faint}
+                style={styles.searchInput}
+                autoCapitalize="none"
+                autoCorrect={false}
+                returnKeyType="search"
+                accessibilityLabel="Buscar entregas por cliente, endereço ou número do pedido"
+                testID="deliveries-search"
+                allowFontScaling
+                maxFontSizeMultiplier={1.25}
+              />
+              {query.length > 0 ? (
+                <PressableScale
+                  onPress={() => setQuery("")}
+                  accessibilityLabel="Limpar busca"
+                  testID="deliveries-search-clear"
+                  style={styles.searchClear}
+                  scaleTo={0.92}
+                >
+                  <Glyph name="close" size={16} color={colors.mutedForeground} />
+                </PressableScale>
+              ) : null}
+            </View>
 
             <FilterChips
               active={activeFilter}
@@ -175,11 +234,26 @@ export default function DeliveriesScreen({
               title="Nenhuma entrega por aqui"
               message="Quando a base atribuir entregas, elas aparecem nesta lista na ordem da rota."
             />
+          ) : noSearchResults ? (
+            <EmptyState
+              glyph="search"
+              title="Nada encontrado"
+              message={`Nenhuma entrega corresponde a “${trimmedQuery}”. Tente outro nome, endereço ou número de pedido.`}
+            >
+              <Button
+                title="Limpar busca"
+                variant="secondary"
+                size="sm"
+                icon="close"
+                onPress={() => setQuery("")}
+                testID="deliveries-search-empty-clear"
+              />
+            </EmptyState>
           ) : (
             <EmptyState
               glyph="check"
               title="Nada nesta situação"
-              message={`Não há entregas em "${DELIVERY_FILTER_LABELS[activeFilter]}". Toque em "Todas" para ver a rota completa.`}
+              message={`Não há entregas em “${DELIVERY_FILTER_LABELS[activeFilter]}”. Toque em “Todas” para ver a rota completa.`}
             />
           )
         }
@@ -187,16 +261,17 @@ export default function DeliveriesScreen({
           <View style={styles.cardGap}>
             <DeliveryCard
               delivery={item}
-              index={index + 1}
+              index={(routePositions.get(item.delivery_id) ?? index) + 1}
               onPress={() => onOpenDelivery(item.delivery_id)}
               onNavigate={onNavigateDelivery ? () => onNavigateDelivery(item) : undefined}
               compact={responsive.compact}
+              highlighted={item.delivery_id === nextOpenId}
               pendingSync={isPendingSync(item.delivery_id, pendingSet)}
             />
           </View>
         )}
         ListFooterComponent={
-          deliveries.length > 0 ? (
+          deliveries.length > 0 && visible.length > 0 ? (
             <View style={styles.footer}>
               {connectionMode === "offline" ? (
                 <Text style={styles.footerNote}>
@@ -235,6 +310,7 @@ function FilterChips({
       style={styles.chipScroll}
       contentContainerStyle={styles.chipRow}
       accessibilityRole="tablist"
+      keyboardShouldPersistTaps="handled"
     >
       {DELIVERY_FILTER_ORDER.map((filter) => {
         const selected = filter === active;
@@ -244,7 +320,7 @@ function FilterChips({
             key={filter}
             onPress={() => onSelect(filter)}
             testID={`deliveries-filter-${filter}`}
-            accessibilityRole="button"
+            accessibilityRole="tab"
             accessibilityLabel={`Filtrar por ${DELIVERY_FILTER_LABELS[filter]}, ${count} entrega${count === 1 ? "" : "s"}`}
             accessibilityState={{ selected }}
             style={[
@@ -284,51 +360,97 @@ const styles = StyleSheet.create({
     gap: spacing.md,
   },
   titleText: { flex: 1 },
-  title: { color: colors.foreground, fontSize: typography.h1, fontWeight: "800", letterSpacing: -0.4 },
-  subtitle: { color: colors.mutedForeground, fontSize: typography.caption, marginTop: 2 },
-  titleBadge: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.md,
+  title: {
+    fontFamily: fonts.display,
+    color: colors.foreground,
+    fontSize: typography.h1,
+    fontWeight: "800",
+    letterSpacing: -0.4,
+  },
+  subtitle: { color: colors.mutedForeground, fontSize: typography.label, marginTop: 3 },
+  countPill: {
+    minHeight: 32,
+    borderRadius: radius.full,
     borderWidth: 1,
-    borderColor: "rgba(255, 107, 0, 0.32)",
-    backgroundColor: colors.brandSoft,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceCard,
+    paddingHorizontal: spacing.md,
     alignItems: "center",
     justifyContent: "center",
+  },
+  countPillText: {
+    color: colors.mutedForeground,
+    fontSize: typography.caption,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
   },
   loadingWrap: { marginTop: spacing.lg },
   errorWrap: { marginTop: spacing.lg },
   syncCard: { marginTop: spacing.lg, padding: spacing.md },
   syncRow: { flexDirection: "row", alignItems: "flex-start", gap: spacing.sm },
   syncText: { flex: 1, color: colors.foreground, fontSize: typography.caption, lineHeight: 18 },
-  chipScroll: { marginTop: spacing.lg, marginBottom: spacing.md, flexGrow: 0 },
+  searchBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    minHeight: 48,
+    marginTop: spacing.lg,
+    paddingLeft: spacing.md,
+    paddingRight: spacing.xs,
+    borderRadius: radius.control,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceInset,
+  },
+  searchInput: {
+    flex: 1,
+    minHeight: 46,
+    color: colors.foreground,
+    fontFamily: fonts.text,
+    fontSize: typography.bodySm,
+    paddingVertical: spacing.sm,
+  },
+  searchClear: {
+    width: 44,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  chipScroll: { marginTop: spacing.md, marginBottom: spacing.md, flexGrow: 0 },
   chipRow: { gap: spacing.sm, paddingRight: spacing.md, alignItems: "center" },
   chip: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    minHeight: 40,
+    minHeight: 44,
     paddingHorizontal: spacing.md,
     borderRadius: radius.full,
     borderWidth: 1,
-    borderColor: glass.border,
-    backgroundColor: glass.surfaceSoft,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceCard,
   },
-  chipCompact: { minHeight: 44, paddingHorizontal: spacing.md },
-  chipSelected: { borderColor: "rgba(255, 107, 0, 0.5)", backgroundColor: colors.brandSoft },
-  chipEmpty: { opacity: 0.55 },
-  chipLabel: { color: colors.mutedForeground, fontSize: typography.label, fontWeight: "700" },
-  chipLabelSelected: { color: colors.brand },
+  chipCompact: { paddingHorizontal: spacing.md },
+  chipSelected: { borderColor: colors.brandBorder, backgroundColor: colors.brandSoft },
+  // Filtro sem resultado continua legível (sem opacidade no texto, que
+  // derrubaria o contraste abaixo de AA). A diferença é só a superfície.
+  chipEmpty: { backgroundColor: colors.surfaceInset, borderColor: colors.border },
+  chipLabel: { color: colors.mutedForeground, fontSize: typography.label, fontWeight: "600" },
+  chipLabelSelected: { color: colors.brand, fontWeight: "700" },
   chipCount: {
     minWidth: 20,
     paddingHorizontal: 5,
     borderRadius: radius.full,
-    backgroundColor: "rgba(255,255,255,0.08)",
+    backgroundColor: colors.surface,
     alignItems: "center",
     justifyContent: "center",
   },
-  chipCountSelected: { backgroundColor: "rgba(255, 107, 0, 0.28)" },
-  chipCountText: { color: colors.mutedForeground, fontSize: typography.micro, fontWeight: "800" },
+  chipCountSelected: { backgroundColor: colors.brandBorder },
+  chipCountText: {
+    color: colors.mutedForeground,
+    fontSize: typography.micro,
+    fontWeight: "800",
+    fontVariant: ["tabular-nums"],
+  },
   chipCountTextSelected: { color: colors.brandHover },
   cardGap: { marginBottom: spacing.sm },
   footer: { marginTop: spacing.md },

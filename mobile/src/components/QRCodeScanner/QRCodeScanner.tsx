@@ -14,7 +14,7 @@
 import React, { useEffect } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
-import { colors, spacing, typography } from "../../theme";
+import { colors, radius, spacing, typography } from "../../theme";
 
 export interface QrScannerAdapter {
   /** Inicia a câmera e devolve a função de limpeza. */
@@ -54,18 +54,18 @@ export const QRCodeScanner: React.FC<Props> = ({ adapter, onScan }) => {
 
 const styles = StyleSheet.create({
   preview: {
-    borderRadius: 12,
+    borderRadius: radius.control,
     borderWidth: 1,
     borderColor: colors.border,
-    backgroundColor: colors.surfaceMuted,
+    backgroundColor: colors.surfaceInset,
     padding: spacing.md,
     marginBottom: spacing.md,
   },
   fallback: {
-    borderRadius: 12,
+    borderRadius: radius.control,
     borderWidth: 1,
     borderColor: colors.border,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.surfaceCard,
     padding: spacing.md,
     marginBottom: spacing.md,
   },

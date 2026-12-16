@@ -40,7 +40,7 @@ import {
   ProofScreenWiredProps,
 } from "../containers/wired";
 import { useSessionStore } from "../logic/session";
-import { colors, typography } from "../theme";
+import { colors, fonts, typography } from "../theme";
 
 /** Tema do React Navigation no design system dark do projeto. */
 const theme: Theme = {
@@ -50,7 +50,7 @@ const theme: Theme = {
     ...DarkTheme.colors,
     primary: colors.brand,
     background: colors.background,
-    card: colors.backgroundSecondary,
+    card: colors.background,
     text: colors.foreground,
     border: colors.border,
     notification: colors.brand,
@@ -93,7 +93,7 @@ export default function RootNavigator() {
     <NavigationContainer theme={theme}>
       <StatusBar
         barStyle="light-content"
-        backgroundColor={colors.backgroundSecondary}
+        backgroundColor={colors.background}
         translucent={false}
       />
       <Stack.Navigator
@@ -101,9 +101,9 @@ export default function RootNavigator() {
         screenOptions={{
           gestureEnabled: false,
           animation: "slide_from_right",
-          headerStyle: { backgroundColor: colors.backgroundSecondary },
+          headerStyle: { backgroundColor: colors.background },
           headerTintColor: colors.foreground,
-          headerTitleStyle: { fontWeight: "700", fontSize: typography.h3 },
+          headerTitleStyle: { fontFamily: fonts.display, fontWeight: "700", fontSize: typography.h3 },
           headerShadowVisible: false,
           headerBackButtonDisplayMode: "minimal",
           contentStyle: { backgroundColor: colors.background },

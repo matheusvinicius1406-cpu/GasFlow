@@ -1,12 +1,10 @@
 /**
  * GlassTabBar — barra inferior do smartphone.
  *
- * Regras (briefing mobile §5.3):
- * - respeita a safe area (gestos e botões);
- * - altura própria + alvo de toque >= 48 dp (mínimo exigido 44 dp);
- * - ícone e rótulo com folga: nada comprimido, nada cortado;
- * - seleção indicada por cor + pílula + traço superior + estado `selected`
- *   (não só por cor — acessibilidade);
+ * Regras:
+ * - barra sólida de largura total, com divisor superior fino e safe area;
+ * - altura 64 dp + safe area; alvo de toque >= 48 dp por item;
+ * - seleção indicada por cor + peso + traço superior (não só por cor);
  * - a barra não cobre conteúdo: as telas reservam `layout.tabBarReserve`.
  */
 
@@ -14,7 +12,7 @@ import React from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { colors, fonts, glass, layout, radius, shadows, spacing, typography } from "../../theme";
+import { colors, fonts, layout, spacing, typography } from "../../theme";
 import Glyph, { type GlyphName } from "../ui/Glyph";
 import PressableScale from "../ui/PressableScale";
 
@@ -41,7 +39,7 @@ export default function GlassTabBar({ active, onNavigate, compact = false, testI
   return (
     <View
       pointerEvents="box-none"
-      style={[styles.wrap, { paddingBottom: Math.max(insets.bottom, spacing.sm) }]}
+      style={[styles.wrap, { paddingBottom: Math.max(insets.bottom, spacing.xs) }]}
     >
       <View style={styles.bar} accessibilityRole="tablist">
         {TABS.map((tab) => {
@@ -52,20 +50,18 @@ export default function GlassTabBar({ active, onNavigate, compact = false, testI
               onPress={() => onNavigate(tab.key)}
               testID={`${testIDPrefix}-${tab.key}`}
               accessibilityLabel={tab.accessibility}
-              accessibilityRole="button"
+              accessibilityRole="tab"
               accessibilityState={{ selected }}
-              scaleTo={0.94}
+              scaleTo={0.95}
               style={styles.item}
             >
               <View style={styles.itemInner}>
                 <View style={[styles.indicator, selected && styles.indicatorActive]} />
-                <View style={[styles.iconWrap, selected && styles.iconWrapActive]}>
-                  <Glyph
-                    name={tab.glyph}
-                    size={compact ? 21 : 22}
-                    color={selected ? colors.brand : colors.mutedForeground}
-                  />
-                </View>
+                <Glyph
+                  name={tab.glyph}
+                  size={compact ? 21 : 22}
+                  color={selected ? colors.brand : colors.faint}
+                />
                 <Text
                   style={[styles.label, selected && styles.labelActive]}
                   numberOfLines={1}
@@ -87,19 +83,15 @@ export default function GlassTabBar({ active, onNavigate, compact = false, testI
 
 const styles = StyleSheet.create({
   wrap: {
-    paddingHorizontal: spacing.md,
-    paddingTop: spacing.xs,
+    backgroundColor: colors.backgroundSecondary,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    paddingHorizontal: spacing.xs,
   },
   bar: {
     flexDirection: "row",
     alignItems: "stretch",
     height: layout.tabBarHeight,
-    borderRadius: radius.xxl,
-    borderWidth: 1,
-    borderColor: glass.borderStrong,
-    backgroundColor: "rgba(22, 24, 28, 0.96)",
-    ...shadows.floating,
-    overflow: "hidden",
   },
   item: { flex: 1, minHeight: layout.hitTarget, minWidth: 0 },
   itemInner: {
@@ -107,33 +99,26 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 5,
-    paddingVertical: spacing.sm + 2,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.xs,
     paddingHorizontal: spacing.xs,
   },
   indicator: {
     position: "absolute",
     top: 0,
-    width: 28,
+    width: 24,
     height: 3,
     borderBottomLeftRadius: 3,
     borderBottomRightRadius: 3,
     backgroundColor: "transparent",
   },
   indicatorActive: { backgroundColor: colors.brand },
-  iconWrap: {
-    width: 34,
-    height: 26,
-    borderRadius: radius.sm,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  iconWrapActive: { backgroundColor: colors.brandSoft },
   label: {
     fontFamily: fonts.text,
-    color: colors.mutedForeground,
+    color: colors.faint,
     fontSize: typography.micro,
     fontWeight: "600",
-    letterSpacing: 0.1,
+    letterSpacing: 0,
     textAlign: "center",
   },
   labelActive: { color: colors.brand, fontWeight: "700" },

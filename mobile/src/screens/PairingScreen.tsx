@@ -16,7 +16,7 @@ import Card from "../components/ui/Card";
 import Input from "../components/ui/Input";
 import { QRCodeScanner, type QrScannerAdapter } from "../components/QRCodeScanner/QRCodeScanner";
 import { parsePairingPayload } from "../logic/qrPairing.ts";
-import { colors, spacing, typography } from "../theme";
+import { colors, fonts, spacing, typography } from "../theme";
 
 interface Props {
   /** Recebe o payload já validado e completa a vinculação. */
@@ -97,6 +97,7 @@ export default function PairingScreen({ onSubmit, onCancel, scannerAdapter = nul
 
 const styles = StyleSheet.create({
   title: {
+    fontFamily: fonts.display,
     color: colors.foreground,
     fontSize: typography.h3,
     fontWeight: "700",

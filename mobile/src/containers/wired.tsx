@@ -1289,6 +1289,7 @@ export function DeliveryDetailScreenWired({
       delivery={delivery}
       pendingAction={pendingAction}
       notice={persistError}
+      pendingSync={pendingSyncDeliveryIds().includes(deliveryId)}
       onStart={() => enqueueAction("start")}
       onArrive={() => enqueueAction("arrive")}
       onComplete={() =>

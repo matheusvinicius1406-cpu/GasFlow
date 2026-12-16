@@ -11,20 +11,22 @@
 
 import React, { useCallback, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   FlatList,
   KeyboardAvoidingView,
   Platform,
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import Banner from "../components/ui/Banner";
 import Button from "../components/ui/Button";
 import EmptyState from "../components/ui/EmptyState";
-import { colors, radius, spacing, typography } from "../theme";
+import Glyph from "../components/ui/Glyph";
+import { colors, fonts, radius, spacing, typography } from "../theme";
 
 export interface AssistantMessage {
   id: string;
@@ -49,9 +51,11 @@ function messageId(prefix: string): string {
 }
 
 export default function AssistantScreen({ onSend, offline = false }: Props) {
+  const insets = useSafeAreaInsets();
   const [messages, setMessages] = useState<AssistantMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  const [focused, setFocused] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const conversationId = useRef<string | null>(null);
 
@@ -71,6 +75,10 @@ export default function AssistantScreen({ onSend, offline = false }: Props) {
         setError(reply.error);
         return;
       }
+      if (!reply.message || !reply.message.trim()) {
+        setError("O assistente não retornou uma resposta. Tente novamente.");
+        return;
+      }
       setMessages((prev) => [
         ...prev,
         { id: messageId("assistant"), role: "assistant", text: reply.message },
@@ -88,18 +96,27 @@ export default function AssistantScreen({ onSend, offline = false }: Props) {
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
       {offline ? (
-        <Banner tone="warning">Sem conexão — o assistente precisa do servidor.</Banner>
+        <View style={styles.bannerWrap}>
+          <Banner tone="warning">Sem conexão — o assistente precisa do servidor.</Banner>
+        </View>
       ) : null}
-      {error ? <Banner tone="danger">{error}</Banner> : null}
+      {error ? (
+        <View style={styles.bannerWrap}>
+          <Banner tone="danger">{error}</Banner>
+        </View>
+      ) : null}
 
       <FlatList
         data={messages}
         keyExtractor={(item) => item.id}
+        style={styles.listView}
         contentContainerStyle={styles.list}
         keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
         ListEmptyComponent={
           <EmptyState
-            glyph="?"
+            glyph="bot"
+            tone="brand"
             title="Assistente GasFlow"
             message="Pergunte sobre suas entregas, rota ou pedidos. As respostas vêm do servidor do depósito."
           />
@@ -112,28 +129,53 @@ export default function AssistantScreen({ onSend, offline = false }: Props) {
             ]}
             testID={`assistant-message-${item.role}`}
           >
+            {item.role === "assistant" ? (
+              <View style={styles.senderRow}>
+                <Glyph name="bot" size={14} color={colors.brand} />
+                <Text style={styles.sender}>Assistente</Text>
+              </View>
+            ) : null}
             <Text style={styles.bubbleText}>{item.text}</Text>
           </View>
         )}
+        ListFooterComponent={
+          busy ? (
+            <View
+              style={[styles.bubble, styles.bubbleAssistant, styles.busyBubble]}
+              accessibilityLiveRegion="polite"
+              testID="assistant-busy"
+            >
+              <ActivityIndicator size="small" color={colors.brand} />
+              <Text style={styles.busyText}>Assistente respondendo…</Text>
+            </View>
+          ) : null
+        }
       />
 
-      <View style={styles.composer}>
+      <View style={[styles.composer, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}>
         <TextInput
           value={draft}
           onChangeText={setDraft}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
           placeholder="Escreva sua mensagem"
-          placeholderTextColor={colors.mutedForeground}
-          style={styles.input}
+          placeholderTextColor={colors.faint}
+          style={[styles.input, focused && styles.inputFocused]}
           multiline
           maxLength={2000}
           editable={!busy}
           testID="assistant-input"
           accessibilityLabel="Mensagem para o assistente"
+          allowFontScaling
+          maxFontSizeMultiplier={1.25}
         />
         <Button
-          title={busy ? "Enviando..." : "Enviar"}
+          title="Enviar"
           onPress={() => void send()}
+          loading={busy}
           disabled={busy || offline || draft.trim().length === 0}
+          fullWidth={false}
+          size="sm"
           testID="assistant-send"
           accessibilityLabel="Enviar mensagem ao assistente"
         />
@@ -144,50 +186,71 @@ export default function AssistantScreen({ onSend, offline = false }: Props) {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
+  bannerWrap: { paddingTop: spacing.xs },
+  listView: { flex: 1 },
   list: {
-    padding: spacing.lg,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.lg,
+    paddingBottom: spacing.lg,
     gap: spacing.sm,
     flexGrow: 1,
   },
   bubble: {
-    maxWidth: "88%",
-    borderRadius: radius.md,
+    maxWidth: "86%",
+    borderRadius: radius.lg,
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+    paddingVertical: spacing.sm + 2,
     borderWidth: 1,
   },
   bubbleUser: {
     alignSelf: "flex-end",
     backgroundColor: colors.brandSoft,
-    borderColor: colors.brand,
+    borderColor: colors.brandBorder,
+    borderBottomRightRadius: 6,
   },
   bubbleAssistant: {
     alignSelf: "flex-start",
-    backgroundColor: colors.backgroundSecondary,
+    backgroundColor: colors.surfaceCard,
     borderColor: colors.border,
+    borderBottomLeftRadius: 6,
   },
+  senderRow: { flexDirection: "row", alignItems: "center", gap: 5, marginBottom: spacing.xs },
+  sender: { color: colors.brand, fontSize: typography.micro, fontWeight: "700" },
   bubbleText: {
     color: colors.foreground,
     fontSize: typography.body,
-    lineHeight: 20,
+    lineHeight: 21,
   },
+  busyBubble: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    paddingVertical: spacing.md,
+  },
+  busyText: { color: colors.mutedForeground, fontSize: typography.label },
   composer: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    gap: spacing.sm,
     borderTopWidth: 1,
     borderTopColor: colors.border,
-    padding: spacing.md,
-    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingTop: spacing.md,
     backgroundColor: colors.backgroundSecondary,
   },
   input: {
-    minHeight: 44,
+    flex: 1,
+    minHeight: 48,
     maxHeight: 120,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: radius.md,
+    borderRadius: radius.control,
     color: colors.foreground,
-    backgroundColor: colors.background,
+    fontFamily: fonts.text,
+    backgroundColor: colors.surfaceInset,
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+    paddingVertical: spacing.sm + 2,
     fontSize: typography.body,
   },
+  inputFocused: { borderColor: colors.brand },
 });
