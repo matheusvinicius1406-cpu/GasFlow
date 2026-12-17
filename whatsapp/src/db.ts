@@ -1,11 +1,55 @@
 import { DatabaseSync } from 'node:sqlite';
-import fs from 'node:fs';
-import path from 'node:path';
+import { DbPathError, resolveDbPath } from './dbPath.js';
 
-const dataDir = process.env.DATA_DIR ?? path.join(process.cwd(), 'data');
-fs.mkdirSync(dataDir, { recursive: true });
+/**
+ * Nome canônico novo: gasflow_whatsapp.sqlite3. Instalações antigas ainda têm
+ * `app.db`: nesse caso ele continua sendo usado até a transição documentada em
+ * docs/compliance/04-INVENTARIO-BANCOS.md (copiar e verificar, nunca mover).
+ * A resolução vive em `dbPath.ts`, com testes de ambiguidade/corrupção.
+ */
+const resolved = resolveDbPath();
 
-export const db = new DatabaseSync(path.join(dataDir, 'app.db'));
+/** Abre o SQLite sem nunca criar base vazia sobre arquivo existente corrompido. */
+function openResolvedDatabase(filePath: string, existed: boolean): DatabaseSync {
+  let connection: DatabaseSync;
+  try {
+    connection = new DatabaseSync(filePath);
+  } catch (err) {
+    throw new DbPathError(
+      'DB_OPEN_FAILED',
+      `Nao foi possivel abrir o banco ${filePath}: ${String(err)}`,
+    );
+  }
+  if (existed) {
+    try {
+      const row = connection.prepare('PRAGMA integrity_check').get() as { integrity_check?: string } | undefined;
+      if ((row?.integrity_check ?? '') !== 'ok') {
+        connection.close();
+        throw new DbPathError(
+          'DB_CORRUPT',
+          `Banco existente falhou em PRAGMA integrity_check (${filePath}): ${row?.integrity_check ?? 'sem resposta'}. ` +
+            'Nenhuma base vazia foi criada sobre o arquivo.',
+        );
+      }
+    } catch (err) {
+      if (err instanceof DbPathError) throw err;
+      try { connection.close(); } catch { /* ignore */ }
+      throw new DbPathError('DB_CORRUPT', `Falha ao verificar integridade de ${filePath}: ${String(err)}`);
+    }
+  }
+  return connection;
+}
+
+export const db = openResolvedDatabase(resolved.path, resolved.existed);
+console.log(
+  JSON.stringify({
+    service: 'gasflow-whatsapp',
+    event: 'db.selected',
+    source: resolved.source,
+    file: resolved.path,
+    decision: resolved.decision,
+  }),
+);
 db.exec('PRAGMA journal_mode = WAL;');
 db.exec('PRAGMA foreign_keys = ON;');
 // Evita 'database is locked' quando há múltiplos acessos concorrentes.
