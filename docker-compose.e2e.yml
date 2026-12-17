@@ -17,13 +17,13 @@ services:
     image: postgres:16-alpine
     container_name: gasflow-e2e-postgres
     environment:
-      POSTGRES_DB: gasflow_e2e
+      POSTGRES_DB: gasflow_e2e_core
       POSTGRES_USER: gasflow
       POSTGRES_PASSWORD: e2e_password
     volumes:
       - e2e_postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U gasflow -d gasflow_e2e"]
+      test: ["CMD-SHELL", "pg_isready -U gasflow -d gasflow_e2e_core"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -54,7 +54,7 @@ services:
     environment:
       - ENVIRONMENT=production
       - DEBUG=false
-      - DATABASE_URL=postgresql+psycopg2://gasflow:e2e_password@postgres:5432/gasflow_e2e
+      - DATABASE_URL=postgresql+psycopg2://gasflow:e2e_password@postgres:5432/gasflow_e2e_core
       - ADMIN_PASSWORD=admin123
       - CORS_ORIGINS=http://localhost:8080
       - LOG_LEVEL=INFO
