@@ -51,6 +51,7 @@ from app.presentation.api.coupons import router as coupons_router
 from app.presentation.api.public_signup import router as public_signup_router
 from app.presentation.api.public_tracking import router as public_tracking_router
 from app.presentation.api.leads import router as leads_router
+from app.presentation.api.lgpd import router as lgpd_router
 from app.presentation.api.integrations import router as integrations_router
 from app.presentation.api.whatsapp.contacts import router as contacts_crm_router
 from app.presentation.api.purchase_notes import router as purchase_notes_router
@@ -396,6 +397,7 @@ app.include_router(coupons_router)
 app.include_router(public_signup_router)
 app.include_router(public_tracking_router)
 app.include_router(leads_router)
+app.include_router(lgpd_router)
 app.include_router(integrations_router)
 app.include_router(contacts_crm_router)
 app.include_router(purchase_notes_router)
@@ -466,6 +468,7 @@ if _frontend_dist and _Path(_frontend_dist).is_dir():
         coupons_router,
         public_signup_router,
         leads_router,
+        lgpd_router,
         integrations_router,
         contacts_crm_router,
         purchase_notes_router,

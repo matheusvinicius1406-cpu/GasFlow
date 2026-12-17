@@ -420,3 +420,252 @@ class EraseClientDataUseCase:
         # Commit único da transação LGPD — tudo ou nada.
         self.client_repository.atualizar(client)
         return 1
+
+
+# ─────────────────────────────────────────────────────────────
+# Titulares fora do cadastro de clientes:
+# - Lead do site (site_leads, sem tenant)
+# - Entregador (delivery_drivers + localização + sessões)
+# Operações administrativas, escopadas por tenant quando aplicável.
+# ─────────────────────────────────────────────────────────────
+
+_DRIVER_NOME_REMOVIDO = "Entregador removido (LGPD)"
+
+
+class ExportLeadDataUseCase:
+    """Acesso/portabilidade dos dados de um lead do site (LGPD art. 18)."""
+
+    def __init__(self, db: Session, tenant_id: str) -> None:
+        self.db = db
+        self.tenant_id = tenant_id
+
+    def execute(self, lead_id: str) -> Optional[Dict[str, Any]]:
+        from app.infrastructure.repositories.lead_model import LeadModel
+
+        lead = self.db.query(LeadModel).filter(LeadModel.id == lead_id).first()
+        if lead is None:
+            return None
+        logger.info("lgpd.export_lead", extra={"lead_id": lead_id, "tenant": self.tenant_id})
+        return {
+            "exportado_em": datetime.utcnow(),
+            "titular": {"tipo": "lead", "id": lead_id},
+            "lead": _dump_row(lead),
+        }
+
+
+class EraseLeadDataUseCase:
+    """Anonimização da PII de um lead (LGPD art. 18, VI). Idempotente."""
+
+    def __init__(self, db: Session, tenant_id: str) -> None:
+        self.db = db
+        self.tenant_id = tenant_id
+
+    def execute(self, lead_id: str) -> Optional[Dict[str, Any]]:
+        from app.infrastructure.repositories.lead_model import LeadModel
+
+        lead = self.db.query(LeadModel).filter(LeadModel.id == lead_id).first()
+        if lead is None:
+            return None
+        lead.name = None
+        lead.phone = None
+        lead.message = None
+        lead.email = f"lgpd-{lead.id}@removido.invalid"
+        self.db.commit()
+        logger.info("lgpd.erase_lead", extra={"lead_id": lead_id, "tenant": self.tenant_id})
+        return {
+            "lead_id": lead_id,
+            "anonimizado_em": datetime.utcnow(),
+            "registros_afetados": {"leads": 1},
+        }
+
+
+class ExportDriverDataUseCase:
+    """Acesso/portabilidade dos dados do entregador (LGPD art. 18).
+
+    Não exporta PII de terceiros (clientes das entregas): das entregas saem
+    apenas identificador, status e datas. Hash de senha e token nunca saem.
+    """
+
+    def __init__(self, db: Session, tenant_id: str) -> None:
+        self.db = db
+        self.tenant_id = tenant_id
+
+    def execute(self, codigo: str) -> Optional[Dict[str, Any]]:
+        from app.infrastructure.repositories.delivery_model import DeliveryDriverModel
+        from app.infrastructure.repositories.delivery_persistence_model import (
+            DriverLocationHistoryRecord,
+            DriverLocationRecord,
+            DriverRefreshTokenRecord,
+            DriverSessionRecord,
+        )
+
+        driver = (
+            self.db.query(DeliveryDriverModel)
+            .filter(
+                DeliveryDriverModel.tenant_id == self.tenant_id,
+                DeliveryDriverModel.codigo == codigo,
+            )
+            .first()
+        )
+        if driver is None:
+            return None
+        row = _dump_row(driver)
+        row.pop("password_hash", None)
+        locations = _dump_row_query(
+            self.db.query(DriverLocationRecord).filter(
+                DriverLocationRecord.tenant_id == self.tenant_id,
+                DriverLocationRecord.driver_id == codigo,
+            )
+        )
+        history = _dump_row_query(
+            self.db.query(DriverLocationHistoryRecord).filter(
+                DriverLocationHistoryRecord.tenant_id == self.tenant_id,
+                DriverLocationHistoryRecord.driver_id == codigo,
+            )
+        )
+        sessions = [
+            {
+                "id": s.id,
+                "device_id": s.device_id,
+                "device_name": s.device_name,
+                "platform": s.platform,
+                "status": s.status,
+                "created_at": s.created_at,
+                "expires_at": s.expires_at,
+                "last_seen_at": s.last_seen_at,
+            }
+            for s in self.db.query(DriverSessionRecord)
+            .filter(
+                DriverSessionRecord.tenant_id == self.tenant_id,
+                DriverSessionRecord.driver_id == codigo,
+            )
+            .all()
+        ]
+        refresh_count = (
+            self.db.query(DriverRefreshTokenRecord)
+            .filter(
+                DriverRefreshTokenRecord.tenant_id == self.tenant_id,
+                DriverRefreshTokenRecord.driver_id == codigo,
+            )
+            .count()
+        )
+        deliveries = _dump_row_query(
+            self.db.query(DeliveryRecord).filter(
+                DeliveryRecord.tenant_id == self.tenant_id,
+                DeliveryRecord.driver_id == codigo,
+            )
+        )
+        deliveries_safe = [
+            {
+                "delivery_id": d.get("delivery_id"),
+                "status": d.get("status"),
+                "created_at": d.get("created_at"),
+                "updated_at": d.get("updated_at"),
+            }
+            for d in deliveries
+        ]
+        logger.info("lgpd.export_driver", extra={"driver_id": codigo, "tenant": self.tenant_id})
+        return {
+            "exportado_em": datetime.utcnow(),
+            "titular": {"tipo": "entregador", "codigo": codigo},
+            "entregador": row,
+            "localizacoes": locations,
+            "historico_localizacao": history,
+            "sessoes": sessions,
+            "refresh_tokens_emitidos": refresh_count,
+            "entregas": deliveries_safe,
+        }
+
+
+class EraseDriverDataUseCase:
+    """Anonimização da PII do entregador + revogação de sessões (art. 18, VI).
+
+    Preserva pedidos/entregas e histórico financeiro (não são apagados).
+    Revoga todos os tokens/sessões e invalida links públicos de rastreio.
+    """
+
+    def __init__(self, db: Session, tenant_id: str) -> None:
+        self.db = db
+        self.tenant_id = tenant_id
+
+    def execute(self, codigo: str) -> Optional[Dict[str, Any]]:
+        from app.infrastructure.repositories.delivery_model import DeliveryDriverModel
+        from app.infrastructure.repositories.delivery_persistence_model import (
+            DriverLocationHistoryRecord,
+            DriverLocationRecord,
+            DriverRefreshTokenRecord,
+            DriverSessionRecord,
+        )
+
+        driver = (
+            self.db.query(DeliveryDriverModel)
+            .filter(
+                DeliveryDriverModel.tenant_id == self.tenant_id,
+                DeliveryDriverModel.codigo == codigo,
+            )
+            .first()
+        )
+        if driver is None:
+            return None
+        driver.nome = _DRIVER_NOME_REMOVIDO
+        driver.telefone = f"{_ANON_PHONE_PREFIX}{driver.id}"
+        driver.document = None
+        driver.placa = None
+        driver.username = None
+        driver.password_hash = None
+        driver.vehicle_id = None
+        driver.ativo = False
+        driver.status = "INATIVO"
+        driver.tracking_epoch = int(driver.tracking_epoch or 0) + 1
+        driver.updated_at = datetime.utcnow()
+
+        sessions = (
+            self.db.query(DriverSessionRecord)
+            .filter(
+                DriverSessionRecord.tenant_id == self.tenant_id,
+                DriverSessionRecord.driver_id == codigo,
+            )
+            .all()
+        )
+        for session in sessions:
+            session.status = "REVOKED"
+        refresh_tokens = (
+            self.db.query(DriverRefreshTokenRecord)
+            .filter(
+                DriverRefreshTokenRecord.tenant_id == self.tenant_id,
+                DriverRefreshTokenRecord.driver_id == codigo,
+            )
+            .all()
+        )
+        for token in refresh_tokens:
+            token.status = "REVOKED"
+        locations = (
+            self.db.query(DriverLocationRecord)
+            .filter(
+                DriverLocationRecord.tenant_id == self.tenant_id,
+                DriverLocationRecord.driver_id == codigo,
+            )
+            .delete(synchronize_session=False)
+        )
+        history = (
+            self.db.query(DriverLocationHistoryRecord)
+            .filter(
+                DriverLocationHistoryRecord.tenant_id == self.tenant_id,
+                DriverLocationHistoryRecord.driver_id == codigo,
+            )
+            .delete(synchronize_session=False)
+        )
+        self.db.commit()
+        counts = {
+            "entregadores": 1,
+            "sessoes_revogadas": len(sessions),
+            "refresh_tokens_revogados": len(refresh_tokens),
+            "localizacoes_removidas": int(locations or 0),
+            "historico_localizacao_removido": int(history or 0),
+        }
+        logger.info("lgpd.erase_driver", extra={"driver_id": codigo, "tenant": self.tenant_id, "counts": counts})
+        return {"codigo": codigo, "anonimizado_em": datetime.utcnow(), "registros_afetados": counts}
+
+
+def _dump_row_query(query: Any) -> List[Dict[str, Any]]:
+    return [_dump_row(row) for row in query.all()]
