@@ -206,3 +206,12 @@ A `GasFlow-cve-fix` não pôde ser movida por conter ACL `DENY (DC)` de etapa an
 3. Segredos: copiar `C:\GasFlowSecrets\env\*` para os caminhos ignorados correspondentes em `C:\Dev\GasFlow` (`.env`, `backend/.env`, `whatsapp/.env`, `deploy/home-server/.env.lab`, `relay/.env`) e os arquivos Android de `C:\GasFlowSecrets\android` para `mobile/android`.
 4. Dependências: `npm ci` em cada pacote e recriar/ativar `backend/.venv-ci` (requirements.txt + requirements-dev.txt).
 5. Lixeira: os itens removidos podem ser restaurados pelo Windows; os dados das worktrees antigas estão em `C:\GasFlowData\legacy\worktrees`, e as branches originais no repositório em OneDrive.
+
+23. Estado final desta rodada (17/12/2026):
+- Migração principal concluída; HEAD remoto em `a2a10fb`; commit de relatório `07cfe70` enviado.
+- Worktrees: 9 pastas em `C:\Dev\_recycle_staging` prontas para envio à Lixeira do Windows (sem exclusão permanente). Nenhum dado exclusivo detectado; preservação realizada em `C:\GasFlowData\recovery\` antes do estágio atual.
+- Scripts temporários: transferidos para `C:\GasFlowData\recovery\migration-scripts\` (23 arquivos .ps1/.py).
+- Instaladores: itens na Lixeira totalizando ~1,16 GB (oracleJDK-27, VS Code, Docker Desktop, gasflow-f344/setup.exe). JDK 17 ativo (`java -version` → OpenJDK 17.0.19); build Android pendente com rede estável.
+- Ferramentas mantidas: Python 3.14.6, Node.js 24.17.0, Gradle 9.6.1, Android SDK, Git, Docker Desktop, WSL 2.
+- Pendências reais: conclusão da reciclagem das worktrees, revisão de cópias locais `C:\gf` etc., bundle/push das branches antigas do OneDrive, build Android com JDK 17 e rede estável, chave em Downloads, BitLocker, aposentadoria da cópia original após confirmação no VS Code.
+- O repositório original no OneDrive permanece intacto; branches locais antigas não foram enviadas ao GitHub nesta janela.
