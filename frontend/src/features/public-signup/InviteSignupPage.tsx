@@ -180,7 +180,7 @@ export function InviteSignupPage() {
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     if (!consent) {
-      setError('É preciso aceitar o uso dos seus dados para concluir o cadastro.')
+      setError('É preciso declarar ciência do Aviso de Privacidade para concluir o cadastro.')
       return
     }
     await send({
@@ -326,8 +326,8 @@ export function InviteSignupPage() {
             <label className="flex items-start gap-3 rounded-lg bg-gray-50 p-3 text-xs leading-relaxed text-gray-600 dark:bg-gray-800/60 dark:text-gray-400">
               <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0" required />
               <span>
-                Autorizo a loja a usar meus dados (nome, WhatsApp e endereço) para entregas e comunicação. Dados
-                armazenados com segurança; você pode pedir a exclusão quando quiser.
+                Declaro que li o Aviso de Privacidade e entendo que meus dados (nome, WhatsApp e endereço) são usados
+                para cadastro, entrega e atendimento. Você pode pedir acesso ou correção dos seus dados quando quiser.
               </span>
             </label>
 

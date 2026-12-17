@@ -26,6 +26,10 @@ from app.infrastructure.database.dependencies import get_db
 
 router = APIRouter(prefix="/public/referral", tags=["Public Signup"])
 
+# Versão do Aviso de Privacidade exibido no formulário público. Mudar o texto
+# exige bump desta versão (a prova fica em auth_audit_log, sem PII).
+PRIVACY_NOTICE_VERSION = "1.0"
+
 # Mesmos limites do auto-cadastro por IA (tools_impl.py).
 SIGNUP_PHONE_LIMIT = 3  # cadastros por telefone por hora
 SIGNUP_IP_LIMIT = 5  # cadastros por IP por hora
@@ -47,6 +51,10 @@ class PublicSignupRequest(BaseModel):
     numero: str = Field(..., min_length=1, max_length=20)
     bairro: str = Field(..., min_length=1, max_length=100)
     complemento: Optional[str] = Field(default=None, max_length=120)
+    # Nome do campo mantido por compatibilidade com o frontend e clientes.
+    # Semântica: declaração de ciência do Aviso de Privacidade (art. 9º da
+    # LGPD) — os dados são necessários para o cadastro/entrega (art. 7º, V),
+    # não uma autorização genérica.
     lgpd_consent: bool = Field(..., alias="lgpdConsent")
 
 
@@ -119,7 +127,10 @@ def public_referral_signup(
     from app.application.coupon.referral_service import ReferralService, ReferralError
 
     if not body.lgpd_consent:
-        raise HTTPException(status_code=422, detail="Consentimento LGPD obrigatório.")
+        raise HTTPException(
+            status_code=422,
+            detail="É necessário declarar ciência do Aviso de Privacidade.",
+        )
 
     token = body.invite_token.strip()
     if not token.startswith("GF-INV-"):
@@ -151,6 +162,12 @@ def public_referral_signup(
             name=body.name.strip(),
             phone=phone,
             address={"rua": body.rua.strip(), "numero": body.numero.strip(), "bairro": body.bairro.strip()},
+            privacy_ack={
+                "notice_version": PRIVACY_NOTICE_VERSION,
+                "channel": "public_referral_signup",
+                "ip_address": ip or "",
+                "user_agent": request.headers.get("user-agent") or "",
+            },
         )
         referred_coupon = (result.get("coupons") or {}).get("referred") or {}
         client = result.get("referred_client")

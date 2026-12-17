@@ -165,6 +165,7 @@ class ReferralService:
         name: str,
         phone: str,
         address: Optional[Dict[str, str]] = None,
+        privacy_ack: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Registra o indicado e gera os cupons de ambos (idempotente por token).
@@ -193,6 +194,11 @@ class ReferralService:
                         "referred": referral.referred_client_codigo,
                     },
                 )
+                # Prova de ciência idempotente: só grava se ainda não existe
+                # para esta versão (retry após resposta perdida não duplica).
+                if privacy_ack and not self._privacy_ack_exists(referral.referred_client_codigo, privacy_ack):
+                    self._add_privacy_ack(referral.referred_client_codigo, privacy_ack)
+                    self.db.commit()
                 return {
                     "idempotent_replay": True,
                     "referral": referral,
@@ -223,7 +229,16 @@ class ReferralService:
         referral.referred_coupon_id = referred_coupon.id
         referral.referred_name = name
         referral.referred_phone = phone
-        self.db.commit()
+        # Cadastro + cupom + prova de ciência do Aviso de Privacidade na MESMA
+        # transação: se a auditoria falhar, nada é confirmado (não existe
+        # sucesso sem evidência).
+        if privacy_ack:
+            self._add_privacy_ack(client.codigo, privacy_ack)
+        try:
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
         self.db.refresh(referral)
 
         logger.info(
@@ -237,6 +252,51 @@ class ReferralService:
             "referrer_client": self._client_by_codigo(referral.referrer_client_codigo),
             "coupons": self._referral_coupons(referral),
         }
+
+    # ── Prova de ciência do Aviso de Privacidade (LGPD art. 9º) ──
+
+    def _privacy_ack_exists(self, client_codigo: str, privacy_ack: Dict[str, Any]) -> bool:
+        from app.infrastructure.repositories.auth_model import AuthAuditModel
+
+        rows = (
+            self.db.query(AuthAuditModel)
+            .filter(
+                AuthAuditModel.tenant_id == self.tenant_id,
+                AuthAuditModel.action == "LGPD_PRIVACY_NOTICE_ACK",
+                AuthAuditModel.resource_id == str(client_codigo),
+            )
+            .all()
+        )
+        wanted = privacy_ack.get("notice_version")
+        for row in rows:
+            details = row.details if isinstance(row.details, dict) else {}
+            if details.get("notice_version") == wanted:
+                return True
+        return False
+
+    def _add_privacy_ack(self, client_codigo: str, privacy_ack: Dict[str, Any]) -> None:
+        from app.infrastructure.repositories.auth_model import AuthAuditModel
+
+        self.db.add(
+            AuthAuditModel(
+                id=str(uuid.uuid4()),
+                actor_id="",
+                actor_type="CUSTOMER",
+                tenant_id=self.tenant_id,
+                action="LGPD_PRIVACY_NOTICE_ACK",
+                resource="client",
+                resource_id=str(client_codigo),
+                result="SUCCESS",
+                timestamp=datetime.utcnow(),
+                ip_address=str(privacy_ack.get("ip_address") or "")[:50],
+                user_agent=str(privacy_ack.get("user_agent") or "")[:500],
+                platform="web",
+                details={
+                    "notice_version": privacy_ack.get("notice_version"),
+                    "channel": privacy_ack.get("channel"),
+                },
+            )
+        )
 
     # ── Consultas para perfil/IA ──────────────────────────
 

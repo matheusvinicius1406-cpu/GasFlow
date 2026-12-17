@@ -254,3 +254,78 @@ class TestPublicSignupLgpd:
         assert "indicador" not in text
         # Só o código do cupom do próprio indicado
         assert body["coupon_code"].startswith("BEMVINDO-")
+
+
+class TestPublicSignupPrivacyNoticeAck:
+    """Prova de ciência do Aviso de Privacidade: mesma transação do cadastro."""
+
+    def _ack_rows(self, codigo: str):
+        from sqlalchemy.orm import Session
+
+        from app.infrastructure.database.init_db import engine
+        from app.infrastructure.repositories.auth_model import AuthAuditModel
+
+        session = Session(bind=engine)
+        try:
+            return (
+                session.query(AuthAuditModel)
+                .filter(
+                    AuthAuditModel.action == "LGPD_PRIVACY_NOTICE_ACK",
+                    AuthAuditModel.resource_id == str(codigo),
+                )
+                .all()
+            )
+        finally:
+            session.close()
+
+    def test_ack_is_recorded_with_version_and_without_pii(self, client, admin_token):
+        token = _generate_invite(client, admin_token, "000001")
+        phone = "11977770001"
+        res = client.post("/public/referral/signup", json=_signup_payload(token, phone=phone))
+        assert res.status_code == 200, res.text
+        codigo = res.json()["referred_codigo"]
+
+        rows = self._ack_rows(codigo)
+        assert len(rows) == 1
+        row = rows[0]
+        assert row.details == {"notice_version": "1.0", "channel": "public_referral_signup"}
+        assert row.actor_type == "CUSTOMER"
+        assert row.platform == "web"
+        assert row.result == "SUCCESS"
+        # Sem PII nos detalhes da auditoria
+        serialized = str(row.details).lower()
+        for pii in ("11977770001", "maria", "rua das flores", "jardim"):
+            assert pii not in serialized
+
+    def test_replay_is_idempotent_for_ack(self, client, admin_token):
+        token = _generate_invite(client, admin_token, "000002")
+        phone = "11977770002"
+        first = client.post("/public/referral/signup", json=_signup_payload(token, phone=phone))
+        assert first.status_code == 200, first.text
+        codigo = first.json()["referred_codigo"]
+
+        second = client.post("/public/referral/signup", json=_signup_payload(token, phone=phone))
+        assert second.status_code == 200
+        assert second.json()["status"] == "replayed"
+        assert len(self._ack_rows(codigo)) == 1
+
+    def test_audit_failure_rolls_back_signup(self, client, admin_token, monkeypatch):
+        from app.application.coupon.referral_service import ReferralService
+
+        token = _generate_invite(client, admin_token, "000003")
+        phone = "11977770003"
+
+        def _boom(self, *args, **kwargs):
+            raise RuntimeError("audit indisponivel")
+
+        monkeypatch.setattr(ReferralService, "_add_privacy_ack", _boom)
+        with pytest.raises(RuntimeError):
+            client.post("/public/referral/signup", json=_signup_payload(token, phone=phone))
+
+        # Nada confirmado: o token continua valido e o cadastro pode ser refeito.
+        monkeypatch.undo()
+        retry = client.post("/public/referral/signup", json=_signup_payload(token, phone=phone))
+        assert retry.status_code == 200, retry.text
+        assert retry.json()["status"] == "created"
+        codigo = retry.json()["referred_codigo"]
+        assert len(self._ack_rows(codigo)) == 1
