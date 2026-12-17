@@ -247,9 +247,16 @@ export const api = {
       address?: { street: string; number: string; complement?: string; neighborhood: string; city?: string; state?: string; zip_code?: string; reference?: string };
       scheduled_at?: string;
       notes?: string;
+      priority?: 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT';
     }) => apiClient.post('/delivery/deliveries', data),
-    assignDelivery: (id: string, data: { driver_id: string; vehicle_id?: string }) =>
+    assignDelivery: (id: string, data: { driver_id: string; vehicle_id?: string; expected_version?: number }) =>
       apiClient.patch(`/delivery/deliveries/${id}/assign`, data),
+    updateTrip: (id: string, data: {
+      expected_version?: number;
+      notes?: string;
+      priority?: 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT';
+      scheduled_at?: string | null;
+    }) => apiClient.patch(`/delivery/deliveries/${id}/trip`, data),
     updateStatus: (id: string, data: {
       status: string;
       failure_reason?: string;
@@ -260,6 +267,10 @@ export const api = {
       apiClient.get('/delivery/drivers', { params }),
     getDriver: (id: string) => apiClient.get(`/delivery/drivers/${id}`),
     dispatchSummary: () => apiClient.get('/delivery/dispatch/summary'),
+    dispatchCenter: () => apiClient.get('/delivery/dispatch/center'),
+    dispatchTrips: () => apiClient.get('/delivery/dispatch/trips'),
+    dispatchPerformance: (params?: { days?: number }) =>
+      apiClient.get('/delivery/dispatch/performance', { params }),
     listVehicles: () => apiClient.get('/delivery/vehicles'),
     listRoutes: () => apiClient.get('/delivery/routes'),
   },

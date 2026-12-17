@@ -30,6 +30,7 @@ class EventType(str, Enum):
     DELIVERY_COMPLETED = "delivery.completed"
     DELIVERY_FAILED = "delivery.failed"
     DELIVERY_CANCELLED = "delivery.cancelled"
+    DELIVERY_UPDATED = "delivery.updated"
 
     # Driver events (thin: os mesmos nomes vivem em
     # app/domain/events/event_bus.py — este enum é o do motor de automação)

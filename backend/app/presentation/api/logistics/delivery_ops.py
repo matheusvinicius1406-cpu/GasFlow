@@ -6,6 +6,7 @@ All state is backed by the database — no in-memory stores.
 """
 
 from fastapi import APIRouter, HTTPException, Depends
+from datetime import datetime
 from app.presentation.dependencies import get_tenant_context, require_admin
 from app.domain.security.models import SystemRole, TenantContext
 from app.presentation.schemas.delivery import CreateDriverResponse
@@ -24,6 +25,120 @@ _DELIVERY_OPERATOR_ROLES = {
     SystemRole.OPERATOR,
     SystemRole.VIEWER,
 }
+
+# Papéis que podem MUDAR o despacho (atribuir, reatribuir, editar viagem,
+# mudar status, sugerir, otimizar rota, movimentar carga). VIEWER continua
+# lendo; DRIVER usa os endpoints próprios em `/driver/*` e `/driver/stock`.
+_DISPATCH_MUTATION_ROLES = {
+    SystemRole.ADMIN,
+    SystemRole.MANAGER,
+    SystemRole.OPERATOR,
+}
+
+_VALID_PRIORITIES = {"LOW", "NORMAL", "HIGH", "URGENT"}
+
+
+def _require_dispatch_mutation(ctx: TenantContext) -> None:
+    if ctx.role in _DISPATCH_MUTATION_ROLES or ctx.has_permission("admin.*"):
+        return
+    raise HTTPException(403, "Insufficient permissions for dispatch changes")
+
+
+def _require_dispatch_read(ctx: TenantContext) -> None:
+    if ctx.role in _DELIVERY_OPERATOR_ROLES or ctx.has_permission("admin.*"):
+        return
+    raise HTTPException(403, "Insufficient permissions to read dispatch data")
+
+
+def _dispatch_read_scope(ctx: TenantContext) -> Optional[str]:
+    """Escopo de leitura do painel: None = tenant inteiro; str = só o driver.
+
+    DRIVER só vê a própria operação. CUSTOMER/SERVICE são recusados.
+    """
+    if ctx.role == SystemRole.DRIVER:
+        if not ctx.driver_id:
+            raise HTTPException(403, "Driver not linked to a delivery_driver")
+        return ctx.driver_id
+    if ctx.role in _DELIVERY_OPERATOR_ROLES or ctx.has_permission("admin.*"):
+        return None
+    raise HTTPException(403, "Insufficient permissions to read dispatch data")
+
+
+def _parse_iso_datetime(value: str, field_name: str):
+    from datetime import datetime, timezone
+
+    try:
+        text = value.strip()
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        parsed = datetime.fromisoformat(text)
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise HTTPException(422, f"Invalid {field_name}: expected ISO 8601") from exc
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    return parsed
+
+
+def _write_dispatch_audit(
+    db,
+    ctx: TenantContext,
+    action: str,
+    resource: str,
+    resource_id: str,
+    *,
+    details: Optional[dict] = None,
+    before: Optional[dict] = None,
+    after: Optional[dict] = None,
+) -> None:
+    """Audit row na MESMA transação do repositório (sem commit isolado)."""
+    import uuid as _uuid
+    from app.infrastructure.repositories.auth_model import AuthAuditModel
+
+    db.add(
+        AuthAuditModel(
+            id=str(_uuid.uuid4()),
+            actor_id=ctx.user_id or "",
+            actor_type="USER",
+            tenant_id=ctx.tenant_id,
+            action=action,
+            resource=resource,
+            resource_id=resource_id or "",
+            result="SUCCESS",
+            details=details or {},
+            before_json=before,
+            after_json=after,
+        )
+    )
+
+
+def _release_driver_if_idle(db, tenant_id: str, driver_code: str, exclude_delivery_id: Optional[str] = None) -> bool:
+    """Volta o entregador para AVAILABLE quando não sobrou entrega ativa.
+
+    Não mexe em quem não está BUSY (PAUSED/OFFLINE/DISABLED continuam como
+    o operador definiu). Devolve True quando houve mudança de status.
+    """
+    from app.infrastructure.repositories.delivery_model import DeliveryDriverModel
+    from app.infrastructure.repositories.delivery_persistence_model import DeliveryRecord
+
+    driver = (
+        db.query(DeliveryDriverModel)
+        .filter(DeliveryDriverModel.tenant_id == tenant_id, DeliveryDriverModel.codigo == driver_code)
+        .first()
+    )
+    if driver is None or (driver.status or "AVAILABLE") != "BUSY":
+        return False
+    q = db.query(DeliveryRecord).filter(
+        DeliveryRecord.tenant_id == tenant_id,
+        DeliveryRecord.driver_id == driver_code,
+        DeliveryRecord.status.in_(("ASSIGNED", "DISPATCHED", "EN_ROUTE", "ARRIVED")),
+    )
+    if exclude_delivery_id:
+        q = q.filter(DeliveryRecord.delivery_id != exclude_delivery_id)
+    still_active = q.first() is not None
+    if still_active:
+        return False
+    driver.status = "AVAILABLE"
+    return True
 
 
 def _scoped_driver_id(ctx: TenantContext, requested_driver_id: Optional[str]) -> Optional[str]:
@@ -75,11 +190,20 @@ class CreateDeliveryRequest(BaseModel):
     address: Optional[AddressSchema] = None
     scheduled_at: Optional[str] = None
     notes: str = ""
+    priority: str = "NORMAL"
 
 
 class AssignRequest(BaseModel):
     driver_id: str
     vehicle_id: Optional[str] = None
+    expected_version: Optional[int] = None
+
+
+class DeliveryTripUpdateRequest(BaseModel):
+    expected_version: Optional[int] = None
+    notes: Optional[str] = None
+    priority: Optional[str] = None
+    scheduled_at: Optional[str] = None
 
 
 class StatusUpdateRequest(BaseModel):
@@ -138,6 +262,10 @@ async def create_delivery(req: CreateDeliveryRequest, ctx: TenantContext = Depen
         import uuid as _uuid
 
         addr = req.address.model_dump() if req.address else {}
+        priority = (req.priority or "NORMAL").strip().upper()
+        if priority not in _VALID_PRIORITIES:
+            raise HTTPException(422, f"Invalid priority: {req.priority}")
+        scheduled_at = _parse_iso_datetime(req.scheduled_at, "scheduled_at") if req.scheduled_at else None
         record = repo.create_delivery(
             delivery_id=str(_uuid.uuid4()),
             order_id=req.order_id,
@@ -145,6 +273,8 @@ async def create_delivery(req: CreateDeliveryRequest, ctx: TenantContext = Depen
             customer_name=req.customer_name,
             address=addr,
             notes=req.notes,
+            priority=priority,
+            scheduled_at=scheduled_at,
         )
         return {"success": True, "delivery": record.to_dict()}
     finally:
@@ -194,11 +324,16 @@ async def get_delivery(delivery_id: str, ctx: TenantContext = Depends(get_tenant
 
 
 @router.patch("/deliveries/{delivery_id}/assign")
-async def assign_delivery(delivery_id: str, req: AssignRequest, ctx: TenantContext = Depends(get_tenant_context)):
+async def assign_delivery(delivery_id: str, req: AssignRequest, ctx: TenantContext = Depends(get_tenant_context)):  # noqa: C901
+    _require_dispatch_mutation(ctx)
+
     from sqlalchemy.orm import Session as DBSession
+    from app.application.dispatch.center_service import AssignmentConflict, validate_assignment_constraints
+    from app.domain.events.event_bus import EventType, publish_delivery_event, publish_driver_event
     from app.infrastructure.database.init_db import engine
     from app.infrastructure.repositories.delivery_persistence_repository import SQLAlchemyDeliveryPersistenceRepository
     from app.infrastructure.repositories.delivery_repository import SQLAlchemyDeliveryDriverRepository
+    from app.infrastructure.repositories.vehicle_model import VehicleModel
 
     db = DBSession(bind=engine)
     try:
@@ -208,20 +343,125 @@ async def assign_delivery(delivery_id: str, req: AssignRequest, ctx: TenantConte
         delivery = del_repo.get_delivery(delivery_id)
         if not delivery:
             raise HTTPException(404, "Delivery not found")
-        driver = drv_repo.buscar_por_codigo(req.driver_id)
-        if not driver:
+        if delivery.status not in ("PENDING", "RESCHEDULED", "ASSIGNED", "DISPATCHED"):
+            raise HTTPException(409, f"Cannot assign in status {delivery.status}")
+        if req.expected_version is not None and req.expected_version != delivery.version:
+            raise HTTPException(409, "Delivery was modified by another operation")
+
+        driver_model = drv_repo.find_by_id_as_model(req.driver_id)
+        if not driver_model:
             raise HTTPException(404, "Driver not found")
+        if not driver_model.ativo:
+            raise HTTPException(409, "Driver is inactive")
+        driver_status = (driver_model.status or "AVAILABLE").upper()
+        if driver_status in ("OFFLINE", "PAUSED", "DISABLED", "INACTIVE"):
+            raise HTTPException(409, f"Driver is {driver_status} and cannot receive deliveries")
 
-        new_record = del_repo.assign_delivery(delivery_id, req.driver_id, req.vehicle_id, delivery.version)
-        if not new_record:
-            raise HTTPException(400, f"Cannot assign in status {delivery.status}")
+        effective_vehicle = req.vehicle_id if req.vehicle_id is not None else getattr(driver_model, "vehicle_id", None)
+        if effective_vehicle:
+            try:
+                vehicle_int_id = int(str(effective_vehicle))
+            except (TypeError, ValueError):
+                vehicle_int_id = None
+            vehicle_row = (
+                db.query(VehicleModel)
+                .filter(VehicleModel.tenant_id == ctx.tenant_id, VehicleModel.id == vehicle_int_id)
+                .first()
+                if vehicle_int_id is not None
+                else None
+            )
+            if vehicle_row is None:
+                db.rollback()
+                raise HTTPException(409, "Vehicle not found for this tenant")
 
-        # O status do entregador vive no model — a entidade devolvida por
-        # `buscar_por_codigo` é um dataclass desconectado e não tem `set_busy()`.
-        # Chamar o método antigo estourava AttributeError: a atribuição era
-        # persistida e a resposta virava 500, derrubando também a otimização de
-        # rota logo abaixo.
-        drv_repo.set_status(req.driver_id, "BUSY")
+        try:
+            validate_assignment_constraints(db, ctx.tenant_id, delivery, driver_model, effective_vehicle)
+        except AssignmentConflict as exc:
+            db.rollback()
+            raise HTTPException(409, str(exc)) from exc
+
+        old_driver = delivery.driver_id
+        before_snapshot = {
+            "driver_id": old_driver,
+            "vehicle_id": delivery.vehicle_id,
+            "status": delivery.status,
+            "version": delivery.version,
+        }
+        record = del_repo.assign_delivery(
+            delivery_id,
+            req.driver_id,
+            effective_vehicle,
+            delivery.version,
+            commit=False,
+            actor_id=ctx.user_id or "",
+            metadata={"assigned_by_role": ctx.role.value if hasattr(ctx.role, "value") else str(ctx.role)},
+        )
+        if not record:
+            db.rollback()
+            raise HTTPException(409, "Delivery was modified by another operation")
+
+        # Mesma transação: status do novo entregador, liberação do antigo quando
+        # não sobrou entrega ativa e auditoria before/after.
+        driver_model.status = "BUSY"
+        driver_model.updated_at = datetime.utcnow()
+        released_old = False
+        if old_driver and old_driver != req.driver_id:
+            released_old = _release_driver_if_idle(db, ctx.tenant_id, old_driver, exclude_delivery_id=delivery_id)
+        _write_dispatch_audit(
+            db,
+            ctx,
+            "DELIVERY_ASSIGNED",
+            "delivery",
+            delivery_id,
+            details={
+                "action": "reassigned" if old_driver and old_driver != req.driver_id else "assigned",
+                "driver_id": req.driver_id,
+                "previous_driver_id": old_driver,
+                "vehicle_id": effective_vehicle,
+            },
+            before=before_snapshot,
+            after={
+                "driver_id": record.driver_id,
+                "vehicle_id": record.vehicle_id,
+                "status": record.status,
+                "version": record.version,
+            },
+        )
+        db.commit()
+        db.refresh(record)
+
+        reassigned = bool(old_driver and old_driver != req.driver_id)
+        role_value = ctx.role.value if hasattr(ctx.role, "value") else str(ctx.role)
+        event_data = {
+            "delivery_id": delivery_id,
+            "driver_id": req.driver_id,
+            "previous_driver_id": old_driver,
+            "vehicle_id": effective_vehicle,
+            "status": record.status,
+            "reassigned": reassigned,
+            "assigned_by": ctx.user_id or "",
+            "assigned_by_role": role_value,
+        }
+        publish_delivery_event(
+            EventType.DELIVERY_ASSIGNED,
+            delivery_id,
+            ctx.tenant_id,
+            driver_id=req.driver_id,
+            data=event_data,
+        )
+        publish_delivery_event(
+            EventType.DISPATCH_ASSIGNED,
+            delivery_id,
+            ctx.tenant_id,
+            data=event_data,
+        )
+        if released_old and old_driver:
+            publish_driver_event(
+                EventType.DRIVER_AVAILABLE,
+                old_driver,
+                ctx.tenant_id,
+                data={"driver_id": old_driver},
+            )
 
         # Fase 8 (decisão 10–12): otimização best-effort. Não atrasa nem
         # derruba a confirmação da atribuição — qualquer exceção é engolida
@@ -229,7 +469,111 @@ async def assign_delivery(delivery_id: str, req: AssignRequest, ctx: TenantConte
         # `driver_location_service.py`.
         _try_optimize_after_assign(ctx.tenant_id, req.driver_id)
 
-        return {"success": True, "delivery": new_record.to_dict()}
+        return {
+            "success": True,
+            "action": "reassigned" if reassigned else "assigned",
+            "previous_driver_id": old_driver,
+            "driver_released": released_old,
+            "delivery": record.to_dict(),
+        }
+    finally:
+        db.close()
+
+
+@router.patch("/deliveries/{delivery_id}/trip")
+async def update_delivery_trip(  # noqa: C901
+    delivery_id: str,
+    req: DeliveryTripUpdateRequest,
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """Edição da viagem/parada: atraso (horário), prioridade e observação."""
+    _require_dispatch_mutation(ctx)
+
+    from sqlalchemy.orm import Session as DBSession
+    from app.domain.events.event_bus import EventType, publish_delivery_event
+    from app.infrastructure.database.init_db import engine
+    from app.infrastructure.repositories.delivery_persistence_repository import (
+        SQLAlchemyDeliveryPersistenceRepository,
+    )
+
+    fields = req.model_fields_set
+    priority: Optional[str] = None
+    if "priority" in fields:
+        if req.priority is None:
+            raise HTTPException(422, "priority cannot be null")
+        priority = req.priority.strip().upper()
+        if priority not in _VALID_PRIORITIES:
+            raise HTTPException(422, f"Invalid priority: {req.priority}")
+    notes = req.notes if "notes" in fields else None
+    update_schedule = "scheduled_at" in fields
+    scheduled_at = None
+    if update_schedule and req.scheduled_at is not None:
+        scheduled_at = _parse_iso_datetime(req.scheduled_at, "scheduled_at")
+
+    db = DBSession(bind=engine)
+    try:
+        repo = SQLAlchemyDeliveryPersistenceRepository(db, ctx.tenant_id)
+        delivery = repo.get_delivery(delivery_id)
+        if not delivery:
+            raise HTTPException(404, "Delivery not found")
+        if delivery.status in ("DELIVERED", "CANCELLED"):
+            raise HTTPException(409, f"Cannot edit trip in status {delivery.status}")
+        if req.expected_version is not None and req.expected_version != delivery.version:
+            raise HTTPException(409, "Delivery was modified by another operation")
+
+        before = {
+            "version": delivery.version,
+            "priority": delivery.priority or "NORMAL",
+            "scheduled_at": delivery.scheduled_at.isoformat() if delivery.scheduled_at else None,
+            "notes": delivery.notes or "",
+        }
+        record = repo.update_trip(
+            delivery_id,
+            expected_version=req.expected_version,
+            notes=notes,
+            priority=priority,
+            scheduled_at=scheduled_at,
+            update_schedule=update_schedule,
+            actor_id=ctx.user_id or "",
+            commit=False,
+        )
+        if not record:
+            db.rollback()
+            raise HTTPException(409, "Delivery was modified by another operation")
+        changed = record.version != before["version"]
+        if changed:
+            _write_dispatch_audit(
+                db,
+                ctx,
+                "DELIVERY_TRIP_UPDATED",
+                "delivery",
+                delivery_id,
+                details={"fields": sorted(fields & {"notes", "priority", "scheduled_at"})},
+                before=before,
+                after={
+                    "version": record.version,
+                    "priority": record.priority or "NORMAL",
+                    "scheduled_at": record.scheduled_at.isoformat() if record.scheduled_at else None,
+                    "notes": record.notes or "",
+                },
+            )
+        db.commit()
+        db.refresh(record)
+
+        if changed:
+            publish_delivery_event(
+                EventType.DELIVERY_UPDATED,
+                delivery_id,
+                ctx.tenant_id,
+                data={
+                    "delivery_id": delivery_id,
+                    "driver_id": record.driver_id,
+                    "action": "trip_updated",
+                    "priority": record.priority or "NORMAL",
+                    "scheduled_at": record.scheduled_at.isoformat() if record.scheduled_at else None,
+                },
+            )
+        return {"success": True, "delivery": record.to_dict()}
     finally:
         db.close()
 
@@ -238,10 +582,11 @@ async def assign_delivery(delivery_id: str, req: AssignRequest, ctx: TenantConte
 async def update_delivery_status(
     delivery_id: str, req: StatusUpdateRequest, ctx: TenantContext = Depends(get_tenant_context)
 ):
+    _require_dispatch_mutation(ctx)
+
     from sqlalchemy.orm import Session as DBSession
     from app.infrastructure.database.init_db import engine
     from app.infrastructure.repositories.delivery_persistence_repository import SQLAlchemyDeliveryPersistenceRepository
-    from app.infrastructure.repositories.delivery_repository import SQLAlchemyDeliveryDriverRepository
 
     db = DBSession(bind=engine)
     try:
@@ -275,12 +620,11 @@ async def update_delivery_status(
         if not result:
             raise HTTPException(400, f"Cannot transition to {req.status}")
 
-        # Release driver on terminal state
+        # Release driver on terminal state only when no other active delivery remains.
         terminal_states = {"DELIVERED", "CANCELLED", "FAILED"}
         if req.status in terminal_states and delivery.driver_id:
-            drv_repo = SQLAlchemyDeliveryDriverRepository(db, ctx.tenant_id)
-            # Libera o entregador (mesmo motivo do assign: escrita no model).
-            drv_repo.set_status(delivery.driver_id, "AVAILABLE")
+            if _release_driver_if_idle(db, ctx.tenant_id, delivery.driver_id, exclude_delivery_id=delivery_id):
+                db.commit()
 
         return {"success": True, "delivery": result.to_dict()}
     finally:
@@ -372,6 +716,11 @@ async def get_driver(driver_id: str, ctx: TenantContext = Depends(get_tenant_con
 async def update_driver_location(
     driver_id: str, req: LocationUpdateRequest, ctx: TenantContext = Depends(get_tenant_context)
 ):
+    if ctx.role == SystemRole.DRIVER and ctx.driver_id == driver_id:
+        pass  # entregador pode reportar a própria posição
+    else:
+        _require_dispatch_mutation(ctx)
+
     from sqlalchemy.orm import Session as DBSession
     from app.infrastructure.database.init_db import engine
     from app.infrastructure.repositories.delivery_repository import SQLAlchemyDeliveryDriverRepository
@@ -401,6 +750,11 @@ async def update_driver_location(
 
 @router.patch("/drivers/{driver_id}/status")
 async def update_driver_status(driver_id: str, status: str, ctx: TenantContext = Depends(get_tenant_context)):
+    if ctx.role == SystemRole.DRIVER and ctx.driver_id == driver_id:
+        pass  # entregador pode alterar a própria disponibilidade
+    else:
+        _require_dispatch_mutation(ctx)
+
     from sqlalchemy.orm import Session as DBSession
     from app.infrastructure.database.init_db import engine
     from app.infrastructure.repositories.delivery_repository import SQLAlchemyDeliveryDriverRepository
@@ -716,21 +1070,63 @@ async def fail_stop(route_id: str, stop_id: str, reason: str = "", ctx: TenantCo
 @router.get("/dispatch/summary")
 async def dispatch_summary(ctx: TenantContext = Depends(get_tenant_context)):
     from sqlalchemy.orm import Session as DBSession
+    from app.application.dispatch.center_service import build_dispatch_board
     from app.infrastructure.database.init_db import engine
-    from app.infrastructure.repositories.delivery_persistence_repository import SQLAlchemyDeliveryPersistenceRepository
+
+    scope = _dispatch_read_scope(ctx)
+    db = DBSession(bind=engine)
+    try:
+        board = build_dispatch_board(db, ctx.tenant_id, driver_scope=scope)
+        return board["summary"]
+    finally:
+        db.close()
+
+
+@router.get("/dispatch/center")
+async def dispatch_center(ctx: TenantContext = Depends(get_tenant_context)):
+    """Painel completo do despacho: entregas, motoristas, GPS, estoque e alertas.
+
+    Tudo derivado do banco. Sem GPS/coordenadas/estoque, os campos ficam
+    nulos/ausentes — nunca zeros fabricados.
+    """
+    from sqlalchemy.orm import Session as DBSession
+    from app.application.dispatch.center_service import build_dispatch_board
+    from app.infrastructure.database.init_db import engine
+
+    scope = _dispatch_read_scope(ctx)
+    db = DBSession(bind=engine)
+    try:
+        return build_dispatch_board(db, ctx.tenant_id, driver_scope=scope)
+    finally:
+        db.close()
+
+
+@router.get("/dispatch/trips")
+async def dispatch_trips(ctx: TenantContext = Depends(get_tenant_context)):
+    """Viagens do dia por entregador com paradas ordenadas, produtos e status."""
+    from sqlalchemy.orm import Session as DBSession
+    from app.application.dispatch.center_service import build_trips
+    from app.infrastructure.database.init_db import engine
+
+    scope = _dispatch_read_scope(ctx)
+    db = DBSession(bind=engine)
+    try:
+        return build_trips(db, ctx.tenant_id, driver_scope=scope)
+    finally:
+        db.close()
+
+
+@router.get("/dispatch/performance")
+async def dispatch_performance(days: int = 14, ctx: TenantContext = Depends(get_tenant_context)):
+    """Desempenho diário (entregas, atrasos, volume) vs. mesma data da semana anterior."""
+    _require_dispatch_read(ctx)
+    from sqlalchemy.orm import Session as DBSession
+    from app.application.dispatch.center_service import build_performance
+    from app.infrastructure.database.init_db import engine
 
     db = DBSession(bind=engine)
     try:
-        del_repo = SQLAlchemyDeliveryPersistenceRepository(db, ctx.tenant_id)
-        status_counts = del_repo.count_by_status()
-        total = sum(status_counts.values())
-        return {
-            "deliveries": {"total": total, "by_status": status_counts},
-            "drivers": {
-                "total": 0,  # Will be enriched when driver count query is added
-                "available": 0,
-            },
-        }
+        return build_performance(db, ctx.tenant_id, days=days)
     finally:
         db.close()
 
@@ -790,6 +1186,7 @@ async def load_driver_stock(
     Empréstimo temporário — NÃO debita a base. Bloqueada quando o
     entregador tem divergência pendente (blocked).
     """
+    _require_dispatch_mutation(ctx)
     from app.application.delivery.driver_stock_service import DriverStockService, DriverStockError
 
     db = _get_db()
@@ -807,6 +1204,7 @@ async def damage_driver_stock(
     driver_id: str, req: DriverStockDamageRequest, ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Avaria: motivo obrigatório; debita o entregador E a base (audit)."""
+    _require_dispatch_mutation(ctx)
     from app.application.delivery.driver_stock_service import DriverStockService, DriverStockError
 
     db = _get_db()
@@ -828,6 +1226,7 @@ async def reconcile_driver_stock(
     Divergência > tolerância (driver.stock.tolerance) → alerta + bloqueio
     de novas cargas até reconciliação manual.
     """
+    _require_dispatch_mutation(ctx)
     from app.application.delivery.driver_stock_service import DriverStockService
 
     db = _get_db()
@@ -996,6 +1395,7 @@ async def suggest_driver_for_delivery(req: DriverSuggestRequest, ctx: TenantCont
     score = proximidade (posição GPS recente) + folga de capacidade.
     Retorna ranking + explicação — o OPERADOR confirma (assign atual).
     """
+    _require_dispatch_mutation(ctx)
     from sqlalchemy.orm import Session as DBSession
     from app.infrastructure.database.init_db import engine
     from app.infrastructure.repositories.delivery_persistence_repository import (
@@ -1115,6 +1515,8 @@ async def optimize_delivery_route(req: RouteOptimizeRequest, ctx: TenantContext 
     )
     from app.infrastructure.repositories.delivery_repository import SQLAlchemyDeliveryDriverRepository
     from app.infrastructure.routing.factory import get_routing_provider
+
+    _require_dispatch_mutation(ctx)
 
     if not settings.delivery_smart_routing_enabled:
         raise HTTPException(

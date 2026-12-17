@@ -344,8 +344,15 @@ def test_bridge_subscribes_delivery_and_driver_events(monkeypatch):
     # assinatura, então confirmar pagamento não acendia nada no painel.
     assert EventType.PAYMENT_CONFIRMED in subscribed
     assert EventType.PAYMENT_PENDING in subscribed
+    # Central de Despacho (Fleet): edição de viagem emite delivery.updated e
+    # atribuição/otimização emitem dispatch.* / route.* — todos precisam
+    # chegar ao WebSocket para invalidar o painel (antes dispatch/route não
+    # eram assinados e o evento ficava só no event bus).
+    assert EventType.DELIVERY_UPDATED in subscribed
+    assert EventType.DISPATCH_ASSIGNED in subscribed
+    assert EventType.ROUTE_OPTIMIZED in subscribed
     # Unrelated events are NOT bridged to WS
-    assert EventType.DISPATCH_ASSIGNED not in subscribed
+    assert EventType.COMMUNICATION_PROXIMITY not in subscribed
 
 
 @pytest.mark.asyncio

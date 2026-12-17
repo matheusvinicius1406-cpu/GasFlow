@@ -12,7 +12,7 @@ from typing import Optional, List, Dict, Any
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import func, update
 
 from app.infrastructure.repositories.delivery_persistence_model import (
     DeliveryRecord,
@@ -98,12 +98,23 @@ def _apply_extra_fields(record: DeliveryRecord, extra_fields: Optional[Dict]) ->
             setattr(record, key, value)
 
 
-def _append_timeline_entry(record: DeliveryRecord, new_status: str, actor_type: str, now: datetime) -> None:
-    new_entry = {
+def _append_timeline_entry(
+    record: DeliveryRecord,
+    new_status: str,
+    actor_type: str,
+    now: datetime,
+    notes: str = "",
+    metadata: Optional[Dict[str, Any]] = None,
+) -> None:
+    new_entry: Dict[str, Any] = {
         "status": new_status,
         "timestamp": now.isoformat(),
         "actor_type": actor_type,
     }
+    if notes:
+        new_entry["notes"] = notes
+    if metadata:
+        new_entry["metadata"] = metadata
     if record.timeline:
         record.timeline = record.timeline + [new_entry]
     else:
@@ -131,6 +142,8 @@ class SQLAlchemyDeliveryPersistenceRepository(TenantMixin):
         address: Optional[Dict] = None,
         notes: str = "",
         idempotency_key: Optional[str] = None,
+        priority: str = "NORMAL",
+        scheduled_at: Optional[datetime] = None,
     ) -> DeliveryRecord:
         """Create a new delivery record."""
         addr = address or {}
@@ -139,6 +152,8 @@ class SQLAlchemyDeliveryPersistenceRepository(TenantMixin):
             tenant_id=self.tenant_id,
             order_id=order_id,
             status="PENDING",
+            priority=priority or "NORMAL",
+            scheduled_at=scheduled_at,
             version=1,
             customer_codigo=customer_codigo,
             customer_name=customer_name,
@@ -410,14 +425,184 @@ class SQLAlchemyDeliveryPersistenceRepository(TenantMixin):
             )
 
     def assign_delivery(
-        self, delivery_id: str, driver_id: str, vehicle_id: Optional[str], version: int
+        self,
+        delivery_id: str,
+        driver_id: str,
+        vehicle_id: Optional[str],
+        version: int,
+        *,
+        commit: bool = True,
+        actor_id: str = "",
+        metadata: Optional[Dict[str, Any]] = None,
     ) -> Optional[DeliveryRecord]:
-        record = self._transition(delivery_id, "ASSIGNED", version, actor_type="OPERATOR")
-        if record:
-            record.driver_id = driver_id
-            if vehicle_id:
-                record.vehicle_id = vehicle_id
+        """Assign or reassign a delivery in one version-locked transaction.
+
+        ``commit=False`` lets the caller (dispatch endpoint) update driver
+        status and write the audit row in the same transaction before the
+        single commit. Existing callers keep the default synchronous commit.
+        """
+        record = (
+            self._filter_by_tenant(DeliveryRecord)
+            .filter(
+                DeliveryRecord.delivery_id == delivery_id,
+                DeliveryRecord.version == version,
+            )
+            .first()
+        )
+        if not record:
+            return None
+        # Reassignment is only safe before the driver has hit the road.
+        if record.status not in ("PENDING", "RESCHEDULED", "ASSIGNED", "DISPATCHED"):
+            return None
+
+        now = datetime.utcnow()
+        previous_driver = record.driver_id
+        previous_status = record.status
+        previous_vehicle = record.vehicle_id
+
+        new_status = previous_status
+        new_assigned_at = record.assigned_at
+        if previous_status in ("PENDING", "RESCHEDULED"):
+            new_status = "ASSIGNED"
+            new_assigned_at = now
+        elif previous_driver and previous_driver != driver_id:
+            new_assigned_at = now
+
+        entry_metadata: Dict[str, Any] = {
+            "action": "reassigned" if previous_driver and previous_driver != driver_id else "assigned",
+            "from_driver_id": previous_driver,
+            "to_driver_id": driver_id,
+            "from_vehicle_id": previous_vehicle,
+            "to_vehicle_id": vehicle_id,
+            "from_status": previous_status,
+        }
+        if actor_id:
+            entry_metadata["actor_id"] = actor_id
+        if metadata:
+            entry_metadata.update(metadata)
+        new_entry: Dict[str, Any] = {
+            "status": "ASSIGNED",
+            "timestamp": now.isoformat(),
+            "actor_type": "OPERATOR",
+            "notes": "Reatribuída pelo despacho"
+            if previous_driver and previous_driver != driver_id
+            else "Atribuída pelo despacho",
+            "metadata": entry_metadata,
+        }
+        new_timeline = list(record.timeline or []) + [new_entry]
+
+        # UPDATE condicional por versão: duas atribuições concorrentes (mesmo
+        # em múltiplos workers/PostgreSQL) só deixam uma vencer; a outra recebe
+        # rowcount 0 → conflito 409, sem sobrescrita silenciosa.
+        result = self.db.execute(
+            update(DeliveryRecord)
+            .where(
+                DeliveryRecord.id == record.id,
+                DeliveryRecord.tenant_id == self.tenant_id,
+                DeliveryRecord.version == version,
+                DeliveryRecord.status.in_(("PENDING", "RESCHEDULED", "ASSIGNED", "DISPATCHED")),
+            )
+            .values(
+                status=new_status,
+                assigned_at=new_assigned_at,
+                driver_id=driver_id,
+                vehicle_id=vehicle_id,
+                version=version + 1,
+                updated_at=now,
+                timeline=new_timeline,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        if result.rowcount != 1:
+            return None
+        self.db.expire(record)
+        if commit:
             self.db.commit()
+            self.db.refresh(record)
+        return record
+
+    def update_trip(  # noqa: C901
+        self,
+        delivery_id: str,
+        *,
+        expected_version: Optional[int] = None,
+        notes: Optional[str] = None,
+        priority: Optional[str] = None,
+        scheduled_at: Optional[datetime] = None,
+        update_schedule: bool = False,
+        actor_id: str = "",
+        commit: bool = True,
+    ) -> Optional[DeliveryRecord]:
+        """Edit dispatch fields (delay/schedule, priority, notes) atomically.
+
+        ``notes``/``scheduled_at`` are applied only when explicitly provided by
+        the endpoint (None means "not supplied" here; clearing notes uses "").
+        """
+        q = self._filter_by_tenant(DeliveryRecord).filter(DeliveryRecord.delivery_id == delivery_id)
+        if expected_version is not None:
+            q = q.filter(DeliveryRecord.version == expected_version)
+        record = q.first()
+        if not record:
+            return None
+        if record.status in ("DELIVERED", "CANCELLED"):
+            return None
+
+        now = datetime.utcnow()
+        changed: Dict[str, Any] = {}
+        new_notes = record.notes
+        new_priority = record.priority
+        new_scheduled = record.scheduled_at
+        if notes is not None and notes != (record.notes or ""):
+            changed["notes"] = {"from": record.notes or "", "to": notes}
+            new_notes = notes
+        if priority is not None and priority != (record.priority or "NORMAL"):
+            changed["priority"] = {"from": record.priority or "NORMAL", "to": priority}
+            new_priority = priority
+        if update_schedule:
+            old_scheduled = record.scheduled_at.isoformat() if record.scheduled_at else None
+            new_scheduled_iso = scheduled_at.isoformat() if scheduled_at is not None else None
+            if old_scheduled != new_scheduled_iso:
+                changed["scheduled_at"] = {"from": old_scheduled, "to": new_scheduled_iso}
+                new_scheduled = scheduled_at
+        if not changed:
+            return record
+
+        new_version = (record.version or 0) + 1
+        metadata: Dict[str, Any] = {"action": "trip_updated", "changed": changed}
+        if actor_id:
+            metadata["actor_id"] = actor_id
+        new_entry: Dict[str, Any] = {
+            "status": record.status,
+            "timestamp": now.isoformat(),
+            "actor_type": "OPERATOR",
+            "notes": "Viagem editada no despacho",
+            "metadata": metadata,
+        }
+        new_timeline = list(record.timeline or []) + [new_entry]
+        base_version = record.version or 0
+        result = self.db.execute(
+            update(DeliveryRecord)
+            .where(
+                DeliveryRecord.id == record.id,
+                DeliveryRecord.tenant_id == self.tenant_id,
+                DeliveryRecord.version == base_version,
+            )
+            .values(
+                notes=new_notes,
+                priority=new_priority,
+                scheduled_at=new_scheduled,
+                version=new_version,
+                updated_at=now,
+                timeline=new_timeline,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        if result.rowcount != 1:
+            return None
+        self.db.expire(record)
+        if commit:
+            self.db.commit()
+            self.db.refresh(record)
         return record
 
     def start_delivery(self, delivery_id: str, version: int, driver_id: str) -> Optional[DeliveryRecord]:  # noqa: ARG002  # repo e chamado com driver_id=; transicao guarda apenas actor_type=DRIVER

@@ -94,9 +94,10 @@ class DeliveryRecord(Base):
     proof_type: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
     proof_data: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
 
-    # Notes
+    # Notes / dispatch metadata
     notes: Mapped[Optional[str]] = mapped_column(Text, default="")
     driver_notes: Mapped[Optional[str]] = mapped_column(Text, default="")
+    priority: Mapped[str] = mapped_column(String(10), default="NORMAL", server_default="NORMAL", nullable=False)
 
     # Idempotency
     idempotency_key: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
@@ -141,6 +142,7 @@ class DeliveryRecord(Base):
             "proof_type": self.proof_type,
             "notes": self.notes,
             "driver_notes": self.driver_notes,
+            "priority": self.priority or "NORMAL",
             "timeline": self.timeline or [],
         }
 
@@ -179,6 +181,9 @@ class DriverLocationHistoryRecord(Base):
     __tablename__ = "driver_location_history"
 
     __table_args__ = (
+        Index("ix_driver_loc_hist_driver_id", "driver_id"),
+        Index("ix_driver_loc_hist_recorded_at", "recorded_at"),
+        Index("ix_driver_loc_hist_tenant_id", "tenant_id"),
         Index("ix_driver_loc_hist_driver_time", "driver_id", "recorded_at"),
         Index("ix_driver_loc_hist_tenant_time", "tenant_id", "recorded_at"),
     )
@@ -190,8 +195,8 @@ class DriverLocationHistoryRecord(Base):
         primary_key=True,
         autoincrement=True,
     )
-    tenant_id: Mapped[str] = mapped_column(String, default="default", nullable=False, index=True)
-    driver_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    tenant_id: Mapped[str] = mapped_column(String, default="default", nullable=False)
+    driver_id: Mapped[str] = mapped_column(String(36), nullable=False)
     latitude: Mapped[float] = mapped_column(Float, nullable=False)
     longitude: Mapped[float] = mapped_column(Float, nullable=False)
     accuracy_m: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
@@ -199,7 +204,7 @@ class DriverLocationHistoryRecord(Base):
     heading_deg: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     # Naive UTC na coluna (convenção do repo, compatível com SQLite); o
     # tz-aware fica na borda (API/UI).
-    recorded_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
     received_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
 
 
@@ -213,11 +218,15 @@ class TrackingAlertStateRecord(Base):
 
     __tablename__ = "tracking_alert_state"
 
-    __table_args__ = (UniqueConstraint("tenant_id", "driver_id", "kind", name="uq_tracking_alert_state"),)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "driver_id", "kind", name="uq_tracking_alert_state"),
+        Index("ix_tracking_alert_state_tenant", "tenant_id"),
+        Index("ix_tracking_alert_state_driver", "driver_id"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    tenant_id: Mapped[str] = mapped_column(String, default="default", nullable=False, index=True)
-    driver_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    tenant_id: Mapped[str] = mapped_column(String, default="default", nullable=False)
+    driver_id: Mapped[str] = mapped_column(String(36), nullable=False)
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     last_sent_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
 

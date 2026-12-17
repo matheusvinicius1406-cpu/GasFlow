@@ -8,12 +8,25 @@ describe('realtimeQueryKeys', () => {
     expect(keys).toContainEqual(['delivery-summary'])
     expect(keys).toContainEqual(['dashboard'])
     expect(keys).toContainEqual(['orders'])
+    expect(keys).toContainEqual(['dispatch-center'])
+    expect(keys).toContainEqual(['dispatch-trips'])
+    expect(keys).toContainEqual(['dispatch-performance'])
+  })
+
+  it('maps dispatch and route events to the dispatch center caches', () => {
+    for (const eventType of ['dispatch.assigned', 'route.optimized']) {
+      const keys = realtimeQueryKeys(eventType)
+      expect(keys).toContainEqual(['dispatch-center'])
+      expect(keys).toContainEqual(['dispatch-trips'])
+      expect(keys).toContainEqual(['delivery-summary'])
+    }
   })
 
   it('maps driver availability changes to driver list + summary', () => {
     const keys = realtimeQueryKeys('driver.available')
     expect(keys).toContainEqual(['delivery-drivers'])
     expect(keys).toContainEqual(['delivery-summary'])
+    expect(keys).toContainEqual(['dispatch-center'])
     expect(keys).not.toContainEqual(['deliveries'])
   })
 

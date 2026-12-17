@@ -20,6 +20,7 @@ import {
   WhatsAppModulePage,
 } from '@/features/whatsapp'
 import { DeliveriesPage } from '@/features/deliveries'
+import { DispatchPage } from '@/features/dispatch'
 import { DriversPage, DriverFormPage } from '@/features/drivers'
 import { ProductsPage, ProductDetailPage, ProductFormPage } from '@/features/products'
 import { InventoryPage, InventoryDetailPage } from '@/features/inventory'
@@ -97,6 +98,7 @@ export function App() {
             </PermissionRoute>
           }
         />
+        <Route path="dispatch" element={<DispatchPage />} />
         <Route path="deliveries" element={<DeliveriesPage />} />
         <Route path="drivers" element={<DriversPage />} />
         <Route path="drivers/new" element={<DriverFormPage />} />

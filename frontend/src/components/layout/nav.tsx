@@ -21,6 +21,7 @@ import {
   List,
   Megaphone,
   MessageSquare,
+  Navigation,
   Package,
   Plug,
   Repeat,
@@ -76,6 +77,7 @@ export const NAV_GROUPS: NavEntry[] = [
     icon: ShoppingCart,
     items: [
       { label: 'Pedidos', href: '/orders', icon: ShoppingCart },
+      { label: 'Central de Despacho', href: '/dispatch', icon: Navigation },
       { label: 'Entregas', href: '/deliveries', icon: Truck },
       { label: 'Motoristas', href: '/drivers', icon: UserCog },
     ],

@@ -208,7 +208,7 @@ def setup_realtime_bridge():
     # no painel em tempo real.
     for event_type in EventType:
         prefix = event_type.value.split(".", 1)[0]
-        if prefix in ("delivery", "driver", "order", "whatsapp", "payment"):
+        if prefix in ("delivery", "driver", "order", "whatsapp", "payment", "dispatch", "route"):
             bus.subscribe(event_type, _event_to_ws)
 
     logger.info("Realtime bridge: Event Bus → WebSocket connected")

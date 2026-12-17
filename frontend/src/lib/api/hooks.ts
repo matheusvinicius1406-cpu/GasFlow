@@ -583,6 +583,7 @@ export function useCreateDelivery() {
       address?: { street: string; number: string; complement?: string; neighborhood: string; city?: string; state?: string; zip_code?: string; reference?: string };
       scheduled_at?: string;
       notes?: string;
+      priority?: 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT';
     }) => {
       const { data: result } = await api.deliveryOps.createDelivery(data)
       return result as { success: boolean; delivery: Delivery }
@@ -590,22 +591,90 @@ export function useCreateDelivery() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['deliveries'] })
       queryClient.invalidateQueries({ queryKey: ['delivery-summary'] })
+      invalidateDispatch(queryClient)
     },
   })
+}
+
+export function useDispatchCenter() {
+  return useQuery({
+    queryKey: ['dispatch-center'],
+    queryFn: async () => {
+      const { data } = await api.deliveryOps.dispatchCenter()
+      return data as import('@/features/dispatch/types').DispatchBoard
+    },
+    refetchInterval: 30_000,
+  })
+}
+
+export function useDispatchTrips() {
+  return useQuery({
+    queryKey: ['dispatch-trips'],
+    queryFn: async () => {
+      const { data } = await api.deliveryOps.dispatchTrips()
+      return data as import('@/features/dispatch/types').DispatchTripsResponse
+    },
+    refetchInterval: 30_000,
+  })
+}
+
+export function useDispatchPerformance(days = 14) {
+  return useQuery({
+    queryKey: ['dispatch-performance', days],
+    queryFn: async () => {
+      const { data } = await api.deliveryOps.dispatchPerformance({ days })
+      return data as import('@/features/dispatch/types').DispatchPerformance
+    },
+    refetchInterval: 60_000,
+  })
+}
+
+function invalidateDispatch(queryClient: ReturnType<typeof useQueryClient>) {
+  queryClient.invalidateQueries({ queryKey: ['dispatch-center'] })
+  queryClient.invalidateQueries({ queryKey: ['dispatch-trips'] })
+  queryClient.invalidateQueries({ queryKey: ['dispatch-performance'] })
 }
 
 export function useAssignDelivery() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: async ({ id, driver_id, vehicle_id }: { id: string; driver_id: string; vehicle_id?: string }) => {
-      const { data: result } = await api.deliveryOps.assignDelivery(id, { driver_id, vehicle_id })
-      return result as { success: boolean; delivery: Delivery }
+    mutationFn: async ({ id, driver_id, vehicle_id, expected_version }: {
+      id: string
+      driver_id: string
+      vehicle_id?: string
+      expected_version?: number
+    }) => {
+      const { data } = await api.deliveryOps.assignDelivery(id, { driver_id, vehicle_id, expected_version })
+      return data as { success: boolean; delivery: Delivery; action?: string; previous_driver_id?: string | null; driver_released?: boolean }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['deliveries'] })
       queryClient.invalidateQueries({ queryKey: ['delivery-summary'] })
       queryClient.invalidateQueries({ queryKey: ['delivery-drivers'] })
+      invalidateDispatch(queryClient)
+    },
+  })
+}
+
+export function useUpdateDeliveryTrip() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: async ({ id, ...data }: {
+      id: string
+      expected_version?: number
+      notes?: string
+      priority?: 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT'
+      scheduled_at?: string | null
+    }) => {
+      const { data: result } = await api.deliveryOps.updateTrip(id, data)
+      return result as { success: boolean; delivery: Delivery }
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['deliveries'] })
+      queryClient.invalidateQueries({ queryKey: ['delivery-summary'] })
+      invalidateDispatch(queryClient)
     },
   })
 }
@@ -627,6 +696,8 @@ export function useUpdateDeliveryStatus() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['deliveries'] })
       queryClient.invalidateQueries({ queryKey: ['delivery-summary'] })
+      queryClient.invalidateQueries({ queryKey: ['delivery-drivers'] })
+      invalidateDispatch(queryClient)
     },
   })
 }

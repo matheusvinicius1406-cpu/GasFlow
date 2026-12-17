@@ -38,10 +38,35 @@ export interface RealtimeServerMessage {
  */
 export function realtimeQueryKeys(eventType: string): string[][] {
   if (eventType.startsWith('delivery.')) {
-    return [['deliveries'], ['delivery-summary'], ['delivery-drivers'], ['dashboard'], ['orders']]
+    return [
+      ['deliveries'],
+      ['delivery-summary'],
+      ['delivery-drivers'],
+      ['dashboard'],
+      ['orders'],
+      ['dispatch-center'],
+      ['dispatch-trips'],
+      ['dispatch-performance'],
+    ]
+  }
+  if (eventType.startsWith('dispatch.') || eventType.startsWith('route.')) {
+    return [
+      ['dispatch-center'],
+      ['dispatch-trips'],
+      ['dispatch-performance'],
+      ['deliveries'],
+      ['delivery-summary'],
+    ]
   }
   if (eventType === 'driver.available' || eventType === 'driver.unavailable' || eventType === 'driver.paused') {
-    return [['delivery-drivers'], ['delivery-summary'], ['dashboard']]
+    return [
+      ['delivery-drivers'],
+      ['delivery-summary'],
+      ['dashboard'],
+      ['dispatch-center'],
+      ['dispatch-trips'],
+      ['dispatch-performance'],
+    ]
   }
   if (eventType.startsWith('order.')) {
     return [['orders'], ['dashboard']]

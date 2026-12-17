@@ -52,6 +52,15 @@ export interface MapDestination {
   driverId?: string
 }
 
+export interface MapStopMarker {
+  delivery_id: string
+  latitude: number
+  longitude: number
+  sequence: number
+  label?: string
+  status?: string
+}
+
 interface DriverMapProps {
   points: DriverMapPoint[]
   /** Altura do mapa (classe Tailwind no container). Default: h-72. */
@@ -71,6 +80,13 @@ interface DriverMapProps {
    * sequência com marcadores numerados (pontos de parada).
    */
   optimizedRoute?: OptimizedRoute | null
+  /**
+   * Central de Despacho: paradas ativas no mapa (mesmas coordenadas da lista).
+   * Desenha marcadores numerados na ordem da viagem.
+   */
+  stopMarkers?: MapStopMarker[]
+  /** Central de Despacho: centraliza/seguir o entregador selecionado. */
+  focus?: { latitude: number; longitude: number; zoom?: number } | null
 }
 
 /** Marcador circular: verde (fresco) / cinza (stale). */
@@ -93,14 +109,21 @@ function ageLabel(ageSeconds?: number): string {
   return `${Math.floor(minutes / 60)}h atrás`
 }
 
-export function DriverMap({ points, className = 'h-72', trails, destination, optimizedRoute }: DriverMapProps) {
+export function DriverMap({ points, className = 'h-72', trails, destination, optimizedRoute, stopMarkers, focus }: DriverMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<L.Map | null>(null)
   const layerRef = useRef<L.LayerGroup | null>(null)
+  const lastBoundsKeyRef = useRef('')
+  const lastFocusKeyRef = useRef('')
+  const validStopMarkers = (stopMarkers ?? []).filter(
+    (s) => Number.isFinite(s.latitude) && Number.isFinite(s.longitude)
+  )
+  const showMap = points.length > 0 || validStopMarkers.length > 0
 
-  // Cria o mapa uma única vez.
+  // Cria o mapa uma única vez (e quando o container passa a existir depois de
+  // um estado vazio — antes o efeito rodava sem ref e nunca reinicializava).
   useEffect(() => {
-    if (!containerRef.current || mapRef.current) return
+    if (!showMap || !containerRef.current || mapRef.current) return
     const map = L.map(containerRef.current, {
       center: [-30.0346, -51.2177], // Porto Alegre — região de operação
       zoom: 12,
@@ -113,12 +136,14 @@ export function DriverMap({ points, className = 'h-72', trails, destination, opt
     }).addTo(map)
     layerRef.current = L.layerGroup().addTo(map)
     mapRef.current = map
+    lastBoundsKeyRef.current = ''
+    lastFocusKeyRef.current = ''
     return () => {
       map.remove()
       mapRef.current = null
       layerRef.current = null
     }
-  }, [])
+  }, [showMap])
 
   // Re-renderiza marcadores quando os pontos mudam.
   useEffect(() => {
@@ -194,13 +219,61 @@ export function DriverMap({ points, className = 'h-72', trails, destination, opt
       }
     }
 
-    if (valid.length > 0) {
-      const bounds = L.latLngBounds(valid.map((p) => [p.latitude, p.longitude] as [number, number]))
-      map.fitBounds(bounds.pad(0.25), { maxZoom: 15 })
+    // Central de Despacho: paradas ordenadas com coordenadas reais.
+    if (validStopMarkers.length > 0) {
+      const stopIcon = (n: number) =>
+        L.divIcon({
+          className: 'gasflow-dispatch-stop',
+          html: `<span style="display:flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;background:#ff6b00;color:#101114;font-size:11px;font-weight:700;border:2px solid #f4f4f4;box-shadow:0 1px 3px rgba(0,0,0,.4);">${n}</span>`,
+          iconSize: [22, 22],
+          iconAnchor: [11, 11],
+          popupAnchor: [0, -14],
+        })
+      const ordered = [...validStopMarkers].sort((a, b) => a.sequence - b.sequence)
+      for (const stop of ordered) {
+        L.marker([stop.latitude, stop.longitude], { icon: stopIcon(stop.sequence) })
+          .bindPopup(`<strong>Parada ${stop.sequence}</strong><br/>${escapeHtml(stop.label || stop.delivery_id)}`)
+          .addTo(layer)
+      }
     }
-  }, [points, trails, destination, optimizedRoute])
 
-  if (points.length === 0) {
+    // Enquadramento: só refaz o fitBounds quando o conjunto de pontos/paradas
+    // muda (ex.: filtro de entregador ou novas paradas) — atualizações de GPS
+    // do mesmo entregador não podem resetar o pan/zoom manual do operador.
+    const boundsKey =
+      valid.length > 0
+        ? `p:${valid.map((p) => p.driver_id).sort().join(',')}`
+        : `s:${validStopMarkers.map((s) => `${s.delivery_id}:${s.sequence}`).sort().join(',')}`
+    if (boundsKey && boundsKey !== lastBoundsKeyRef.current) {
+      lastBoundsKeyRef.current = boundsKey
+      if (valid.length > 0) {
+        const bounds = L.latLngBounds(valid.map((p) => [p.latitude, p.longitude] as [number, number]))
+        map.fitBounds(bounds.pad(0.25), { maxZoom: 15 })
+      } else {
+        const bounds = L.latLngBounds(validStopMarkers.map((s) => [s.latitude, s.longitude] as [number, number]))
+        map.fitBounds(bounds.pad(0.25), { maxZoom: 15 })
+      }
+    }
+  }, [points, trails, destination, optimizedRoute, stopMarkers])
+
+  // Foco/seguir entregador: centraliza apenas quando o alvo muda, para não
+  // sobrescrever o pan/zoom manual a cada atualização de posição.
+  const focusLat = focus?.latitude
+  const focusLng = focus?.longitude
+  const focusZoom = focus?.zoom ?? 15
+  const focusKey =
+    focus && Number.isFinite(focusLat) && Number.isFinite(focusLng)
+      ? `${focusLat}:${focusLng}:${focusZoom}`
+      : ''
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || focusKey === '' || focusLat === undefined || focusLng === undefined) return
+    if (lastFocusKeyRef.current === focusKey) return
+    lastFocusKeyRef.current = focusKey
+    map.setView([focusLat, focusLng], focusZoom)
+  }, [showMap, focusKey, focusLat, focusLng, focusZoom])
+
+  if (!showMap) {
     return (
       <div className={`${className} flex items-center justify-center rounded-lg border border-border bg-muted/30`}>
         <div className="text-center text-muted-foreground">
