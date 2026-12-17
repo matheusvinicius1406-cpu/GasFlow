@@ -109,7 +109,7 @@ class ReferralModel(Base):
     __table_args__ = (UniqueConstraint("tenant_id", "invite_token", name="uq_referral_tenant_token"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    tenant_id: Mapped[str] = mapped_column(String, default="default", index=True, nullable=False)
+    tenant_id: Mapped[str] = mapped_column(String, default="default", nullable=False)
     invite_token: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     referrer_client_codigo: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
     referred_client_codigo: Mapped[Optional[str]] = mapped_column(String(20), nullable=True, index=True)

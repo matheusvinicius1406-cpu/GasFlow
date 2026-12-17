@@ -7,7 +7,7 @@ reproduz a do modelo legado/Alembic.
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import DateTime, Integer, String, Text
+from sqlalchemy import DateTime, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.database.base import Base
@@ -46,7 +46,7 @@ class AIUsageEventModel(Base):
     __tablename__ = "ai_usage_events"
 
     tenant_id: Mapped[Optional[str]] = mapped_column(String, default="default", index=True)
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     module: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     task_kind: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
@@ -71,8 +71,13 @@ class AIToolExecutionModel(Base):
 
     __tablename__ = "ai_tool_executions"
 
+    __table_args__ = (
+        UniqueConstraint("idempotency_key"),
+        Index("ix_ai_tool_executions_idempotency_key", "idempotency_key"),
+    )
+
     tenant_id: Mapped[Optional[str]] = mapped_column(String, default="default", index=True)
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     conversation_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
     tool_name: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
@@ -83,7 +88,7 @@ class AIToolExecutionModel(Base):
     result_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     error_code: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
     latency_ms: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    idempotency_key: Mapped[Optional[str]] = mapped_column(String(120), nullable=True, unique=True, index=True)
+    idempotency_key: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False, index=True)
 
 

@@ -108,7 +108,7 @@ class ClientAddressModel(Base):
 
     __tablename__ = "client_addresses"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     tenant_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
     # `clients.id` (PK numérica) e não `codigo`: o código é editável pelo
     # operador; a FK precisa de uma chave estável.
@@ -146,7 +146,7 @@ class ClientTagModel(Base):
 
     __tablename__ = "client_tags"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     tenant_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
     nome: Mapped[str] = mapped_column(String(60), nullable=False)
     nome_normalizado: Mapped[str] = mapped_column(String(60), nullable=False)
@@ -163,7 +163,7 @@ class ClientTagLinkModel(Base):
 
     __tablename__ = "client_tag_links"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     tenant_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
     client_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     tag_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
@@ -182,7 +182,7 @@ class ClientVipHistoryModel(Base):
 
     __tablename__ = "client_vip_history"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     tenant_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
     client_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     de_vip: Mapped[bool] = mapped_column(Boolean, nullable=False)
@@ -212,7 +212,7 @@ class ProductSegmentPriceModel(Base):
 
     __tablename__ = "product_segment_prices"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     tenant_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
     product_codigo: Mapped[str] = mapped_column(String, nullable=False, index=True)
     segmento: Mapped[str] = mapped_column(String(30), nullable=False)

@@ -70,6 +70,11 @@ def calls(monkeypatch):
     from app.infrastructure.database import init_db as init_db_module
 
     recorded: list[str] = []
+    # A espera limitada do banco conecta de verdade em PostgreSQL; aqui o alvo
+    # é apenas a seleção de dialeto/cadeia leve, então ela entra como etapa
+    # registrada (o comportamento real tem testes próprios em
+    # test_init_db_boot_wait.py).
+    monkeypatch.setattr(init_db_module, "_esperar_banco", lambda: recorded.append("_esperar_banco"))
     monkeypatch.setattr(init_db_module, "_bootstrap_schema", lambda: recorded.append("_bootstrap_schema"))
     for name in LIGHT_STEPS:
         monkeypatch.setattr(init_db_module, name, lambda n=name: recorded.append(n))
@@ -77,18 +82,18 @@ def calls(monkeypatch):
 
 
 def test_init_db_sqlite_executes_full_light_chain(calls, monkeypatch):
-    """Comportamento SQLite preservado: bootstrap + as 7 etapas, na ordem."""
+    """Comportamento SQLite preservado: espera + bootstrap + as 7 etapas, na ordem."""
     from app.infrastructure.database import init_db as init_db_module
 
     monkeypatch.setattr(init_db_module, "engine", _CountingEngine(create_engine("sqlite:///:memory:")))
 
     init_db_module.init_db()
 
-    assert calls == ["_bootstrap_schema", *LIGHT_STEPS]
+    assert calls == ["_esperar_banco", "_bootstrap_schema", *LIGHT_STEPS]
 
 
 def test_init_db_postgresql_only_bootstraps_schema(calls, monkeypatch):
-    """PostgreSQL: só o bootstrap (Alembic/create_all); nenhuma etapa SQLite."""
+    """PostgreSQL: espera + só o bootstrap (Alembic/create_all); nenhuma etapa SQLite."""
     from app.infrastructure.database import init_db as init_db_module
 
     stub = _PostgresStubEngine()
@@ -96,7 +101,7 @@ def test_init_db_postgresql_only_bootstraps_schema(calls, monkeypatch):
 
     init_db_module.init_db()
 
-    assert calls == ["_bootstrap_schema"]
+    assert calls == ["_esperar_banco", "_bootstrap_schema"]
     assert stub.connect_calls == 0
 
 

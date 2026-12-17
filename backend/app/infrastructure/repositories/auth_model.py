@@ -43,6 +43,7 @@ class AuthUserModel(Base):
     __table_args__ = (
         UniqueConstraint("username", name="uq_auth_user_username"),
         Index("ix_auth_user_status", "status"),
+        Index("ix_auth_user_driver_id", "driver_id"),
         # Vínculo com entregador: quando presente, nunca vazio. A equivalência
         # completa (role==DRIVER ⟺ driver_id IS NOT NULL) é validada no serviço
         # — o role vive em auth_roles (relacional), fora do alcance de um CHECK.
@@ -66,7 +67,7 @@ class AuthUserModel(Base):
     created_by: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)  # admin que criou o usuário
     # Entregador: guarda `delivery_drivers.codigo` (identidade usada em todo o
     # grafo — delivery_records.driver_id, driver_stock e canal WS driver:{id}).
-    driver_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
+    driver_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -206,7 +207,9 @@ class AuthQrChallengeModel(Base):
     tenant_id: Mapped[str] = mapped_column(String(100), nullable=False)
     driver_id: Mapped[str] = mapped_column(String(36), nullable=False)
     user_id: Mapped[str] = mapped_column(String(36), nullable=False)  # admin criador
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="PENDING")  # PENDING, CONSUMED, EXPIRED, REVOKED
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="PENDING"
+    )  # PENDING, CONSUMED, EXPIRED, REVOKED
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     consumed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)

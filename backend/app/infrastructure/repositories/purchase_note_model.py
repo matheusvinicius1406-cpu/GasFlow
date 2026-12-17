@@ -25,7 +25,7 @@ class PurchaseNoteModel(Base):
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, default="default", index=True)
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, default="default")
     note_number: Mapped[int] = mapped_column(Integer, nullable=False)  # sequencial por tenant
     supplier_name: Mapped[str] = mapped_column(String(200), nullable=False)
     supplier_cnpj: Mapped[Optional[str]] = mapped_column(String(18), nullable=True)

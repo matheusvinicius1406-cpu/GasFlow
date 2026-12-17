@@ -37,9 +37,9 @@ class WhatsAppAccountModel(Base):
 
     __tablename__ = "whatsapp_accounts"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     tenant_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
-    account_id: Mapped[str] = mapped_column(String(50), nullable=False, unique=True, index=True)
+    account_id: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
     label: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="ACTIVE")
     phone_number: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
@@ -50,7 +50,10 @@ class WhatsAppAccountModel(Base):
     updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
-    __table_args__ = (Index("ix_wa_account_tenant_status", "tenant_id", "status"),)
+    __table_args__ = (
+        UniqueConstraint("account_id", name="uq_wa_account_account_id"),
+        Index("ix_wa_account_tenant_status", "tenant_id", "status"),
+    )
 
 
 class WhatsAppConversationModel(Base):
