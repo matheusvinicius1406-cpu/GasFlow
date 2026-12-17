@@ -5,8 +5,10 @@
 .DESCRIPTION
   A stack oficial roda no Docker Desktop. Docker Desktop sobe no logon do
   usuario, por isso a tarefa tem gatilho AtLogOn (com atraso) e repeticao a
-  cada 2 minutos. O script chamado e idempotente: sem mudanca de IP ele sai
-  em segundos e nao toca em container algum.
+  cada 10 minutos. O script chamado e idempotente: sem mudanca de IP ele sai
+  em segundos e nao toca em container algum. A execucao e silenciosa (sem
+  janela de console); o resultado fica em
+  C:\ProgramData\GasFlow\HomeServer\logs\lan-ip.log.
 
   Requer PowerShell elevado (registrar tarefa). Nao altera firewall.
 
@@ -18,7 +20,7 @@ param(
     [switch]$Remove,
     [switch]$DryRun,
     [string]$TaskName = 'GasFlow LAN IP',
-    [int]$IntervalMinutes = 2,
+    [int]$IntervalMinutes = 10,
     [int]$LogonDelaySeconds = 90
 )
 
@@ -53,7 +55,7 @@ Assert-Admin
 
 $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $action = New-ScheduledTaskAction -Execute $ps `
-    -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$refresh`"" `
+    -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$refresh`"" `
     -WorkingDirectory $repoRoot
 
 $logon = New-ScheduledTaskTrigger -AtLogOn
@@ -71,7 +73,7 @@ $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoi
 
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger @($logon, $repeat) `
     -Principal $principal -Settings $settings -Force `
-    -Description 'GasFlow Home Server - mantem a descoberta no IPv4 atual da LAN (2 min)' | Out-Null
+    -Description 'GasFlow Home Server - mantem a descoberta no IPv4 atual da LAN (10 min, sem janela)' | Out-Null
 
 $info = Get-ScheduledTaskInfo -TaskName $TaskName
 Write-Host "OK: tarefa '$TaskName' registrada (state=$((Get-ScheduledTask -TaskName $TaskName).State), next=$($info.NextRunTime))"

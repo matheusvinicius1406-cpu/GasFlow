@@ -50,7 +50,7 @@ $logFile = Join-Path $logDir 'lan-ip.log'
 
 function Write-Log([string]$Message) {
     $line = '[{0}] {1}' -f (Get-Date).ToString('s'), $Message
-    Write-Host $line
+    Write-Verbose $line
     try { Add-Content -LiteralPath $logFile -Value $line -Encoding utf8 } catch { }
 }
 

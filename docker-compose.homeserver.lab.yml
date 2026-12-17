@@ -67,12 +67,12 @@ services:
     # são somadas no merge. !override substitui a lista inteira (Compose
     # >= 2.24.4); o bind literal não pode ser aberto por FRONTEND_PORT herdada.
     ports: !override
-      # Sem host_ip explícito: no Docker Desktop com WSL em networkingMode
-      # mirrored, o bind em 127.0.0.1 fica só dentro da VM e não responde em
-      # 127.0.0.1 no Windows. Publicar em 0.0.0.0 restaura o smoke local; o
-      # firewall do Windows (nenhuma regra para 8088) mantém a porta fechada
-      # para a LAN.
-      - "8088:80"
+      # Bind literal em loopback: o único acesso ao laboratório é pelo próprio
+      # host, sem depender de firewall do Windows nem expor 0.0.0.0. Em hosts
+      # cujo Docker Desktop use WSL em networkingMode mirrored e não encaminhe
+      # o loopback, acesse pelo IP do WSL ou use um override local explícito —
+      # nunca altere o template para 0.0.0.0.
+      - "127.0.0.1:8088:80"
     restart: "no"
 
   whatsapp:
@@ -107,6 +107,26 @@ services:
     restart: "no"
     networks:
       - internal
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      # Imagem base busybox (wget); /metrics responde 200 quando o scrape
+      # endpoint está de pé.
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:9187/metrics || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+          cpus: "0.25"
 
   # WSL não permite bind do rootfs com propagação rslave; o exporter lê
   # /proc do próprio namespace (CPU/memória/load são do host do WSL).
@@ -116,6 +136,26 @@ services:
     restart: "no"
     networks:
       - internal
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      # Imagem base busybox (wget); /metrics responde 200 quando o scrape
+      # endpoint está de pé.
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:9100/metrics || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+          cpus: "0.25"
 
   alertmanager:
     container_name: gasflow-hs-lab-alertmanager
