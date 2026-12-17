@@ -41,7 +41,7 @@ class StructuredFormatter(logging.Formatter):
             log_entry["client_ip"] = record.client_ip
 
         if record.exc_info and record.exc_info[1]:
-            log_entry["exception"] = str(record.exc_info[1])
+            log_entry["exception"] = _redact_text(str(record.exc_info[1]))
 
         return json.dumps(log_entry, default=str)
 
@@ -68,13 +68,36 @@ _SECRET_PAIR = re.compile(
     r"(?i)\b(access_token|refresh_token|pix_key|api_key|apikey|token|secret|password|pwd|signature|key)="
     r"([^&\s\"']+)"
 )
+#: Cabeçalho Authorization/X-GasFlow-Key em texto de log/erro.
+_AUTH_HEADER = re.compile(r"(?i)\b(authorization|x-gasflow-key)\s*[:=]\s*(?:bearer\s+)?([^\s,;\"']+)")
+#: PII em texto livre: CPF, telefone brasileiro, e-mail e coordenadas rotuladas.
+_CPF = re.compile(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b")
+_PHONE = re.compile(r"(?<!\d)(?:\+?55[\s-]?)?(?:\(?\d{2}\)?[\s-]?)?9?\d{4}[\s-]?\d{4}(?!\d)")
+_EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+_COORD_PAIR = re.compile(r"(?i)\b(lat|lng|latitude|longitude)\s*[:=]\s*-?\d{1,2}\.\d{3,}")
+
+
+def _mask_phone(match: re.Match) -> str:
+    """Mantém apenas os 2 últimos dígitos (diagnóstico sem identificar o titular)."""
+    digits = re.sub(r"\D", "", match.group(0))
+    return f"<telefone:**{digits[-2:]}>"
 
 
 def _redact_text(text: str) -> str:
-    """Substitui ``chave=segredo`` por ``chave=<redacted>``."""
+    """Redige credenciais e PII excessiva em mensagens de log.
+
+    Não substitui a revisão de chamadas de log: é a última barreira para
+    credenciais e para PII que escape em mensagem/exceção.
+    """
     if not text:
         return text
-    return _SECRET_PAIR.sub(lambda m: f"{m.group(1)}={_REDACTED}", text)
+    out = _SECRET_PAIR.sub(lambda m: f"{m.group(1)}={_REDACTED}", text)
+    out = _AUTH_HEADER.sub(lambda m: f"{m.group(1)}={_REDACTED}", out)
+    out = _CPF.sub("<cpf>", out)
+    out = _EMAIL.sub("<email>", out)
+    out = _COORD_PAIR.sub(lambda m: f"{m.group(1)}=<redacted>", out)
+    out = _PHONE.sub(_mask_phone, out)
+    return out
 
 
 def sanitize_path(path: str) -> str:

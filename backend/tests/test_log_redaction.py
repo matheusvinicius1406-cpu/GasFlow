@@ -44,6 +44,27 @@ class TestRedactText:
         texto = "GET /health -> 200"
         assert _redact_text(texto) == texto
 
+    def test_cpf_telefone_email_e_coordenadas(self):
+        saida = _redact_text(
+            "cliente CPF 123.456.789-09 tel 11988887777 email maria@exemplo.com lat=-23.550520 lng=-46.633308"
+        )
+        for bruto in ("123.456.789-09", "11988887777", "maria@exemplo.com", "-23.550520", "-46.633308"):
+            assert bruto not in saida
+        assert "<cpf>" in saida
+        assert "<email>" in saida
+        assert "<telefone:**77>" in saida
+        assert "lat=<redacted>" in saida
+
+    def test_header_authorization_redigido(self):
+        saida = _redact_text(f"Authorization: Bearer {CANARY}")
+        assert CANARY not in saida
+        assert "<redacted>" in saida
+
+    def test_json_com_telefone_e_cpf(self):
+        saida = _redact_text('{"cpf":"123.456.789-09","phone":"(11) 98888-7777"}')
+        assert "123.456.789-09" not in saida
+        assert "98888-7777" not in saida
+
 
 class TestRedactingFilter:
     def _record(self, msg, args=()):
@@ -64,3 +85,9 @@ class TestRedactingFilter:
         record = self._record("started %s", ("ok",))
         RedactingFilter().filter(record)
         assert record.getMessage() == "started ok"
+
+    def test_registro_com_pii_tambem_e_redigido(self):
+        record = self._record("busca CPF 123.456.789-09 tel 11988887777")
+        RedactingFilter().filter(record)
+        assert "123.456.789-09" not in record.getMessage()
+        assert "11988887777" not in record.getMessage()
