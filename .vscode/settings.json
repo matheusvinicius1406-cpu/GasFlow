@@ -1,0 +1,26 @@
+{
+  "files.eol": "\n",
+  "python.defaultInterpreterPath": "${workspaceFolder}/backend/.venv-ci/Scripts/python.exe",
+  "python.testing.pytestEnabled": true,
+  "python.testing.pytestArgs": ["backend/tests"],
+  "eslint.workingDirectories": [
+    { "directory": "frontend", "changeProcessCWD": true },
+    { "directory": "mobile", "changeProcessCWD": true },
+    { "directory": "whatsapp", "changeProcessCWD": true },
+    { "directory": "desktop", "changeProcessCWD": true }
+  ],
+  "search.exclude": {
+    "**/node_modules": true,
+    "**/dist": true,
+    "**/build": true,
+    "**/.venv-ci": true,
+    "**/__pycache__": true
+  },
+  "files.exclude": {
+    "**/__pycache__": true,
+    "**/.pytest_cache": true,
+    "**/.ruff_cache": true,
+    "**/.mypy_cache": true
+  },
+  "terminal.integrated.cwd": "${workspaceFolder}"
+}
