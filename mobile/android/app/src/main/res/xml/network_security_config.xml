@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Produção: sem HTTP em texto claro e sem trust-all.
+
+  - Cleartext negado por padrão (http:// bloqueado pelo Android).
+  - Confia apenas nas CAs do sistema.
+  - Para o Home Server com CA interna (Caddy): incluir o certificado público
+    da CA em res/raw/gasflow_home_ca.pem e acrescentar
+    <certificates src="@raw/gasflow_home_ca" /> nesta lista. Nunca usar
+    "user" como âncora nem iniciar o app com certificado fixo embutido.
+  - O build de debug tem configuração própria em src/debug/res/xml.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
