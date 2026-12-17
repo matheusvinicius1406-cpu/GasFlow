@@ -4,8 +4,9 @@
  * F2 do spec: fonte de verdade compartilhada entre as telas.
  * - tokens/sessão após o login (tokens reais vão para storage seguro na F2.5;
  *   aqui ficam em memória e o App container persiste via storage injetável)
- * - consentimento LGPD de rastreamento: bloqueia o uso até aceitar (F2),
- *   registrando data e versão do termo
+ * - consentimento LGPD de rastreamento: registra aceite OU recusa (data e
+ *   versão do termo). Recusar não bloqueia o app; apenas desliga o GPS.
+ *   O rastreamento só inicia com `hasValidConsent() === true`.
  *
  * Persistência do consentimento: storage injetável (async puro, interface
  * mínima) — no RN real será AsyncStorage/MMKV; nos testes, um Map em memória.
@@ -33,6 +34,8 @@ export interface SessionState {
 
   /** LGPD: consentimento de rastreamento aceito? (null = ainda não perguntado) */
   consentAcceptedAt: string | null;
+  /** LGPD: recusa explícita de rastreamento (null = não recusou). */
+  consentDeclinedAt: string | null;
   consentVersion: string | null;
   consentLoaded: boolean;
 
@@ -47,14 +50,20 @@ export interface SessionState {
   setMustChangePassword(value: boolean): void;
   clearSession(): void;
   acceptConsent(now?: Date): void;
+  /** Recusa explícita: usa o app sem rastreamento, nada de GPS é coletado. */
+  declineConsent(now?: Date): void;
   setConsentLoaded(): void;
   /** Termo vigente aceito? (false enquanto não carregar ou não responder) */
   hasValidConsent(): boolean;
+  /** Já houve aceite OU recusa na versão vigente? (gate de navegação) */
+  hasConsentDecision(): boolean;
 }
 
 interface ConsentPersisted {
   acceptedAt: string;
   version: string;
+  /** true = recusa explícita; ausente/false = aceite (formato legado). */
+  declined?: boolean;
 }
 
 export interface ConsentStorage {
@@ -102,7 +111,11 @@ export function createAsyncStorageConsentStorage(backend: AsyncStorageLike): Con
       try {
         const parsed = JSON.parse(raw) as Partial<ConsentPersisted>;
         if (typeof parsed?.acceptedAt !== "string" || typeof parsed.version !== "string") return null;
-        return { acceptedAt: parsed.acceptedAt, version: parsed.version };
+        return {
+          acceptedAt: parsed.acceptedAt,
+          version: parsed.version,
+          ...(parsed.declined === true ? { declined: true } : {}),
+        };
       } catch {
         return null;
       }
@@ -110,7 +123,11 @@ export function createAsyncStorageConsentStorage(backend: AsyncStorageLike): Con
     async set(value) {
       await backend.setItem(
         CONSENT_STORAGE_KEY,
-        JSON.stringify({ acceptedAt: value.acceptedAt, version: value.version }),
+        JSON.stringify({
+          acceptedAt: value.acceptedAt,
+          version: value.version,
+          ...(value.declined ? { declined: true } : {}),
+        }),
       );
     },
   };
@@ -134,6 +151,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   username: null,
   mustChangePassword: false,
   consentAcceptedAt: null,
+  consentDeclinedAt: null,
   consentVersion: null,
   consentLoaded: false,
 
@@ -166,8 +184,16 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   acceptConsent: (now = new Date()) => {
     const acceptedAt = now.toISOString();
-    set({ consentAcceptedAt: acceptedAt, consentVersion: CONSENT_VERSION });
+    set({ consentAcceptedAt: acceptedAt, consentDeclinedAt: null, consentVersion: CONSENT_VERSION });
     void consentStorage.set({ acceptedAt, version: CONSENT_VERSION }).catch(() => {
+      /* persistência é best-effort — o estado em memória já vale para a sessão */
+    });
+  },
+
+  declineConsent: (now = new Date()) => {
+    const declinedAt = now.toISOString();
+    set({ consentAcceptedAt: null, consentDeclinedAt: declinedAt, consentVersion: CONSENT_VERSION });
+    void consentStorage.set({ acceptedAt: declinedAt, version: CONSENT_VERSION, declined: true }).catch(() => {
       /* persistência é best-effort — o estado em memória já vale para a sessão */
     });
   },
@@ -177,6 +203,12 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   hasValidConsent: () => {
     const s = get();
     return !!s.consentAcceptedAt && s.consentVersion === CONSENT_VERSION;
+  },
+
+  hasConsentDecision: () => {
+    const s = get();
+    if (s.consentVersion !== CONSENT_VERSION) return false;
+    return !!s.consentAcceptedAt || !!s.consentDeclinedAt;
   },
 }));
 
@@ -189,12 +221,13 @@ export async function loadPersistedConsent(): Promise<void> {
     const persisted = await consentStorage.get();
     if (persisted && persisted.version === CONSENT_VERSION) {
       useSessionStore.setState({
-        consentAcceptedAt: persisted.acceptedAt,
+        consentAcceptedAt: persisted.declined ? null : persisted.acceptedAt,
+        consentDeclinedAt: persisted.declined ? persisted.acceptedAt : null,
         consentVersion: persisted.version,
       });
     } else if (persisted) {
-      // Termo antigo → pede novamente (LGPD: nova versão = novo consentimento)
-      useSessionStore.setState({ consentAcceptedAt: null, consentVersion: null });
+      // Termo antigo → pergunta novamente (LGPD: nova versão = nova decisão)
+      useSessionStore.setState({ consentAcceptedAt: null, consentDeclinedAt: null, consentVersion: null });
     }
   } catch {
     /* storage indisponível → pede consentimento (fail-closed) */

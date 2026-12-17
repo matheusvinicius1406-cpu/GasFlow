@@ -51,6 +51,7 @@ interface Props {
   versionCode?: number;
   consentVersion?: string | null;
   consentAcceptedAt?: string | null;
+  consentDeclinedAt?: string | null;
   onOpenToday?: () => void;
   onOpenDeliveries?: () => void;
   onOpenHistory?: () => void;
@@ -116,6 +117,7 @@ export default function ProfileScreen({
   versionCode,
   consentVersion,
   consentAcceptedAt,
+  consentDeclinedAt,
   onOpenToday,
   onOpenDeliveries,
   onOpenHistory,
@@ -228,12 +230,14 @@ export default function ProfileScreen({
         <Row
           label="Consentimento de localização"
           value={
-            consentVersion
-              ? `v${consentVersion} · aceito em ${formatConsentDate(consentAcceptedAt)}`
-              : "Não registrado neste aparelho"
+            consentDeclinedAt
+              ? `v${consentVersion} · recusado em ${formatConsentDate(consentDeclinedAt)} (GPS desligado)`
+              : consentVersion && consentAcceptedAt
+                ? `v${consentVersion} · aceito em ${formatConsentDate(consentAcceptedAt)}`
+                : "Não registrado neste aparelho"
           }
           glyph="alert"
-          tone={consentVersion ? "success" : "danger"}
+          tone={consentVersion ? (consentDeclinedAt ? "danger" : "success") : "danger"}
         />
         <Divider spaced />
         <Text style={styles.privacy}>

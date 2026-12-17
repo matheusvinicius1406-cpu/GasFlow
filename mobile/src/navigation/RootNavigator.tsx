@@ -76,16 +76,17 @@ export default function RootNavigator() {
   const accessToken = useSessionStore((s) => s.accessToken);
   const consentLoaded = useSessionStore((s) => s.consentLoaded);
   const mustChangePassword = useSessionStore((s) => s.mustChangePassword);
-  const hasValidConsent = useSessionStore((s) => s.hasValidConsent());
+  const hasConsentDecision = useSessionStore((s) => s.hasConsentDecision());
 
-  // Ordem: login → troca de senha (bloqueante) → consentimento LGPD → rota.
+  // Ordem: login → troca de senha (bloqueante) → decisão LGPD (aceitar OU
+  // recusar) → rota. Recusar não bloqueia: apenas desliga o rastreamento.
   const initialRoute: keyof RootStackParamList = !consentLoaded
     ? "RouteToday" // placeholder durante o load (evita flash do consent)
     : !accessToken
       ? "Login"
       : mustChangePassword
         ? "ChangePassword"
-        : !hasValidConsent
+        : !hasConsentDecision
           ? "Consent"
           : "RouteToday";
 
@@ -126,7 +127,7 @@ export default function RootNavigator() {
           <Stack.Screen name="ChangePassword" options={{ headerShown: false, animation: "fade" }}>
             {() => <ChangePasswordScreenWired />}
           </Stack.Screen>
-        ) : !hasValidConsent ? (
+        ) : !hasConsentDecision ? (
           <Stack.Screen name="Consent" options={{ headerShown: false, title: "Consentimento", animation: "fade" }}>
             {() => <ConsentScreen />}
           </Stack.Screen>

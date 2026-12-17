@@ -29,7 +29,7 @@ import ProfileScreen from "../screens/ProfileScreen";
 import ProofScreen from "../screens/ProofScreen";
 import AssistantScreen from "../screens/AssistantScreen";
 import Banner from "../components/ui/Banner";
-import { useSessionStore } from "../logic/session";
+import { CONSENT_VERSION, useSessionStore } from "../logic/session";
 import {
   operatorLogin,
   changePassword,
@@ -363,6 +363,11 @@ export function getTrackingController(): TrackingController {
  */
 export function useTrackingGate(deliveries: RouteDelivery[]): void {
   const token = useSessionStore((s) => s.accessToken);
+  // LGPD: rastreamento só inicia com aceite vigente. Recusa (ou falta de
+  // decisão) mantém o controller parado — o app continua utilizável.
+  const consentAccepted = useSessionStore(
+    (s) => !!s.consentAcceptedAt && s.consentVersion === CONSENT_VERSION,
+  );
   const { connection, relayToken } = useConnectionStore();
   const statusesKey = useMemo(() => deliveries.map((d) => d.status).join(","), [deliveries]);
 
@@ -394,10 +399,11 @@ export function useTrackingGate(deliveries: RouteDelivery[]): void {
     trackingRuntime.relayToken = relayToken;
   }, [statusesKey, relayToken]);
 
-  // Sessão controla o ciclo de vida: sem login ⇒ rastreamento parado.
+  // Sessão + consentimento controlam o ciclo de vida: sem login ou sem aceite
+  // ⇒ rastreamento parado.
   useEffect(() => {
     const controller = getTrackingController();
-    if (token) {
+    if (token && consentAccepted) {
       // Android 13+: sem POST_NOTIFICATIONS o foreground service se recusa a
       // iniciar (rastreamento oculto não existe). Pede com o app visível.
       void requestNotificationPermission();
@@ -405,7 +411,7 @@ export function useTrackingGate(deliveries: RouteDelivery[]): void {
     } else {
       controller.stop();
     }
-  }, [token]);
+  }, [token, consentAccepted]);
 }
 
 /**
@@ -1084,6 +1090,7 @@ export function ProfileScreenWired({ navigation }: ProfileScreenWiredProps) {
   const accessToken = useSessionStore((s) => s.accessToken);
   const consentVersion = useSessionStore((s) => s.consentVersion);
   const consentAcceptedAt = useSessionStore((s) => s.consentAcceptedAt);
+  const consentDeclinedAt = useSessionStore((s) => s.consentDeclinedAt);
   const { state: locationState } = useLocationStatus();
   const [pendingQueue, setPendingQueue] = useState(() =>
     deliveryQueue.storage.all().filter((item) => item.status === "pending").length,
@@ -1159,6 +1166,7 @@ export function ProfileScreenWired({ navigation }: ProfileScreenWiredProps) {
       versionCode={APP_VERSION.versionCode}
       consentVersion={consentVersion}
       consentAcceptedAt={consentAcceptedAt}
+      consentDeclinedAt={consentDeclinedAt}
       onOpenToday={() => navigation.navigate("RouteToday")}
       onOpenDeliveries={() => navigation.navigate("Deliveries")}
       onOpenHistory={() => navigation.navigate("History")}

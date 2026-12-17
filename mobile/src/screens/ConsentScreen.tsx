@@ -1,8 +1,9 @@
 /**
  * ConsentScreen — consentimento LGPD de rastreamento (decisão B3).
  *
- * Bloqueante: sem aceitar, o entregador não usa o app. Registra data + versão do
- * termo via `useSessionStore.acceptConsent()`.
+ * Decisão livre: aceitar registra data + versão e liga o GPS; recusar também
+ * registra data + versão e deixa o entregador usar o app sem rastreamento.
+ * O aceite chama `acceptConsent()`; a recusa chama `declineConsent()`.
  *
  * Visual: texto curto e escaneável (o quê / quando / por quanto tempo / quem vê),
  * checkbox com área de toque real e botão de ação único.
@@ -21,15 +22,16 @@ import { colors, glass, radius, spacing, typography } from "../theme";
 import { useSessionStore } from "../logic/session";
 
 const BULLETS: { label: string; text: string; glyph: "pin" | "history" | "check" | "profile" }[] = [
-  { label: "O quê", text: "sua posição GPS (latitude/longitude e velocidade).", glyph: "pin" },
-  { label: "Quando", text: "só dentro do seu horário de trabalho e com o app aberto.", glyph: "history" },
+  { label: "O quê", text: "sua posição GPS (latitude/longitude, precisão e velocidade).", glyph: "pin" },
+  { label: "Quando", text: "só enquanto o rastreamento estiver ligado pela rota, dentro do seu horário de trabalho, com notificação visível. Não inicia sozinho.", glyph: "history" },
   { label: "Por quanto tempo", text: "guardamos as posições por 90 dias e depois apagamos.", glyph: "check" },
-  { label: "Quem vê", text: "apenas a base, para acompanhar as entregas.", glyph: "profile" },
+  { label: "Quem vê", text: "apenas a base (admin/operador autorizado), para acompanhar as entregas.", glyph: "profile" },
 ];
 
 export default function ConsentScreen() {
   const [checked, setChecked] = useState(false);
   const acceptConsent = useSessionStore((s) => s.acceptConsent);
+  const declineConsent = useSessionStore((s) => s.declineConsent);
 
   return (
     <Screen scroll topInset reserveNav={false} contentStyle={styles.centerContent}>
@@ -61,8 +63,8 @@ export default function ConsentScreen() {
         <View style={styles.noteRow}>
           <Glyph name="alert" size={14} color={colors.mutedForeground} />
           <Text style={styles.note}>
-            Você pode recusar. Sem isso, dá para usar o app, mas a base não acompanha sua rota no
-            mapa.
+            Você pode recusar. Sem o rastreamento, o app continua funcionando para registrar as
+            entregas, mas a base não acompanha sua rota no mapa.
           </Text>
         </View>
       </GlassCard>
@@ -88,6 +90,12 @@ export default function ConsentScreen() {
         disabled={!checked}
         onPress={() => acceptConsent()}
         testID="consent-accept"
+      />
+      <Button
+        title="Continuar sem rastreamento"
+        variant="secondary"
+        onPress={() => declineConsent()}
+        testID="consent-decline"
       />
     </Screen>
   );

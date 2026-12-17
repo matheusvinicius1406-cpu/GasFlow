@@ -16,6 +16,7 @@ function resetStore() {
     refreshToken: null,
     driverId: null,
     consentAcceptedAt: null,
+    consentDeclinedAt: null,
     consentVersion: null,
     consentLoaded: false,
   });
@@ -60,6 +61,38 @@ test("consent: persistido na versão vigente desbloqueia direto", async () => {
   const s = useSessionStore.getState();
   assert.equal(s.hasValidConsent(), true);
   assert.equal(s.consentLoaded, true);
+});
+
+test("consent: recusar registra data/versão, libera o app e NÃO habilita GPS (hasValidConsent=false)", () => {
+  resetStore();
+  useSessionStore.getState().declineConsent(new Date("2026-09-17T10:00:00Z"));
+  const s = useSessionStore.getState();
+  assert.equal(s.consentVersion, CONSENT_VERSION);
+  assert.equal(s.hasValidConsent(), false);
+  assert.equal(s.hasConsentDecision(), true);
+  assert.ok(s.consentDeclinedAt?.startsWith("2026-09-17"));
+  assert.equal(s.consentAcceptedAt, null);
+});
+
+test("consent: recusa persiste e sobrevive ao boot sem ligar o GPS", async () => {
+  resetStore();
+  const storage = createMemoryConsentStorage();
+  setConsentStorage(storage);
+  useSessionStore.getState().declineConsent(new Date("2026-09-17T10:00:00Z"));
+  await loadPersistedConsent();
+  const s = useSessionStore.getState();
+  assert.equal(s.hasValidConsent(), false);
+  assert.equal(s.hasConsentDecision(), true);
+  assert.ok(s.consentDeclinedAt?.startsWith("2026-09-17"));
+});
+
+test("consent: aceitar depois de recusar limpa a recusa", () => {
+  resetStore();
+  useSessionStore.getState().declineConsent(new Date("2026-09-17T10:00:00Z"));
+  useSessionStore.getState().acceptConsent(new Date("2026-09-18T10:00:00Z"));
+  const s = useSessionStore.getState();
+  assert.equal(s.hasValidConsent(), true);
+  assert.equal(s.consentDeclinedAt, null);
 });
 
 test("consent: storage quebrado = fail-closed (pede consentimento)", async () => {
