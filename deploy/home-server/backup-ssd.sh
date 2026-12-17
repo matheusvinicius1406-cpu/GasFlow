@@ -195,6 +195,11 @@ if [[ -n "${GASFLOW_BACKUP_GPG_HOME:-}" ]]; then
   export GNUPGHOME="$GASFLOW_BACKUP_GPG_HOME"
 fi
 GPG_RECIPIENT="${GASFLOW_BACKUP_GPG_RECIPIENT:-${GASFLOW_BACKUP_GPG_RECIPIENT_IDENTITY:-}}"
+# P0.9 endurecido: sem chave publica de backup o bundle com PII NAO roda.
+# A unica excecao e o sandbox explicito de testes (GASFLOW_BACKUP_TEST_SANDBOX=1).
+if [[ -z "$GPG_RECIPIENT" && "${GASFLOW_BACKUP_TEST_SANDBOX:-0}" != "1" ]]; then
+  die "GASFLOW_BACKUP_GPG_RECIPIENT ausente: backup com dados pessoais so roda criptografado (GPG). Configure a chave publica no arquivo de identidade. Nada foi escrito." 3
+fi
 GPG_ENABLED=false
 GPG_BIN=""
 GPG_FP=""
@@ -497,8 +502,23 @@ else
   WA_DB_INSIDE="/tmp/gasflow-p09-snapshot.db"
   WA_CHECK="$(dkr exec "$WHATSAPP_CONTAINER" node --input-type=module -e '
 import { DatabaseSync } from "node:sqlite";
-import { unlinkSync } from "node:fs";
-const src = "/app/data/app.db";
+import { unlinkSync, existsSync, readFileSync, statSync } from "node:fs";
+// Mesma regra de selecao do servico (whatsapp/src/dbPath.ts): WA_DB_PATH
+// explicito, senao legado app.db / canonico; ambos diferentes = para.
+const legacy = "/app/data/app.db";
+const canonical = "/app/data/gasflow_whatsapp.sqlite3";
+let src = (process.env.WA_DB_PATH || "").trim();
+if (!src) {
+  const l = existsSync(legacy), c = existsSync(canonical);
+  if (l && c) {
+    const same = statSync(l).size === statSync(c).size && Buffer.compare(readFileSync(l), readFileSync(c)) === 0;
+    if (!same) { console.error("AMBIGUOUS_DB"); process.exit(2); }
+    src = canonical;
+  } else {
+    src = c ? canonical : legacy;
+  }
+}
+if (!existsSync(src)) { console.error("DB_NOT_FOUND"); process.exit(3); }
 const out = "/tmp/gasflow-p09-snapshot.db";
 try { unlinkSync(out); } catch {}
 const db = new DatabaseSync(src, { timeout: 30000 });

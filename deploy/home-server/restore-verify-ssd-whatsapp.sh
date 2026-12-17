@@ -124,7 +124,12 @@ PY_RC=$?
 if docker inspect "$WA_CONTAINER" >/dev/null 2>&1; then
   LIVE="$(docker exec "$WA_CONTAINER" node --input-type=module -e '
 import { DatabaseSync } from "node:sqlite";
-const db = new DatabaseSync("/app/data/app.db", { readOnly: true });
+import { existsSync } from "node:fs";
+const legacy = "/app/data/app.db";
+const canonical = "/app/data/gasflow_whatsapp.sqlite3";
+const configured = (process.env.WA_DB_PATH || "").trim();
+const src = configured || (existsSync("/app/data/app.db") ? (existsSync(canonical) ? canonical : legacy) : canonical);
+const db = new DatabaseSync(src, { readOnly: true });
 const out = {};
 for (const t of ["lists","contacts","campaigns","send_history"]) {
   try { out[t] = db.prepare(`select count(*) as n from ${t}`).get().n; } catch { out[t] = null; }

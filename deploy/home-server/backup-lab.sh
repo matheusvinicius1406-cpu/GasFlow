@@ -121,8 +121,22 @@ if docker inspect "$WHATSAPP_CONTAINER" >/dev/null 2>&1; then
   WA_TMP="$(mktemp -d)"
   CHECK="$(docker exec "$WHATSAPP_CONTAINER" node --input-type=module -e '
 import { DatabaseSync } from "node:sqlite";
-import { unlinkSync } from "node:fs";
-const src = "/app/data/app.db";
+import { unlinkSync, existsSync, readFileSync, statSync } from "node:fs";
+// Mesma regra de selecao do servico (whatsapp/src/dbPath.ts).
+const legacy = "/app/data/app.db";
+const canonical = "/app/data/gasflow_whatsapp.sqlite3";
+let src = (process.env.WA_DB_PATH || "").trim();
+if (!src) {
+  const l = existsSync(legacy), c = existsSync(canonical);
+  if (l && c) {
+    const same = statSync(l).size === statSync(c).size && Buffer.compare(readFileSync(l), readFileSync(c)) === 0;
+    if (!same) { console.error("AMBIGUOUS_DB"); process.exit(2); }
+    src = canonical;
+  } else {
+    src = c ? canonical : legacy;
+  }
+}
+if (!existsSync(src)) { console.error("DB_NOT_FOUND"); process.exit(3); }
 const out = "/tmp/gasflow-whatsapp-backup.db";
 try { unlinkSync(out); } catch {}
 const db = new DatabaseSync(src, { timeout: 30000 });
