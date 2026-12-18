@@ -51,8 +51,8 @@ def _create_client(db, codigo, nome="Test Client", telefone="11999990000"):
 class TestReferralService:
     def test_create_referral_creates_two_coupons_same_value(self, db):
         """G1: indicador e indicado recebem cupom de mesmo valor."""
-        referrer = _create_client(db, "000001", "Indicador", "11999990001")
-        referred = _create_client(db, "000002", "Indicado", "11999990002")
+        referrer = _create_client(db, "900001", "Indicador", "11999990001")
+        referred = _create_client(db, "900002", "Indicado", "11999990002")
 
         svc = ReferralService(db, "default")
 
