@@ -9,13 +9,14 @@ WORKDIR /app
 
 # Install system dependencies
 #
-# A base é fixada por digest acima. Atualizações de segurança entram ao trocar
-# o digest de forma deliberada (e rodar o Trivy); não fazemos `apt-get upgrade`
-# em todo build, que era a causa do build >10 min e não era reprodutível.
+# A base é fixada por digest acima; o `apt-get upgrade` aplica as correções de
+# segurança publicadas no repositório Debian (mesmo padrão de whatsapp/agent)
+# para manter o gate Trivy verde sem esperar nova imagem base.
 # `gcc` NÃO entra na imagem de runtime: todas as dependências Python têm wheel.
 # Se alguma passar a exigir compilação, use um estágio `builder` separado.
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
+    && apt-get upgrade -y -o Dpkg::Options::="--force-confold" \
     && apt-get install -y --no-install-recommends \
     curl \
     && rm -rf /var/lib/apt/lists/*
