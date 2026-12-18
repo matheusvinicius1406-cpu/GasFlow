@@ -53,7 +53,7 @@ interface Props {
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
   accessibilityLabel?: string;
-  accessibilityRole?: "button" | "link" | "none";
+  accessibilityRole?: "button" | "link" | "tab" | "checkbox" | "none";
   accessibilityState?: {
     disabled?: boolean;
     selected?: boolean;

@@ -5,6 +5,11 @@
  * (ASSIGNED/DISPATCHED → EN_ROUTE → ARRIVED → DELIVERED; FAILED é estado final
  * próprio). Nenhuma etapa é marcada por conta própria.
  *
+ * Operação: só aparece a próxima ação habilitada pelo backend. "Concluir
+ * entrega" pede confirmação explícita (ação crítica e irreversível pelo app).
+ * Quando existe ação salva na fila offline, a tela avisa que ela ainda aguarda
+ * o servidor — nunca apresenta gravação local como confirmação remota.
+ *
  * Navegação: Waze/Google Maps/mapa do aparelho via `openNavigation` — o estado
  * da entrega continua intacto ao voltar. Endereço sem coordenada usa o texto;
  * distância/ETA não são exibidos (não há fonte confiável).
@@ -39,7 +44,7 @@ import {
 } from "../logic/location/navigation";
 import { canAttachProof } from "../logic/proofs";
 import { useResponsive } from "../hooks/useResponsive";
-import { colors, fonts, glass, radius, spacing, typography } from "../theme";
+import { colors, fonts, radius, spacing, typography } from "../theme";
 
 export interface DeliveryDetail {
   delivery_id: string;
@@ -64,9 +69,11 @@ interface Props {
   pendingAction?: DeliveryFlowAction | null;
   /** Aviso operacional (gravação durável falhou): não pode passar despercebido. */
   notice?: string | null;
+  /** Existe ação desta entrega salva no aparelho aguardando o servidor. */
+  pendingSync?: boolean;
 }
 
-function Timeline({ status }: { status: string }) {
+function Timeline({ status, pendingSync }: { status: string; pendingSync: boolean }) {
   const failed = status === "FAILED";
   const pending = status === "PENDING";
   const current = currentStepIndex(status);
@@ -84,7 +91,9 @@ function Timeline({ status }: { status: string }) {
         <View style={styles.timelineFailed}>
           <Glyph name="alert" size={15} color={colors.danger} />
           <Text style={styles.timelineFailedText}>
-            Entrega encerrada com problema. O motivo foi registrado no servidor.
+            {pendingSync
+              ? "Entrega encerrada com problema. O motivo foi salvo neste aparelho e aguarda envio ao servidor."
+              : "Entrega encerrada com problema. O motivo foi registrado no servidor."}
           </Text>
         </View>
       ) : null}
@@ -92,8 +101,15 @@ function Timeline({ status }: { status: string }) {
       {DELIVERY_STEPS.map((step, index) => {
         const state = stepState(index, current, failed);
         const isLast = index === DELIVERY_STEPS.length - 1;
+        const stateLabel =
+          state === "done" ? "concluída" : state === "current" ? "etapa atual" : "pendente";
         return (
-          <View key={step.key} style={styles.timelineRow}>
+          <View
+            key={step.key}
+            style={styles.timelineRow}
+            accessible
+            accessibilityLabel={`${step.label}: ${stateLabel}`}
+          >
             <View style={styles.timelineRail}>
               <View
                 style={[
@@ -102,7 +118,8 @@ function Timeline({ status }: { status: string }) {
                   state === "current" ? styles.timelineDotCurrent : null,
                 ]}
               >
-                {state === "done" ? <Glyph name="check" size={10} color={colors.background} /> : null}
+                {state === "done" ? <Glyph name="check" size={11} color={colors.background} /> : null}
+                {state === "current" ? <View style={styles.timelineDotCore} /> : null}
               </View>
               {!isLast ? (
                 <View style={[styles.timelineLine, state === "done" ? styles.timelineLineDone : null]} />
@@ -133,13 +150,24 @@ export default function DeliveryDetailScreen({
   onOpenProof,
   pendingAction = null,
   notice = null,
+  pendingSync = false,
 }: Props) {
   const responsive = useResponsive();
   const [pickingReason, setPickingReason] = useState(false);
+  const [confirmComplete, setConfirmComplete] = useState(false);
   const [navNotice, setNavNotice] = useState<string | null>(null);
-  const canFail = isActionEnabled(delivery.status, "fail") && pendingAction === null;
-  const callUrl = `tel:${delivery.phone.replace(/[^\d+]/g, "")}`;
+
+  const busy = pendingAction !== null;
+  const enabledStart = isActionEnabled(delivery.status, "start");
+  const enabledArrive = isActionEnabled(delivery.status, "arrive");
+  const enabledComplete = isActionEnabled(delivery.status, "complete");
+  const enabledFail = isActionEnabled(delivery.status, "fail");
+  const hasAnyAction = enabledStart || enabledArrive || enabledComplete || enabledFail;
+  const finalized = delivery.status === "DELIVERED" || delivery.status === "FAILED";
+  const canFail = enabledFail && !busy;
   const stacked = responsive.compact;
+
+  const callUrl = `tel:${delivery.phone.replace(/[^\d+]/g, "")}`;
 
   const navigate = async (preferred?: NavigationProvider) => {
     setNavNotice(null);
@@ -176,7 +204,15 @@ export default function DeliveryDetailScreen({
               {delivery.customer_name}
             </Text>
           </View>
-          <StatusChip status={delivery.status} />
+          <View style={styles.headBadges}>
+            <StatusChip status={delivery.status} />
+            {pendingSync ? (
+              <View style={styles.pendingPill} accessible accessibilityLabel="Aguardando sincronização com o servidor">
+                <Glyph name="sync" size={12} color={colors.gold} />
+                <Text style={styles.pendingPillText}>Aguardando sync</Text>
+              </View>
+            ) : null}
+          </View>
         </View>
 
         <View style={styles.infoRow}>
@@ -195,9 +231,10 @@ export default function DeliveryDetailScreen({
           </View>
         ) : null}
 
-        <View style={[styles.navRow, stacked && styles.navRowStacked]}>
+        <View style={styles.navRow}>
           <Button
             title="Waze"
+            icon="navigation"
             variant="glass"
             size="sm"
             style={styles.navButton}
@@ -208,6 +245,7 @@ export default function DeliveryDetailScreen({
           />
           <Button
             title="Google Maps"
+            icon="navigation"
             variant="glass"
             size="sm"
             style={styles.navButton}
@@ -216,16 +254,17 @@ export default function DeliveryDetailScreen({
             testID="navigate-google"
             accessibilityLabel="Abrir o destino no Google Maps"
           />
+        </View>
+        {delivery.phone ? (
           <Button
-            title="Ligar"
+            title="Ligar para o cliente"
             variant="secondary"
             size="sm"
-            style={styles.navButton}
             onPress={() => void Linking.openURL(callUrl)}
-            disabled={!delivery.phone}
             accessibilityLabel="Ligar para o cliente"
+            style={styles.callButton}
           />
-        </View>
+        ) : null}
 
         {navNotice ? (
           <Text style={styles.navNotice} accessibilityLiveRegion="polite">
@@ -241,11 +280,11 @@ export default function DeliveryDetailScreen({
 
       <Text style={styles.sectionTitle}>Andamento da entrega</Text>
       <GlassCard style={styles.card}>
-        <Timeline status={delivery.status} />
+        <Timeline status={delivery.status} pendingSync={pendingSync} />
       </GlassCard>
 
       {onOpenProof && canAttachProof(delivery.status) ? (
-        <GlassCard tone="info" style={styles.card}>
+        <GlassCard style={styles.card}>
           <View style={styles.proofHead}>
             <View style={styles.infoBadge}>
               <Glyph name="camera" size={16} color={colors.info} />
@@ -259,73 +298,190 @@ export default function DeliveryDetailScreen({
           </View>
           <Button
             title="Anexar comprovante"
+            icon="camera"
             variant="glass"
             onPress={onOpenProof}
-            disabled={pendingAction !== null}
+            disabled={busy}
             testID="delivery-proof"
           />
         </GlassCard>
       ) : null}
 
-      <GlassCard style={styles.card}>
-        <Button
-          title="Iniciar entrega"
-          onPress={onStart}
-          disabled={!isActionEnabled(delivery.status, "start") || pendingAction !== null}
-          testID="delivery-start"
-        />
-        <View style={styles.gap} />
-        <Button
-          title="Cheguei ao destino"
-          variant="glass"
-          onPress={onArrive}
-          disabled={!isActionEnabled(delivery.status, "arrive") || pendingAction !== null}
-          testID="delivery-arrive"
-        />
-        <View style={styles.gap} />
-        <Button
-          title="Concluir entrega"
-          variant="success"
-          onPress={onComplete}
-          disabled={!isActionEnabled(delivery.status, "complete") || pendingAction !== null}
-          testID="delivery-complete"
-        />
-        <View style={styles.gap} />
-        <PressableScale
-          onPress={() => setPickingReason((open) => !open)}
-          disabled={!canFail}
-          accessibilityLabel="Reportar problema com a entrega"
-          accessibilityState={{ disabled: !canFail, expanded: pickingReason }}
-          testID="delivery-fail"
-          style={[styles.failToggle, !canFail && styles.failToggleDisabled]}
+      {finalized ? (
+        <GlassCard
+          tone={delivery.status === "DELIVERED" ? "success" : "danger"}
+          accent
+          style={styles.card}
         >
-          <View style={styles.failRow}>
-            <Glyph name="alert" size={16} color={colors.danger} />
-            <Text style={styles.failToggleText}>Reportar problema</Text>
-            <Glyph name="chevron" size={14} color={colors.mutedForeground} />
+          <View style={styles.resultRow} accessibilityLiveRegion="polite">
+            <View
+              style={[
+                styles.resultIcon,
+                {
+                  backgroundColor:
+                    delivery.status === "DELIVERED" ? colors.successSoft : colors.dangerSoft,
+                  borderColor:
+                    delivery.status === "DELIVERED" ? colors.successBorder : colors.dangerBorder,
+                },
+              ]}
+            >
+              <Glyph
+                name={delivery.status === "DELIVERED" ? "check" : "alert"}
+                size={20}
+                color={delivery.status === "DELIVERED" ? colors.success : colors.danger}
+              />
+            </View>
+            <View style={styles.resultText}>
+              <Text
+                style={[
+                  styles.resultTitle,
+                  { color: delivery.status === "DELIVERED" ? colors.success : colors.danger },
+                ]}
+              >
+                {delivery.status === "DELIVERED" ? "Entrega concluída" : "Problema registrado"}
+              </Text>
+              <Text style={styles.resultHint}>
+                {pendingSync
+                  ? "Salva neste aparelho e aguardando envio ao servidor. Não feche o app antes de sincronizar."
+                  : delivery.status === "DELIVERED"
+                    ? "Conclusão confirmada pelo servidor."
+                    : "Falha confirmada pelo servidor. O motivo fica registrado na operação."}
+              </Text>
+            </View>
           </View>
-        </PressableScale>
+        </GlassCard>
+      ) : hasAnyAction ? (
+        <GlassCard style={styles.card}>
+          {pendingSync ? (
+            <View style={styles.pendingNotice} accessibilityLiveRegion="polite">
+              <Glyph name="sync" size={15} color={colors.gold} />
+              <Text style={styles.pendingNoticeText}>
+                Há uma ação salva neste aparelho aguardando confirmação do servidor.
+              </Text>
+            </View>
+          ) : null}
 
-        {pickingReason && canFail ? (
-          <View style={styles.reasonBox} testID="delivery-fail-reasons">
-            <Text style={styles.reasonTitle}>Qual foi o impedimento?</Text>
-            {FAILURE_REASONS.map((reason) => (
-              <View key={reason.value} style={styles.gap}>
-                <Button
-                  title={reason.label}
-                  variant="secondary"
-                  size="sm"
-                  onPress={() => {
-                    setPickingReason(false);
-                    onFail(reason.value);
-                  }}
-                  testID={`delivery-fail-${reason.value}`}
-                />
+          {enabledStart ? (
+            <>
+              <Button
+                title="Iniciar entrega"
+                icon="navigation"
+                onPress={onStart}
+                loading={pendingAction === "start"}
+                disabled={busy}
+                testID="delivery-start"
+              />
+              <Text style={styles.actionHint}>Confirme a saída para o cliente. O rastreio acompanha a rota.</Text>
+            </>
+          ) : null}
+
+          {enabledArrive ? (
+            <>
+              <Button
+                title="Cheguei ao destino"
+                icon="pin"
+                variant="glass"
+                onPress={onArrive}
+                loading={pendingAction === "arrive"}
+                disabled={busy}
+                testID="delivery-arrive"
+              />
+              <Text style={styles.actionHint}>Marque a chegada ao endereço antes de concluir a entrega.</Text>
+            </>
+          ) : null}
+
+          {enabledComplete ? (
+            confirmComplete ? (
+              <View style={styles.confirmBox} accessibilityLiveRegion="polite">
+                <Text style={styles.confirmTitle}>Confirmar entrega?</Text>
+                <Text style={styles.confirmText}>
+                  A entrega de {delivery.customer_name} será encerrada como concluída. Confira se o
+                  comprovante necessário já foi anexado.
+                </Text>
+                <View style={[styles.confirmActions, stacked && styles.confirmActionsStacked]}>
+                  <Button
+                    title="Cancelar"
+                    variant="secondary"
+                    size="sm"
+                    onPress={() => setConfirmComplete(false)}
+                    disabled={busy}
+                    style={styles.confirmButton}
+                    testID="delivery-complete-cancel"
+                  />
+                  <Button
+                    title="Confirmar entrega"
+                    icon="check"
+                    variant="success"
+                    size="sm"
+                    onPress={() => {
+                      setConfirmComplete(false);
+                      onComplete();
+                    }}
+                    loading={pendingAction === "complete"}
+                    disabled={busy}
+                    style={styles.confirmButton}
+                    testID="delivery-complete-confirm"
+                  />
+                </View>
               </View>
-            ))}
-          </View>
-        ) : null}
-      </GlassCard>
+            ) : (
+              <>
+                <Button
+                  title="Concluir entrega"
+                  icon="check"
+                  variant="success"
+                  onPress={() => setConfirmComplete(true)}
+                  loading={pendingAction === "complete"}
+                  disabled={busy}
+                  testID="delivery-complete"
+                />
+                <Text style={styles.actionHint}>Você verá uma confirmação antes de encerrar a entrega.</Text>
+              </>
+            )
+          ) : null}
+
+          {enabledFail ? (
+            <>
+              <View style={styles.sectionGap} />
+              <PressableScale
+                onPress={() => setPickingReason((open) => !open)}
+                disabled={!canFail}
+                accessibilityLabel="Reportar problema com a entrega"
+                accessibilityState={{ disabled: !canFail, expanded: pickingReason }}
+                testID="delivery-fail"
+                style={[styles.failToggle, !canFail && styles.failToggleDisabled]}
+              >
+                <View style={styles.failRow}>
+                  <Glyph name="alert" size={16} color={colors.danger} />
+                  <Text style={styles.failToggleText}>Reportar problema</Text>
+                  <Glyph name="chevron" size={14} color={colors.mutedForeground} />
+                </View>
+              </PressableScale>
+
+              {pickingReason && canFail ? (
+                <View style={styles.reasonBox} testID="delivery-fail-reasons">
+                  <Text style={styles.reasonTitle}>Qual foi o impedimento?</Text>
+                  {FAILURE_REASONS.map((reason) => (
+                    <View key={reason.value} style={styles.gap}>
+                      <Button
+                        title={reason.label}
+                        variant="secondary"
+                        size="sm"
+                        onPress={() => {
+                          setPickingReason(false);
+                          onFail(reason.value);
+                        }}
+                        disabled={busy}
+                        testID={`delivery-fail-${reason.value}`}
+                      />
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+            </>
+          ) : null}
+        </GlassCard>
+      ) : null}
 
       <Text style={styles.footnote}>
         Sem sinal? A ação fica salva no celular e é enviada assim que a conexão voltar.
@@ -353,30 +509,48 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     marginBottom: spacing.lg,
   },
-  headText: { flex: 1 },
+  headText: { flex: 1, minWidth: 0 },
+  headBadges: { alignItems: "flex-end", gap: spacing.xs },
   orderId: {
     color: colors.mutedForeground,
-    fontSize: typography.micro,
-    fontWeight: "700",
-    letterSpacing: 0.6,
-    textTransform: "uppercase",
+    fontSize: typography.caption,
+    fontWeight: "600",
   },
-  name: { fontFamily: fonts.display, color: colors.foreground, fontSize: typography.h2, fontWeight: "700", marginTop: 2 },
+  name: {
+    fontFamily: fonts.display,
+    color: colors.foreground,
+    fontSize: typography.h2,
+    fontWeight: "700",
+    marginTop: spacing.xs,
+    lineHeight: 26,
+  },
+  pendingPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    borderRadius: radius.full,
+    borderWidth: 1,
+    borderColor: colors.goldBorder,
+    backgroundColor: colors.goldSoft,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 3,
+  },
+  pendingPillText: { color: colors.gold, fontSize: typography.micro, fontWeight: "700" },
   infoRow: { flexDirection: "row", gap: spacing.md, marginBottom: spacing.md, alignItems: "flex-start" },
   infoBadge: {
     width: 34,
     height: 34,
     borderRadius: radius.sm,
-    backgroundColor: glass.surfaceSoft,
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: glass.border,
+    borderColor: colors.border,
     alignItems: "center",
     justifyContent: "center",
   },
   infoText: { flex: 1, color: colors.foreground, fontSize: typography.bodySm, lineHeight: 21, paddingTop: 6 },
-  navRow: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.xs },
-  navRowStacked: { flexDirection: "column" },
+  navRow: { flexDirection: "row", gap: spacing.sm },
   navButton: { flex: 1 },
+  callButton: { marginTop: spacing.sm },
   navNotice: {
     color: colors.warning,
     fontSize: typography.caption,
@@ -403,44 +577,117 @@ const styles = StyleSheet.create({
   timelineRow: { flexDirection: "row", alignItems: "flex-start", gap: spacing.md },
   timelineRail: { alignItems: "center", width: 22 },
   timelineDot: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
     borderWidth: 2,
-    borderColor: "rgba(255,255,255,0.16)",
+    borderColor: colors.borderStrong,
     backgroundColor: "transparent",
     alignItems: "center",
     justifyContent: "center",
-    marginTop: 1,
   },
   timelineDotDone: { backgroundColor: colors.success, borderColor: colors.success },
-  timelineDotCurrent: { borderColor: colors.brand, backgroundColor: "rgba(255, 107, 0,0.18)" },
-  timelineLine: { width: 2, flex: 1, minHeight: 22, backgroundColor: "rgba(255,255,255,0.10)" },
-  timelineLineDone: { backgroundColor: "rgba(52, 211, 153, 0.45)" },
-  timelineLabel: { flex: 1, color: colors.mutedForeground, fontSize: typography.bodySm, paddingTop: 1, lineHeight: 20 },
+  timelineDotCurrent: { borderColor: colors.brand, backgroundColor: colors.brandSoft },
+  timelineDotCore: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.brand },
+  timelineLine: { width: 2, flex: 1, minHeight: 24, backgroundColor: colors.border },
+  timelineLineDone: { backgroundColor: colors.successBorder },
+  timelineLabel: {
+    flex: 1,
+    color: colors.mutedForeground,
+    fontSize: typography.bodySm,
+    paddingTop: 1,
+    lineHeight: 20,
+  },
   timelineLabelDone: { color: colors.foreground },
-  timelineLabelCurrent: { color: colors.brand, fontWeight: "800" },
+  timelineLabelCurrent: { color: colors.brand, fontWeight: "700" },
   proofHead: { flexDirection: "row", gap: spacing.md, marginBottom: spacing.md, alignItems: "flex-start" },
   proofTextWrap: { flex: 1 },
   proofTitle: { color: colors.foreground, fontSize: typography.body, fontWeight: "700" },
   proofHint: { color: colors.mutedForeground, fontSize: typography.caption, lineHeight: 17, marginTop: 2 },
   gap: { height: spacing.sm },
-  failToggle: {
-    minHeight: 48,
+  sectionGap: { height: spacing.lg },
+  actionHint: {
+    color: colors.mutedForeground,
+    fontSize: typography.caption,
+    lineHeight: 17,
+    marginTop: spacing.sm,
+  },
+  confirmBox: {
+    borderWidth: 1,
+    borderColor: colors.successBorder,
+    backgroundColor: colors.successSoft,
+    borderRadius: radius.lg,
+    padding: spacing.md,
+  },
+  confirmTitle: {
+    fontFamily: fonts.display,
+    color: colors.foreground,
+    fontSize: typography.body,
+    fontWeight: "700",
+  },
+  confirmText: {
+    color: colors.mutedForeground,
+    fontSize: typography.label,
+    lineHeight: 19,
+    marginTop: spacing.xs,
+  },
+  confirmActions: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.md },
+  confirmActionsStacked: { flexDirection: "column" },
+  confirmButton: { flex: 1 },
+  resultRow: { flexDirection: "row", alignItems: "flex-start", gap: spacing.md },
+  resultIcon: {
+    width: 42,
+    height: 42,
     borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: "rgba(248, 113, 113, 0.3)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  resultText: { flex: 1 },
+  resultTitle: {
+    fontFamily: fonts.display,
+    fontSize: typography.body,
+    fontWeight: "700",
+  },
+  resultHint: {
+    color: colors.mutedForeground,
+    fontSize: typography.caption,
+    lineHeight: 18,
+    marginTop: spacing.xs,
+  },
+  pendingNotice: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: spacing.sm,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.goldBorder,
+    backgroundColor: colors.goldSoft,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+  },
+  pendingNoticeText: {
+    flex: 1,
+    color: colors.gold,
+    fontSize: typography.caption,
+    lineHeight: 18,
+  },
+  failToggle: {
+    minHeight: 48,
+    borderRadius: radius.control,
+    borderWidth: 1,
+    borderColor: colors.dangerBorder,
     backgroundColor: colors.dangerSoft,
     justifyContent: "center",
     paddingHorizontal: spacing.lg,
   },
-  failToggleDisabled: { opacity: 0.5 },
+  failToggleDisabled: { opacity: 0.48 },
   failRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   failToggleText: { flex: 1, color: colors.danger, fontSize: typography.bodySm, fontWeight: "700" },
   reasonBox: {
     marginTop: spacing.md,
     borderTopWidth: 1,
-    borderTopColor: glass.border,
+    borderTopColor: colors.border,
     paddingTop: spacing.md,
   },
   reasonTitle: { color: colors.mutedForeground, fontSize: typography.label, marginBottom: spacing.sm },

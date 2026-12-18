@@ -17,8 +17,10 @@ import {
   isCancelledStatus,
   isOpenStatus,
   isPendingSync,
+  matchesDeliverySearch,
   matchesFilter,
   reconcileFilter,
+  searchDeliveries,
   type ClassifiableDelivery,
 } from "../src/logic/deliveryList.ts";
 
@@ -136,4 +138,56 @@ test("rótulos e ordem dos filtros cobrem as seis situações", () => {
   for (const filter of DELIVERY_FILTER_ORDER) {
     assert.ok(DELIVERY_FILTER_LABELS[filter].length > 0);
   }
+});
+
+const SEARCHABLE = [
+  {
+    delivery_id: "GF-1041",
+    customer_name: "Maria Souza",
+    address: "Rua das Flores, 100 — Centro",
+    status: "EN_ROUTE",
+  },
+  {
+    delivery_id: "GF-1042",
+    customer_name: "José Carlos Lima",
+    address: "Av. Central, 890 — Parque Verde",
+    status: "PENDING",
+  },
+  {
+    delivery_id: "GF-1043",
+    customer_name: "Restaurante Sabor Caseiro",
+    address: "Rua do Comércio, 77 — Centro",
+    status: "DELIVERED",
+  },
+];
+
+test("busca ignora acentos e maiúsculas em cliente, endereço e pedido", () => {
+  assert.deepEqual(
+    searchDeliveries(SEARCHABLE, "jose").map((d) => d.delivery_id),
+    ["GF-1042"],
+  );
+  assert.deepEqual(
+    searchDeliveries(SEARCHABLE, "COMERCIO").map((d) => d.delivery_id),
+    ["GF-1043"],
+  );
+  assert.deepEqual(
+    searchDeliveries(SEARCHABLE, "1041").map((d) => d.delivery_id),
+    ["GF-1041"],
+  );
+});
+
+test("busca com vários termos exige todos e preserva a ordem da rota", () => {
+  assert.deepEqual(
+    searchDeliveries(SEARCHABLE, "rua centro").map((d) => d.delivery_id),
+    ["GF-1041", "GF-1043"],
+  );
+  assert.deepEqual(searchDeliveries(SEARCHABLE, "maria central"), []);
+  assert.equal(matchesDeliverySearch(SEARCHABLE[0], "  "), true);
+});
+
+test("busca vazia devolve cópia da rota; busca sem resultado devolve vazio", () => {
+  const all = searchDeliveries(SEARCHABLE, "   ");
+  assert.deepEqual(all.map((d) => d.delivery_id), SEARCHABLE.map((d) => d.delivery_id));
+  assert.notEqual(all, SEARCHABLE);
+  assert.deepEqual(searchDeliveries(SEARCHABLE, "inexistente"), []);
 });

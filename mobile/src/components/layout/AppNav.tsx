@@ -1,7 +1,7 @@
 /**
  * AppNav — decide a navegação pelo espaço disponível, não pelo aparelho.
  *
- * < 600 dp  → barra inferior de vidro (polegar, uma mão);
+ * < 600 dp  → barra inferior sólida (polegar, uma mão);
  * ≥ 600 dp  → sidebar lateral (rail + expansão), aproveitando a tela grande.
  *
  * O componente é burro de propósito: recebe o estado atual e um callback. Quem

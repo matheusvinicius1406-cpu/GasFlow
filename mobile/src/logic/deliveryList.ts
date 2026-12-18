@@ -176,6 +176,44 @@ export const DELIVERY_FILTER_ORDER: readonly DeliveryFilter[] = [
 ];
 
 /**
+ * Busca local na rota (cliente, endereço ou número do pedido).
+ *
+ * Regras: sem diferenciar maiúsculas/minúsculas ou acentos; todos os termos
+ * digitados precisam aparecer em algum dos campos; a ordem original da rota é
+ * preservada; consulta vazia devolve uma cópia da lista.
+ */
+export interface SearchableDelivery extends ClassifiableDelivery {
+  customer_name?: string | null;
+  address?: string | null;
+}
+
+export function normalizeSearchText(value: unknown): string {
+  return String(value ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+export function matchesDeliverySearch(delivery: SearchableDelivery, query: string): boolean {
+  const tokens = normalizeSearchText(query).split(" ").filter(Boolean);
+  if (tokens.length === 0) return true;
+  const haystack = normalizeSearchText(
+    [delivery.delivery_id, delivery.customer_name, delivery.address].filter(Boolean).join(" "),
+  );
+  return tokens.every((token) => haystack.includes(token));
+}
+
+export function searchDeliveries<T extends SearchableDelivery>(
+  deliveries: readonly T[],
+  query: string,
+): T[] {
+  if (normalizeSearchText(query).length === 0) return [...deliveries];
+  return deliveries.filter((delivery) => matchesDeliverySearch(delivery, query));
+}
+
+/**
  * Mantém o filtro selecionado coerente com a lista: se o filtro escolhido ficou
  * vazio, a tela não deve mostrar "nada aqui" como se a rota estivesse vazia —
  * o chamador troca para "all" quando `all > 0` e o filtro zerou.

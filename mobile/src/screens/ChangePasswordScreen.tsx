@@ -15,7 +15,7 @@ import Glyph from "../components/ui/Glyph";
 import Input from "../components/ui/Input";
 import Logo from "../components/ui/Logo";
 import Screen from "../components/ui/Screen";
-import { colors, glass, radius, spacing, typography } from "../theme";
+import { colors, fonts, radius, spacing, typography } from "../theme";
 
 interface Props {
   username?: string | null;
@@ -156,14 +156,15 @@ const styles = StyleSheet.create({
     width: 68,
     height: 68,
     borderRadius: radius.xl,
-    backgroundColor: glass.surface,
+    backgroundColor: colors.surfaceCard,
     borderWidth: 1,
-    borderColor: "rgba(255, 107, 0, 0.3)",
+    borderColor: colors.brandBorder,
     alignItems: "center",
     justifyContent: "center",
     marginBottom: spacing.md,
   },
   title: {
+    fontFamily: fonts.display,
     color: colors.foreground,
     fontSize: typography.h1,
     fontWeight: "800",
@@ -179,10 +180,10 @@ const styles = StyleSheet.create({
   },
   card: { padding: spacing.xl },
   rules: {
-    backgroundColor: glass.surfaceSoft,
+    backgroundColor: colors.surfaceInset,
     borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: glass.border,
+    borderColor: colors.border,
     padding: spacing.md,
     marginBottom: spacing.lg,
     gap: spacing.sm,
@@ -192,7 +193,7 @@ const styles = StyleSheet.create({
     width: 18,
     height: 18,
     borderRadius: 9,
-    backgroundColor: "rgba(255,255,255,0.06)",
+    backgroundColor: colors.surfaceInset,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -207,7 +208,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.dangerSoft,
     borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: "rgba(248, 113, 113, 0.35)",
+    borderColor: colors.dangerBorder,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm + 2,
     marginBottom: spacing.lg,

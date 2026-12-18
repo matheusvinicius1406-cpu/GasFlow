@@ -1,5 +1,5 @@
 /**
- * Input — campo do design system, em vidro.
+ * Input — campo do design system.
  *
  * Mantém o contrato anterior (label/error/hint/secureTextEntry + props do
  * TextInput) e o botão de mostrar/ocultar senha. A borda acende no foco com a
@@ -17,7 +17,7 @@ import {
   type TextInputProps,
 } from "react-native";
 
-import { colors, glass, radius, spacing, typography } from "../../theme";
+import { colors, fonts, radius, spacing, typography } from "../../theme";
 
 interface Props extends Omit<TextInputProps, "style"> {
   label?: string;
@@ -25,15 +25,29 @@ interface Props extends Omit<TextInputProps, "style"> {
   hint?: string;
   /** Ícone/glifo opcional à esquerda (componente já montado). */
   leading?: React.ReactNode;
+  /** Permite ao formulário focar o próximo campo (teclado "next"). */
+  inputRef?: React.Ref<TextInput>;
 }
 
-export default function Input({ label, error, hint, secureTextEntry, leading, ...rest }: Props) {
+export default function Input({
+  label,
+  error,
+  hint,
+  secureTextEntry,
+  leading,
+  inputRef,
+  ...rest
+}: Props) {
   const [focused, setFocused] = useState(false);
   const [hidden, setHidden] = useState(true);
 
   return (
     <View style={styles.wrap}>
-      {label ? <Text style={styles.label}>{label}</Text> : null}
+      {label ? (
+        <Text style={styles.label} allowFontScaling maxFontSizeMultiplier={1.25}>
+          {label}
+        </Text>
+      ) : null}
       <View
         style={[
           styles.field,
@@ -44,6 +58,7 @@ export default function Input({ label, error, hint, secureTextEntry, leading, ..
         {leading ? <View style={styles.leading}>{leading}</View> : null}
         <TextInput
           {...rest}
+          ref={inputRef}
           secureTextEntry={secureTextEntry && hidden}
           onFocus={(e) => {
             setFocused(true);
@@ -53,16 +68,19 @@ export default function Input({ label, error, hint, secureTextEntry, leading, ..
             setFocused(false);
             rest.onBlur?.(e);
           }}
-          placeholderTextColor="rgba(162, 171, 187, 0.75)"
+          accessibilityLabel={rest.accessibilityLabel ?? label}
+          placeholderTextColor={colors.faint}
           style={styles.input}
           allowFontScaling
+          maxFontSizeMultiplier={1.25}
         />
         {secureTextEntry ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={hidden ? "Mostrar senha" : "Ocultar senha"}
+            accessibilityState={{ selected: !hidden }}
             onPress={() => setHidden((v) => !v)}
-            hitSlop={10}
+            hitSlop={8}
             style={styles.toggle}
           >
             <Text style={styles.toggleText}>{hidden ? "Mostrar" : "Ocultar"}</Text>
@@ -82,42 +100,49 @@ export default function Input({ label, error, hint, secureTextEntry, leading, ..
 const styles = StyleSheet.create({
   wrap: { marginBottom: spacing.lg },
   label: {
-    color: colors.mutedForeground,
-    fontSize: typography.micro,
-    fontWeight: "800",
-    letterSpacing: 0.9,
-    textTransform: "uppercase",
-    marginBottom: spacing.xs + 2,
+    color: colors.foreground,
+    fontFamily: fonts.text,
+    fontSize: typography.label,
+    fontWeight: "600",
+    marginBottom: spacing.sm,
   },
   field: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "rgba(255, 255, 255, 0.045)",
+    backgroundColor: colors.surfaceInset,
     borderWidth: 1,
-    borderColor: glass.border,
-    borderRadius: radius.md,
+    borderColor: colors.border,
+    borderRadius: radius.control,
     minHeight: 52,
-    paddingHorizontal: spacing.lg,
+    paddingHorizontal: spacing.md,
   },
   fieldFocused: {
-    borderColor: "rgba(255, 107, 0, 0.55)",
-    backgroundColor: "rgba(255, 107, 0, 0.05)",
+    borderColor: colors.brand,
+    backgroundColor: colors.surfaceCard,
   },
-  fieldError: { borderColor: "rgba(248, 113, 113, 0.6)" },
+  fieldError: { borderColor: colors.danger },
   leading: { marginRight: spacing.sm },
   input: {
     flex: 1,
     color: colors.foreground,
+    fontFamily: fonts.text,
     fontSize: typography.body,
     paddingVertical: spacing.md,
+    minHeight: 48,
   },
-  toggle: { paddingLeft: spacing.md, minHeight: 44, justifyContent: "center" },
+  toggle: {
+    paddingLeft: spacing.md,
+    minHeight: 44,
+    minWidth: 44,
+    justifyContent: "center",
+    alignItems: "flex-end",
+  },
   toggleText: { color: colors.brand, fontSize: typography.label, fontWeight: "700" },
-  error: { color: colors.danger, fontSize: typography.label, marginTop: spacing.xs + 2 },
+  error: { color: colors.danger, fontSize: typography.label, marginTop: spacing.sm, lineHeight: 18 },
   hint: {
     color: colors.mutedForeground,
     fontSize: typography.caption,
-    marginTop: spacing.xs + 2,
-    lineHeight: 16,
+    marginTop: spacing.sm,
+    lineHeight: 17,
   },
 });

@@ -1,22 +1,24 @@
 /**
- * Button — botão do design system (Liquid Glass).
+ * Button — botão do design system.
  *
  * Variantes:
- *   primary  · laranja GasFlow com brilho suave (ação principal, uma por tela);
+ *   primary  · laranja GasFlow, texto escuro (ação principal, uma por tela);
  *   success  · confirmação de entrega;
- *   glass    · superfície translúcida (ação secundária “de vidro”);
+ *   glass    · superfície elevada (ação secundária de destaque);
  *   secondary· contorno discreto (ações neutras lado a lado);
  *   ghost    · sem fundo (terciária/links);
  *   danger   · reportar problema.
  *
- * Acessibilidade: área de toque mínima de 48 dp, `loading` bloqueia toque
- * duplicado, `accessibilityState.busy` anunciado e rótulo explícito.
+ * Acessibilidade: área de toque mínima de 44–52 dp, `loading` bloqueia toque
+ * duplicado, `accessibilityState.busy` anunciado, rótulo explícito e ícone
+ * opcional da mesma família (`Glyph`).
  */
 
 import React from "react";
 import { ActivityIndicator, StyleSheet, Text, type StyleProp, type ViewStyle } from "react-native";
 
-import { colors, fonts, glass, layout, radius, shadows, spacing, typography } from "../../theme";
+import { colors, fonts, layout, radius, spacing, typography } from "../../theme";
+import Glyph, { type GlyphName } from "./Glyph";
 import PressableScale from "./PressableScale";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "success" | "glass";
@@ -33,49 +35,40 @@ interface Props {
   style?: StyleProp<ViewStyle>;
   /** Compacto (linhas de card) sem perder a área de toque. */
   size?: "md" | "sm";
+  /** Ícone da família Glyph, exibido antes do rótulo. */
+  icon?: GlyphName;
 }
 
-const TONE: Record<
-  ButtonVariant,
-  { fg: string; bg: string; pressed: string; border: string; glow?: string }
-> = {
+const TONE: Record<ButtonVariant, { fg: string; bg: string; border: string }> = {
   primary: {
-    fg: "#140A00",
+    fg: colors.background,
     bg: colors.brand,
-    pressed: colors.brandHover,
-    border: "rgba(255, 255, 255, 0.18)",
-    glow: colors.brandGlow,
+    border: colors.brand,
   },
   success: {
-    fg: "#04160e",
+    fg: colors.background,
     bg: colors.success,
-    pressed: "#2bbd88",
-    border: "rgba(255, 255, 255, 0.18)",
-    glow: "rgba(52, 211, 153, 0.30)",
+    border: colors.success,
   },
   glass: {
     fg: colors.foreground,
-    bg: glass.surfaceStrong,
-    pressed: "rgba(255, 255, 255, 0.14)",
-    border: glass.borderStrong,
+    bg: colors.surfaceCardStrong,
+    border: colors.borderStrong,
   },
   secondary: {
     fg: colors.foreground,
     bg: "transparent",
-    pressed: "rgba(255, 255, 255, 0.06)",
-    border: glass.border,
+    border: colors.borderStrong,
   },
   ghost: {
     fg: colors.mutedForeground,
     bg: "transparent",
-    pressed: "rgba(255, 255, 255, 0.05)",
     border: "transparent",
   },
   danger: {
     fg: colors.danger,
     bg: colors.dangerSoft,
-    pressed: "rgba(248, 113, 113, 0.24)",
-    border: "rgba(248, 113, 113, 0.34)",
+    border: colors.dangerBorder,
   },
 };
 
@@ -90,6 +83,7 @@ export default function Button({
   accessibilityLabel,
   style,
   size = "md",
+  icon,
 }: Props) {
   const tone = TONE[variant];
   const inactive = disabled || loading;
@@ -106,7 +100,6 @@ export default function Button({
       style={[
         styles.base,
         size === "sm" && styles.baseSm,
-        tone.glow ? shadows.card : null,
         {
           backgroundColor: tone.bg,
           borderColor: tone.border,
@@ -119,13 +112,17 @@ export default function Button({
       {loading ? (
         <ActivityIndicator size="small" color={tone.fg} />
       ) : (
-        <Text
-          style={[styles.label, size === "sm" && styles.labelSm, { color: tone.fg }]}
-          numberOfLines={1}
-          allowFontScaling
-        >
-          {title}
-        </Text>
+        <>
+          {icon ? <Glyph name={icon} size={size === "sm" ? 17 : 19} color={tone.fg} /> : null}
+          <Text
+            style={[styles.label, size === "sm" && styles.labelSm, { color: tone.fg }]}
+            numberOfLines={2}
+            allowFontScaling
+            maxFontSizeMultiplier={1.25}
+          >
+            {title}
+          </Text>
+        </>
       )}
     </PressableScale>
   );
@@ -141,21 +138,24 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     flexDirection: "row",
+    gap: spacing.sm,
   },
   baseSm: {
-    minHeight: layout.hitTarget,
+    minHeight: layout.minTouchTarget,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
-    borderRadius: radius.md,
+    borderRadius: radius.control,
   },
   fullWidth: { alignSelf: "stretch" },
   hug: { alignSelf: "flex-start" },
-  inactive: { opacity: 0.5 },
+  inactive: { opacity: 0.48 },
   label: {
     fontFamily: fonts.display,
     fontSize: typography.body,
     fontWeight: "700",
-    letterSpacing: 0.1,
+    letterSpacing: 0,
+    textAlign: "center",
+    flexShrink: 1,
   },
   labelSm: { fontFamily: fonts.display, fontSize: typography.bodySm, fontWeight: "700" },
 });

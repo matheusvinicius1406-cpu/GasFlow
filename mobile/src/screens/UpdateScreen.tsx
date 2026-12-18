@@ -20,7 +20,7 @@ import {
 } from "react-native";
 
 import Logo from "../components/ui/Logo";
-import { colors, radius, shadows, spacing, typography } from "../theme";
+import { colors, fonts, radius, shadows, spacing, typography } from "../theme";
 import { formatBytes } from "../logic/updateManifest.ts";
 import { useAppUpdate } from "../updater/useAppUpdate";
 
@@ -51,12 +51,14 @@ export default function UpdateScreen() {
       statusBarTranslucent
     >
       <View style={styles.overlay}>
-        <View style={styles.card}>
+        <View style={styles.card} accessibilityViewIsModal>
           <View style={styles.header}>
             <View style={styles.updateIcon}>
               <Logo size={34} />
             </View>
-            <Text style={styles.title}>Atualização disponível</Text>
+            <Text style={styles.title} accessibilityRole="header">
+              Atualização disponível
+            </Text>
             <Text style={styles.version}>
               v{state.currentVersion} → v{manifest.version_name}
             </Text>
@@ -108,10 +110,19 @@ export default function UpdateScreen() {
 
           {state.phase === "downloading" ? (
             <View style={styles.progressBlock}>
-              <View style={styles.progressTrack}>
+              <View
+                style={styles.progressTrack}
+                accessibilityRole="progressbar"
+                accessibilityLabel="Progresso do download da atualização"
+                accessibilityValue={
+                  percent !== null
+                    ? { min: 0, max: 100, now: percent, text: `${percent}%` }
+                    : undefined
+                }
+              >
                 <View style={[styles.progressFill, { width }]} />
               </View>
-              <Text style={styles.progressText}>
+              <Text style={styles.progressText} accessibilityLiveRegion="polite">
                 {percent !== null
                   ? `Baixando… ${percent}%`
                   : `Baixando… ${formatBytes(state.bytesWritten)}`}
@@ -232,7 +243,7 @@ const styles = StyleSheet.create({
   card: {
     width: "100%",
     maxWidth: 440,
-    backgroundColor: "rgba(16, 19, 27, 0.97)",
+    backgroundColor: colors.surfaceCard,
     borderWidth: 1,
     borderColor: colors.borderStrong,
     borderRadius: radius.xxl,
@@ -252,6 +263,7 @@ const styles = StyleSheet.create({
     marginBottom: spacing.md,
   },
   title: {
+    fontFamily: fonts.display,
     fontSize: typography.h2,
     fontWeight: "800",
     color: colors.foreground,
@@ -267,7 +279,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.warningSoft,
     borderRadius: radius.full,
     borderWidth: 1,
-    borderColor: colors.warning,
+    borderColor: colors.warningBorder,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs,
     marginBottom: spacing.lg,
@@ -276,7 +288,7 @@ const styles = StyleSheet.create({
   requiredText: { fontSize: typography.caption, fontWeight: "700", color: colors.warning },
   changelogContainer: {
     width: "100%",
-    backgroundColor: colors.backgroundSecondary,
+    backgroundColor: colors.surfaceInset,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.lg,
@@ -316,8 +328,8 @@ const styles = StyleSheet.create({
   secondaryButton: {
     borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: "rgba(255, 255, 255, 0.04)",
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.surfaceCardStrong,
     paddingVertical: spacing.md,
     alignItems: "center",
     justifyContent: "center",

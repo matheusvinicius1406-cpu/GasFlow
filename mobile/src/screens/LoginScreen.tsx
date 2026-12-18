@@ -1,20 +1,26 @@
 /**
- * LoginScreen — Área do Entregador (Liquid Glass).
+ * LoginScreen — Área do Entregador.
+ *
+ * Identidade preservada: marca GasFlow, selo DRIVER PRO, formulário em card,
+ * estado real de conexão com o Home Server e acesso opcional por QR Code.
  *
  * Regras de produto:
  *  - NÃO existe campo de servidor: o app resolve o Home Server sozinho.
  *  - O estado da conexão é real (vem do probe), nunca presumido.
  *  - Falha de conexão tem recuperação explícita ("Tentar novamente").
  *  - Autenticação é a mesma de sempre: `doLogin` → /auth/login.
+ *  - O botão só bloqueia durante o envio; campos vazios mostram a validação
+ *    ao toque em "Entrar" (nunca um botão desabilitado sem explicação).
  */
 
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -36,7 +42,7 @@ import {
   validateLoginForm,
   type LoginFormErrors,
 } from "../logic/loginValidation.ts";
-import { colors, glass, radius, spacing, typography } from "../theme";
+import { colors, fonts, radius, spacing, typography } from "../theme";
 
 interface Props {
   onLogin: (tokens: { access_token: string; refresh_token: string; driver_id: string }) => void;
@@ -73,6 +79,7 @@ export default function LoginScreen({
 }: Props) {
   const insets = useSafeAreaInsets();
   const responsive = useResponsive();
+  const passwordRef = useRef<TextInput>(null);
 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -121,9 +128,6 @@ export default function LoginScreen({
     }
   };
 
-  const disabled =
-    loading || username.trim().length === 0 || password.length === 0;
-
   const cardWidth = responsive.isTablet ? 460 : undefined;
 
   return (
@@ -131,10 +135,6 @@ export default function LoginScreen({
       style={styles.screen}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      <View pointerEvents="none" style={[styles.glow, styles.glowTop]} />
-      <View pointerEvents="none" style={[styles.glow, styles.glowBottom]} />
-      <View pointerEvents="none" style={styles.gridLine} />
-
       <ScrollView
         contentContainerStyle={[
           styles.scroll,
@@ -150,7 +150,7 @@ export default function LoginScreen({
         <View style={[styles.column, cardWidth ? { maxWidth: cardWidth } : null]}>
           <View style={styles.brand}>
             <View style={styles.brandBadge}>
-              <Logo size={46} />
+              <Logo size={44} />
             </View>
             <Text style={styles.wordmark} allowFontScaling maxFontSizeMultiplier={1.2}>
               GasFlow
@@ -196,8 +196,10 @@ export default function LoginScreen({
                 textContentType="username"
                 returnKeyType="next"
                 value={username}
+                onSubmitEditing={() => passwordRef.current?.focus()}
                 onChangeText={(value) => {
                   setUsername(value);
+                  if (error) setError(null);
                   if (attempted) setFieldErrors((prev) => ({ ...prev, username: undefined }));
                 }}
                 error={fieldErrors.username}
@@ -213,27 +215,30 @@ export default function LoginScreen({
                 autoComplete="password"
                 textContentType="password"
                 returnKeyType="go"
+                inputRef={passwordRef}
                 value={password}
                 onChangeText={(value) => {
                   setPassword(value);
+                  if (error) setError(null);
                   if (attempted) setFieldErrors((prev) => ({ ...prev, password: undefined }));
                 }}
                 onSubmitEditing={() => void submit()}
                 error={fieldErrors.password}
+                leading={<Glyph name="lock" size={17} color={colors.mutedForeground} />}
               />
 
               {error ? (
                 <View style={styles.errorBox} accessibilityRole="alert" accessibilityLiveRegion="polite">
-                  <Glyph name="alert" size={15} color={colors.danger} />
+                  <Glyph name="alert" size={16} color={colors.danger} />
                   <Text style={styles.errorText}>{error}</Text>
                 </View>
               ) : null}
 
               <Button
-                title={loading ? "Entrando…" : "Entrar"}
+                title="Entrar"
                 onPress={() => void submit()}
                 loading={loading}
-                disabled={disabled}
+                disabled={loading}
                 accessibilityLabel="Entrar na Área do Entregador"
                 testID="login-submit"
               />
@@ -243,6 +248,7 @@ export default function LoginScreen({
                   <Button
                     title="Vincular este aparelho com QR Code"
                     variant="ghost"
+                    size="sm"
                     onPress={() => setPairingOpen(true)}
                     disabled={loading}
                     accessibilityLabel="Vincular este aparelho com QR Code"
@@ -266,52 +272,35 @@ export default function LoginScreen({
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
-  glow: { position: "absolute", borderRadius: 999 },
-  glowTop: {
-    top: -140,
-    left: -90,
-    width: 300,
-    height: 300,
-    backgroundColor: "rgba(255, 107, 0, 0.12)",
-  },
-  glowBottom: {
-    bottom: -160,
-    right: -110,
-    width: 340,
-    height: 340,
-    backgroundColor: "rgba(96, 165, 250, 0.07)",
-  },
-  gridLine: {
-    position: "absolute",
-    top: 0,
-    bottom: 0,
-    left: "50%",
-    width: StyleSheet.hairlineWidth,
-    backgroundColor: "rgba(255,255,255,0.03)",
-  },
   scroll: { flexGrow: 1, justifyContent: "center", alignItems: "center" },
   column: { width: "100%", maxWidth: 460, alignSelf: "center" },
   brand: { alignItems: "center", marginBottom: spacing.xl },
   brandBadge: {
-    width: 82,
-    height: 82,
-    borderRadius: radius.xxl,
-    backgroundColor: glass.surface,
+    width: 72,
+    height: 72,
+    borderRadius: radius.xl,
+    backgroundColor: colors.surfaceCard,
     borderWidth: 1,
-    borderColor: "rgba(255, 107, 0, 0.35)",
+    borderColor: colors.brandBorder,
     alignItems: "center",
     justifyContent: "center",
     marginBottom: spacing.md,
   },
   wordmark: {
+    fontFamily: fonts.display,
     color: colors.foreground,
-    fontSize: typography.display,
+    fontSize: 30,
     fontWeight: "800",
     letterSpacing: -0.8,
   },
   proRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: spacing.xs },
-  proLine: { width: 22, height: StyleSheet.hairlineWidth, backgroundColor: "rgba(255, 107, 0,0.6)" },
-  proText: { color: colors.brand, fontSize: typography.micro, fontWeight: "800", letterSpacing: 2.4 },
+  proLine: { width: 22, height: StyleSheet.hairlineWidth, backgroundColor: colors.brandBorder },
+  proText: {
+    color: colors.brand,
+    fontSize: typography.micro,
+    fontWeight: "800",
+    letterSpacing: 2.2,
+  },
   tagline: {
     color: colors.mutedForeground,
     fontSize: typography.bodySm,
@@ -323,8 +312,13 @@ const styles = StyleSheet.create({
   connectionRow: { marginTop: spacing.md, alignItems: "center" },
   card: { padding: spacing.xl },
   cardHeader: { marginBottom: spacing.lg },
-  cardTitle: { color: colors.foreground, fontSize: typography.h2, fontWeight: "800" },
-  cardSubtitle: { color: colors.mutedForeground, fontSize: typography.caption, marginTop: 2 },
+  cardTitle: {
+    fontFamily: fonts.display,
+    color: colors.foreground,
+    fontSize: typography.h2,
+    fontWeight: "800",
+  },
+  cardSubtitle: { color: colors.mutedForeground, fontSize: typography.label, marginTop: 3 },
   errorBox: {
     flexDirection: "row",
     alignItems: "flex-start",
@@ -332,19 +326,20 @@ const styles = StyleSheet.create({
     backgroundColor: colors.dangerSoft,
     borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: "rgba(248, 113, 113, 0.35)",
+    borderColor: colors.dangerBorder,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm + 2,
     marginBottom: spacing.lg,
   },
   errorText: { flex: 1, color: colors.danger, fontSize: typography.label, lineHeight: 18 },
-  secondaryAction: { marginTop: spacing.sm },
-  footer: { alignItems: "center", marginTop: spacing.xxl, gap: 2 },
-  footerText: { color: colors.mutedForeground, fontSize: typography.caption, letterSpacing: 0.3 },
+  secondaryAction: { marginTop: spacing.sm, alignItems: "center" },
+  footer: { alignItems: "center", marginTop: spacing.xxl, gap: 3 },
+  footerText: { color: colors.mutedForeground, fontSize: typography.caption },
   footerHint: {
-    color: "rgba(162,171,187,0.6)",
+    color: colors.faint,
     fontSize: typography.micro,
     textAlign: "center",
     paddingHorizontal: spacing.lg,
+    lineHeight: 16,
   },
 });

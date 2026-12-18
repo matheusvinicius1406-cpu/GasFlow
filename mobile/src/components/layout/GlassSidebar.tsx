@@ -6,7 +6,7 @@
  *   (as telas já reservam `layout.sidebarRail` de padding);
  * - expandida (252 dp): logo, nome do entregador, rótulos, conexão, GPS, saída.
  *
- * A expansão é um overlay de vidro com sombra — não causa reflow no conteúdo,
+ * A expansão é um overlay de superfície sólida — não causa reflow no conteúdo,
  * o que evita "pulos" ao alternar em tablet.
  */
 
@@ -16,7 +16,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { availabilityLabel, type DriverAvailability } from "../../logic/availability";
 import type { LocationState } from "../../logic/location/provider";
-import { colors, glass, layout, radius, shadows, spacing, typography } from "../../theme";
+import { colors, fonts, layout, radius, spacing, typography } from "../../theme";
 import Button from "../ui/Button";
 import ConnectionIndicator, { type ConnectionMode } from "../ui/ConnectionIndicator";
 import Glyph, { type GlyphName } from "../ui/Glyph";
@@ -85,6 +85,7 @@ export default function GlassSidebar({
               key={item.key}
               onPress={() => onNavigate(item.key)}
               accessibilityLabel={item.accessibility}
+              accessibilityRole="tab"
               accessibilityState={{ selected }}
               testID={`sidebar-${item.key}`}
               style={[styles.item, selected && styles.itemActive]}
@@ -139,11 +140,10 @@ const styles = StyleSheet.create({
   rail: {
     width: layout.sidebarRail,
     borderRightWidth: 1,
-    borderRightColor: glass.border,
-    backgroundColor: "rgba(10, 12, 18, 0.94)",
+    borderRightColor: colors.border,
+    backgroundColor: colors.surfaceCard,
     paddingHorizontal: spacing.sm,
     alignItems: "center",
-    ...shadows.floating,
   },
   railExpanded: { width: layout.sidebarExpanded, alignItems: "stretch", paddingHorizontal: spacing.md },
   brandRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginBottom: spacing.xl },
@@ -152,13 +152,13 @@ const styles = StyleSheet.create({
     height: 40,
     borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: "rgba(255, 107, 0, 0.35)",
+    borderColor: colors.brandBorder,
     backgroundColor: colors.brandSoft,
     alignItems: "center",
     justifyContent: "center",
   },
   brandText: { flex: 1 },
-  brandName: { color: colors.foreground, fontSize: typography.body, fontWeight: "800" },
+  brandName: { fontFamily: fonts.display, color: colors.foreground, fontSize: typography.body, fontWeight: "800" },
   brandRole: { color: colors.brand, fontSize: typography.micro, fontWeight: "700", letterSpacing: 1 },
   items: { gap: spacing.xs, width: "100%" },
   item: {
@@ -167,22 +167,29 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     paddingHorizontal: spacing.sm,
   },
-  itemActive: { backgroundColor: "rgba(255, 107, 0, 0.14)" },
+  itemActive: { backgroundColor: colors.brandSoft },
   itemRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
-  itemLabel: { color: colors.mutedForeground, fontSize: typography.bodySm, fontWeight: "600", flexShrink: 1 },
+  itemLabel: { fontFamily: fonts.text, color: colors.mutedForeground, fontSize: typography.bodySm, fontWeight: "600", flexShrink: 1 },
   itemLabelActive: { color: colors.foreground, fontWeight: "700" },
   spacer: { flex: 1 },
   statusBlock: { gap: spacing.sm, marginBottom: spacing.md },
   availability: { color: colors.foreground, fontSize: typography.caption, fontWeight: "700" },
   driver: { color: colors.mutedForeground, fontSize: typography.caption },
-  toggle: { alignSelf: "center", marginTop: spacing.sm },
+  toggle: {
+    alignSelf: "center",
+    marginTop: spacing.sm,
+    minWidth: layout.hitTarget,
+    minHeight: layout.hitTarget,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   toggleInner: {
     width: 40,
     height: 40,
     borderRadius: radius.full,
     borderWidth: 1,
-    borderColor: glass.border,
-    backgroundColor: glass.surfaceSoft,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
     alignItems: "center",
     justifyContent: "center",
     transform: [{ rotate: "180deg" }],

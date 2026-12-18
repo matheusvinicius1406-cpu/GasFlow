@@ -1,5 +1,5 @@
 /**
- * ProofScreen — captura e envio de comprovante (Liquid Glass).
+ * ProofScreen — captura e envio de comprovante.
  *
  * Honestidade do fluxo (inalterada):
  * - a foto vem do app de câmera do aparelho (ACTION_IMAGE_CAPTURE), sem
@@ -41,7 +41,7 @@ import {
   type ProofKind,
 } from "../logic/proofs";
 import { useResponsive } from "../hooks/useResponsive";
-import { colors, glass, radius, spacing, typography } from "../theme";
+import { colors, fonts, radius, spacing, typography } from "../theme";
 
 interface Props {
   deliveryId: string;
@@ -248,7 +248,13 @@ export default function ProofScreen({
 
         {photo ? (
           <View style={styles.previewBox}>
-            <Image source={{ uri: photo.uri }} style={styles.preview} resizeMode="cover" />
+            <Image
+              source={{ uri: photo.uri }}
+              style={styles.preview}
+              resizeMode="cover"
+              accessible
+              accessibilityLabel="Prévia da foto capturada para o comprovante"
+            />
             <Text style={styles.photoMeta}>
               {photo.width ?? "?"}×{photo.height ?? "?"} px ·{" "}
               {photo.sizeBytes ? `${Math.round(photo.sizeBytes / 1024)} KB` : "tamanho desconhecido"}
@@ -300,6 +306,9 @@ export default function ProofScreen({
           onLayout={measurePad}
           style={styles.pad}
           testID="proof-signature-pad"
+          accessible
+          accessibilityLabel="Área de assinatura do cliente"
+          accessibilityHint="Peça para o cliente assinar com o dedo. Depois toque em Enviar assinatura."
           {...responder.panHandlers}
         >
           {strokes.flatMap((stroke, strokeIndex) =>
@@ -313,7 +322,7 @@ export default function ProofScreen({
           )}
           {strokes.length === 0 ? (
             <View style={styles.padHintWrap}>
-              <Glyph name="pen" size={20} color="#9ca3af" />
+              <Glyph name="pen" size={20} color={colors.surfaceMuted} />
               <Text style={styles.padHint}>assine aqui</Text>
             </View>
           ) : null}
@@ -360,26 +369,31 @@ export default function ProofScreen({
 const styles = StyleSheet.create({
   header: { flexDirection: "row", gap: spacing.md, alignItems: "center", marginBottom: spacing.lg },
   titleBadge: {
-    width: 46,
-    height: 46,
+    width: 44,
+    height: 44,
     borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: "rgba(255, 107, 0, 0.32)",
+    borderColor: colors.brandBorder,
     backgroundColor: colors.brandSoft,
     alignItems: "center",
     justifyContent: "center",
   },
   headerText: { flex: 1 },
-  title: { color: colors.foreground, fontSize: typography.h2, fontWeight: "800", letterSpacing: -0.3 },
+  title: {
+    fontFamily: fonts.display,
+    color: colors.foreground,
+    fontSize: typography.h2,
+    fontWeight: "800",
+  },
   subtitle: { color: colors.mutedForeground, fontSize: typography.caption, marginTop: 2 },
   bannerWrap: { marginHorizontal: -spacing.lg, marginBottom: spacing.md },
   card: { padding: spacing.lg, marginBottom: spacing.md },
   cardHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   cardTitle: { color: colors.foreground, fontSize: typography.h3, fontWeight: "700" },
   counter: {
-    backgroundColor: glass.surfaceSoft,
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: glass.border,
+    borderColor: colors.border,
     borderRadius: radius.full,
     paddingHorizontal: spacing.sm + 2,
     paddingVertical: 2,
@@ -400,8 +414,8 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
     borderWidth: 1,
     borderStyle: "dashed",
-    borderColor: glass.border,
-    backgroundColor: glass.surfaceSoft,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceInset,
     alignItems: "center",
     justifyContent: "center",
     gap: spacing.sm,
@@ -419,11 +433,11 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.4)",
+    borderColor: colors.white,
   },
   padHintWrap: { alignItems: "center", gap: spacing.xs },
-  padHint: { color: "#9ca3af", fontSize: typography.bodySm },
-  dot: { position: "absolute", width: 4, height: 4, borderRadius: 2, backgroundColor: "#111111" },
+  padHint: { color: colors.surfaceMuted, fontSize: typography.bodySm },
+  dot: { position: "absolute", width: 4, height: 4, borderRadius: 2, backgroundColor: colors.background },
   uploadingRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginBottom: spacing.md },
   footer: {
     color: colors.mutedForeground,

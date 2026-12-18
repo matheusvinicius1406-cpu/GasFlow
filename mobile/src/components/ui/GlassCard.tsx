@@ -1,22 +1,21 @@
 /**
- * GlassCard — superfície translúcida do design system (Liquid Glass).
+ * GlassCard — superfície de card do design system.
  *
- * Composição do efeito, sem blur (que exige lib nativa):
- *   camada 1: fundo translúcido (o que dá a sensação de vidro sobre o fundo);
- *   camada 2: aresta superior iluminada (reflexo de 1 dp);
- *   camada 3: brilho lateral opcional (`accent`) para cards em destaque.
+ * O nome foi mantido por compatibilidade com as telas e testes existentes, mas
+ * o visual atual é uma superfície sólida e discreta: fundo `surfaceCard`,
+ * borda de 1 dp e, quando pedido, faixa lateral semântica. Sem brilho, sem
+ * vidro decorativo e sem sombra pesada.
  *
- * Contraste: o texto é sempre `colors.foreground` sobre grafite translúcido,
- * que mantém leitura mesmo sem os efeitos. Em aparelho sem GPU/efeito, use
- * `solid` — a interface continua consistente.
+ * `tone` comunica significado (marca, sucesso, atenção, perigo, informação);
+ * nunca é usado como decoração.
  */
 
 import React, { type ReactNode } from "react";
 import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 
-import { colors, glass, radius, shadows, spacing } from "../../theme";
+import { colors, radius, spacing } from "../../theme";
 
-export type GlassTone = "default" | "brand" | "success" | "danger" | "info" | "muted";
+export type GlassTone = "default" | "brand" | "success" | "danger" | "info" | "muted" | "warning";
 
 interface Props {
   children: ReactNode;
@@ -27,26 +26,29 @@ interface Props {
   strong?: boolean;
   /** Aresta colorida de destaque. */
   accent?: boolean;
-  /** Sem transparência (fallback de aparelho/uso sobre outro vidro). */
+  /** Compatibilidade: superfície sempre sólida neste design. */
   solid?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
 const TONE_BORDER: Record<GlassTone, string> = {
-  default: glass.border,
-  brand: "rgba(255, 107, 0, 0.30)",
-  success: "rgba(52, 211, 153, 0.26)",
-  danger: "rgba(248, 113, 113, 0.28)",
-  info: "rgba(96, 165, 250, 0.26)",
-  muted: "rgba(255, 255, 255, 0.06)",
+  default: colors.border,
+  brand: colors.brandBorder,
+  success: colors.successBorder,
+  danger: colors.dangerBorder,
+  info: colors.infoBorder,
+  warning: colors.warningBorder,
+  muted: colors.border,
 };
 
+/** Tinta mínima apenas no card de destaque; demais tons ficam limpos. */
 const TONE_TINT: Record<GlassTone, string | null> = {
   default: null,
-  brand: "rgba(255, 107, 0, 0.05)",
-  success: "rgba(52, 211, 153, 0.04)",
-  danger: "rgba(248, 113, 113, 0.04)",
-  info: "rgba(96, 165, 250, 0.04)",
+  brand: colors.brandSoft,
+  success: null,
+  danger: null,
+  info: null,
+  warning: null,
   muted: null,
 };
 
@@ -56,6 +58,7 @@ const TONE_ACCENT: Record<GlassTone, string> = {
   success: colors.success,
   danger: colors.danger,
   info: colors.info,
+  warning: colors.gold,
   muted: colors.mutedForeground,
 };
 
@@ -65,7 +68,6 @@ export default function GlassCard({
   tone = "default",
   strong = false,
   accent = false,
-  solid = false,
   style,
 }: Props) {
   const tint = TONE_TINT[tone];
@@ -75,14 +77,11 @@ export default function GlassCard({
       style={[
         styles.base,
         { borderColor: TONE_BORDER[tone] },
-        solid
-          ? { backgroundColor: glass.fallbackSurface }
-          : { backgroundColor: strong ? glass.surfaceStrong : glass.surface },
+        { backgroundColor: strong ? colors.surfaceCardStrong : colors.surfaceCard },
         padded && styles.padded,
         style,
       ]}
     >
-      <View pointerEvents="none" style={styles.highlight} />
       {tint ? <View pointerEvents="none" style={[styles.tint, { backgroundColor: tint }]} /> : null}
       {accent ? (
         <View pointerEvents="none" style={[styles.accent, { backgroundColor: TONE_ACCENT[tone] }]} />
@@ -97,17 +96,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: radius.xl,
     overflow: "hidden",
-    ...shadows.card,
   },
   padded: { padding: spacing.lg },
-  highlight: {
-    position: "absolute",
-    top: 0,
-    left: spacing.lg,
-    right: spacing.lg,
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: glass.highlight,
-  },
   tint: { ...StyleSheet.absoluteFillObject },
   accent: {
     position: "absolute",

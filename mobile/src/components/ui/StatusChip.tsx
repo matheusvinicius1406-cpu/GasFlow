@@ -1,8 +1,8 @@
 /**
- * StatusChip — status da entrega como "selo" de vidro colorido.
+ * StatusChip — status da entrega como selo discreto.
  *
- * O status é indicado por cor E por texto (não depende só de cor — acessível a
- * daltonismo e a leitores de tela).
+ * O status é indicado por cor, texto e ponto (não depende só de cor — acessível
+ * a daltonismo e a leitores de tela).
  */
 
 import React from "react";
@@ -22,12 +22,16 @@ export default function StatusChip({ status, dot = true, small = false }: Props)
   const theme = statusTheme[status] ?? {
     label: status,
     fg: colors.mutedForeground,
-    bg: "rgba(255, 255, 255, 0.06)",
+    bg: colors.surface,
   };
 
   return (
     <View
-      style={[styles.chip, small && styles.chipSmall, { backgroundColor: theme.bg }]}
+      style={[
+        styles.chip,
+        small && styles.chipSmall,
+        { backgroundColor: theme.bg, borderColor: `${theme.fg}40` },
+      ]}
       accessible
       accessibilityLabel={`Status: ${theme.label}`}
     >
@@ -53,10 +57,9 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     gap: 6,
     borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.07)",
   },
   chipSmall: { paddingHorizontal: spacing.sm + 2, paddingVertical: 3 },
   dot: { width: 6, height: 6, borderRadius: 3 },
-  label: { fontSize: typography.caption, fontWeight: "700", letterSpacing: 0.2 },
+  label: { fontSize: typography.caption, fontWeight: "700", letterSpacing: 0 },
   labelSmall: { fontSize: typography.micro },
 });

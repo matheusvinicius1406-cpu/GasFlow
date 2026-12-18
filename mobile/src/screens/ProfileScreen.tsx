@@ -30,7 +30,7 @@ import {
   type DriverAvailability,
 } from "../logic/availability";
 import type { LocationState } from "../logic/location/provider";
-import { colors, glass, radius, spacing, typography } from "../theme";
+import { colors, fonts, radius, spacing, typography } from "../theme";
 
 interface Props {
   driverName?: string | null;
@@ -81,10 +81,16 @@ function Row({
   label: string;
   value: string;
   glyph?: React.ComponentProps<typeof Glyph>["name"];
-  tone?: "default" | "danger" | "success";
+  tone?: "default" | "danger" | "warning" | "success";
 }) {
   const color =
-    tone === "danger" ? colors.danger : tone === "success" ? colors.success : colors.foreground;
+    tone === "danger"
+      ? colors.danger
+      : tone === "warning"
+        ? colors.gold
+        : tone === "success"
+          ? colors.success
+          : colors.foreground;
   return (
     <View style={styles.row}>
       <View style={styles.rowLabelWrap}>
@@ -209,7 +215,7 @@ export default function ProfileScreen({
           label="Fila offline"
           value={pendingQueue > 0 ? `${pendingQueue} ação(ões) aguardando envio` : "Tudo sincronizado"}
           glyph="route"
-          tone={pendingQueue > 0 ? "danger" : "success"}
+          tone={pendingQueue > 0 ? "warning" : "success"}
         />
       </GlassCard>
 
@@ -271,23 +277,28 @@ const styles = StyleSheet.create({
   hero: { padding: spacing.lg, marginBottom: spacing.lg },
   heroRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, marginBottom: spacing.md },
   avatar: {
-    width: 58,
-    height: 58,
-    borderRadius: radius.full,
+    width: 56,
+    height: 56,
+    borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: "rgba(255, 107, 0, 0.4)",
-    backgroundColor: colors.brandSoft,
+    borderColor: colors.brand,
+    backgroundColor: colors.brand,
     alignItems: "center",
     justifyContent: "center",
   },
-  avatarText: { color: colors.brand, fontSize: typography.h3, fontWeight: "800" },
+  avatarText: {
+    fontFamily: fonts.display,
+    color: colors.background,
+    fontSize: typography.h3,
+    fontWeight: "800",
+  },
   heroText: { flex: 1, gap: spacing.xs },
-  name: { color: colors.foreground, fontSize: typography.h2, fontWeight: "800" },
+  name: { fontFamily: fonts.display, color: colors.foreground, fontSize: typography.h2, fontWeight: "800" },
   badgeRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs + 2 },
   idBadge: {
-    backgroundColor: glass.surfaceSoft,
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: glass.border,
+    borderColor: colors.border,
     borderRadius: radius.full,
     paddingHorizontal: spacing.sm + 2,
     paddingVertical: 2,
@@ -302,18 +313,19 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderWidth: 1,
   },
-  availOnline: { backgroundColor: colors.successSoft, borderColor: "rgba(52,211,153,0.35)" },
-  availPaused: { backgroundColor: colors.warningSoft, borderColor: "rgba(251,191,36,0.35)" },
+  availOnline: { backgroundColor: colors.successSoft, borderColor: colors.successBorder },
+  availPaused: { backgroundColor: colors.warningSoft, borderColor: colors.warningBorder },
   availDot: { width: 6, height: 6, borderRadius: 3 },
   dotOnline: { backgroundColor: colors.success },
   dotPaused: { backgroundColor: colors.warning },
   availText: { color: colors.foreground, fontSize: typography.micro, fontWeight: "700" },
   sectionTitle: {
+    fontFamily: fonts.display,
     color: colors.foreground,
-    fontSize: typography.h3,
+    fontSize: typography.body,
     fontWeight: "700",
     marginBottom: spacing.sm,
-    marginTop: spacing.sm,
+    marginTop: spacing.lg,
   },
   card: { padding: spacing.lg, marginBottom: spacing.sm },
   statusRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
@@ -332,8 +344,8 @@ const styles = StyleSheet.create({
     marginVertical: spacing.sm,
     borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: glass.border,
-    backgroundColor: glass.surfaceSoft,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceCard,
   },
   linkInner: {
     flexDirection: "row",

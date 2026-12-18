@@ -18,7 +18,7 @@ import Glyph from "../components/ui/Glyph";
 import Logo from "../components/ui/Logo";
 import PressableScale from "../components/ui/PressableScale";
 import Screen from "../components/ui/Screen";
-import { colors, glass, radius, spacing, typography } from "../theme";
+import { colors, fonts, radius, spacing, typography } from "../theme";
 import { useSessionStore } from "../logic/session";
 
 const BULLETS: { label: string; text: string; glyph: "pin" | "history" | "check" | "profile" }[] = [
@@ -72,7 +72,7 @@ export default function ConsentScreen() {
       <PressableScale
         onPress={() => setChecked((v) => !v)}
         style={styles.checkboxRow}
-        accessibilityRole="button"
+        accessibilityRole="checkbox"
         accessibilityLabel="Concordo com a coleta de localização durante meu horário de trabalho"
         accessibilityState={{ checked }}
         testID="consent-checkbox"
@@ -108,14 +108,15 @@ const styles = StyleSheet.create({
     width: 68,
     height: 68,
     borderRadius: radius.xl,
-    backgroundColor: glass.surface,
+    backgroundColor: colors.surfaceCard,
     borderWidth: 1,
-    borderColor: "rgba(255, 107, 0, 0.3)",
+    borderColor: colors.brandBorder,
     alignItems: "center",
     justifyContent: "center",
     marginBottom: spacing.md,
   },
   title: {
+    fontFamily: fonts.display,
     color: colors.foreground,
     fontSize: typography.h2,
     fontWeight: "800",
@@ -148,7 +149,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     alignItems: "flex-start",
     borderTopWidth: 1,
-    borderTopColor: glass.border,
+    borderTopColor: colors.border,
     paddingTop: spacing.md,
   },
   note: {
@@ -172,7 +173,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
     borderWidth: 2,
     borderColor: colors.borderStrong,
-    backgroundColor: "rgba(255,255,255,0.05)",
+    backgroundColor: colors.surfaceInset,
     alignItems: "center",
     justifyContent: "center",
   },
