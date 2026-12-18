@@ -8,11 +8,11 @@ Single source of truth for delivery lifecycle.
 import hashlib
 import uuid
 
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, cast
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
-from sqlalchemy import func, update
+from sqlalchemy import CursorResult, func, update
 
 from app.infrastructure.repositories.delivery_persistence_model import (
     DeliveryRecord,
@@ -513,7 +513,7 @@ class SQLAlchemyDeliveryPersistenceRepository(TenantMixin):
             )
             .execution_options(synchronize_session=False)
         )
-        if result.rowcount != 1:
+        if cast(CursorResult[Any], result).rowcount != 1:
             return None
         self.db.expire(record)
         if commit:
@@ -597,7 +597,7 @@ class SQLAlchemyDeliveryPersistenceRepository(TenantMixin):
             )
             .execution_options(synchronize_session=False)
         )
-        if result.rowcount != 1:
+        if cast(CursorResult[Any], result).rowcount != 1:
             return None
         self.db.expire(record)
         if commit:

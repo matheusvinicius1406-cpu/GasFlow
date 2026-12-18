@@ -62,7 +62,7 @@ class WhatsAppRetentionRepository:
         rows = (
             self.db.query(WhatsAppConversationModel).filter(WhatsAppConversationModel.tenant_id == self.tenant_id).all()
         )
-        counts = dict(
+        count_rows = (
             self.db.query(WhatsAppMessageModel.conversation_id, func.count(WhatsAppMessageModel.id))
             .join(
                 WhatsAppConversationModel,
@@ -72,6 +72,7 @@ class WhatsAppRetentionRepository:
             .group_by(WhatsAppMessageModel.conversation_id)
             .all()
         )
+        counts: Dict[int, int] = {int(conversation_id): int(total) for conversation_id, total in count_rows}
         return [
             {
                 "id": row.id,

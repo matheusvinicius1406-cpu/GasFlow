@@ -217,7 +217,7 @@ def _private_ipv4_addresses() -> List[str]:
             found.append(primary)
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            raw = info[4][0]
+            raw = str(info[4][0])
             try:
                 addr = ipaddress.ip_address(raw)
             except ValueError:

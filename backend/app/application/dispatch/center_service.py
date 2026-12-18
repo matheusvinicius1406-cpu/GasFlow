@@ -647,7 +647,7 @@ def build_dispatch_board(  # noqa: C901
     alerts: List[Dict[str, Any]] = []
 
     for driver in drivers:
-        code = driver.codigo
+        code = driver.codigo or ""
         status = driver.status or "AVAILABLE"
         stock_models = stock_grouped.get(code, [])
         committed = committed_by_driver.get(code, {})
@@ -990,7 +990,10 @@ def build_trips(  # noqa: C901
 
     grouped: Dict[str, List[DeliveryRecord]] = defaultdict(list)
     for record in selected:
-        grouped[record.driver_id].append(record)
+        driver_key = record.driver_id
+        if not driver_key:
+            continue
+        grouped[driver_key].append(record)
 
     trips: List[Dict[str, Any]] = []
     for driver_id, stops in grouped.items():
@@ -1026,7 +1029,7 @@ def build_trips(  # noqa: C901
             dto["sequence"] = index
             stop_dtos.append(dto)
 
-        completed = sum(1 for s in stop_dtos if s["status"] == "DELIVERED")
+        completed_count = sum(1 for s in stop_dtos if s["status"] == "DELIVERED")
         failed = sum(1 for s in stop_dtos if s["status"] == "FAILED")
         active_count = sum(1 for s in stop_dtos if s["status"] in ACTIVE_STATUSES)
         started_values = [s["assigned_at"] or s["created_at"] for s in stop_dtos if s["assigned_at"] or s["created_at"]]
@@ -1040,7 +1043,7 @@ def build_trips(  # noqa: C901
                 "state": "ACTIVE" if active_stops else "FINISHED",
                 "status": "EM_ROTA" if active_stops else "ENCERRADA_HOJE",
                 "stop_count": len(stop_dtos),
-                "completed_stops": completed,
+                "completed_stops": completed_count,
                 "failed_stops": failed,
                 "active_stops": active_count,
                 "late_stops": sum(1 for s in stop_dtos if s["late"]),
@@ -1240,7 +1243,8 @@ def build_performance(  # noqa: C901
     )
     driver_rows: List[Dict[str, Any]] = []
     for driver in drivers:
-        stats = driver_stats.get(driver.codigo, {"delivered": 0, "failed": 0, "late": 0, "durations": [], "delays": []})
+        code = driver.codigo or ""
+        stats = driver_stats.get(code, {"delivered": 0, "failed": 0, "late": 0, "durations": [], "delays": []})
         if not driver.ativo and stats["delivered"] + stats["failed"] == 0:
             continue
         delivered = stats["delivered"]
@@ -1248,7 +1252,7 @@ def build_performance(  # noqa: C901
         attempted = delivered + failed
         driver_rows.append(
             {
-                "driver_id": driver.codigo,
+                "driver_id": code,
                 "driver_name": driver.nome,
                 "active": bool(driver.ativo),
                 "status": driver.status or "AVAILABLE",

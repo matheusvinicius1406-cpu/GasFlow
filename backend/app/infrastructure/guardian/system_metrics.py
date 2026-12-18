@@ -80,9 +80,12 @@ def read_disk_percent(path: str = "/") -> Optional[float]:
 
 def read_load_per_core() -> Optional[float]:
     """Load average de 1 minuto normalizado pelo número de núcleos."""
+    getloadavg = getattr(os, "getloadavg", None)
+    if getloadavg is None:
+        return None
     try:
-        load1 = os.getloadavg()[0]
-    except (OSError, AttributeError):
+        load1 = getloadavg()[0]
+    except OSError:
         return None
     cores = os.cpu_count() or 1
     return load1 / cores

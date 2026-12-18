@@ -41,14 +41,14 @@ function openResolvedDatabase(filePath: string, existed: boolean): DatabaseSync 
 }
 
 export const db = openResolvedDatabase(resolved.path, resolved.existed);
-console.log(
-  JSON.stringify({
+process.stdout.write(
+  `${JSON.stringify({
     service: 'gasflow-whatsapp',
     event: 'db.selected',
     source: resolved.source,
     file: resolved.path,
     decision: resolved.decision,
-  }),
+  })}\n`,
 );
 db.exec('PRAGMA journal_mode = WAL;');
 db.exec('PRAGMA foreign_keys = ON;');

@@ -155,9 +155,10 @@ class OpenRouterProvider(LLMProvider):
         # sem que a configuração mude. Isso não deve derrubar toda a IA: tenta
         # os outros modelos configurados, sempre com preço zero comprovado.
         # Sem candidato válido continua fail-closed.
-        decision, blocked_code = self._ensure_validated(decision)
-        if decision is None:
+        validated, blocked_code = self._ensure_validated(decision)
+        if validated is None:
             return LLMResponse(content="", error=blocked_code or "AI_MODEL_PRICE_UNVERIFIED")
+        decision = validated
         self._last_model = decision.model_id
 
         # 3. Barreira de privacidade (substitui PII; bloqueia resíduo).
