@@ -14,6 +14,9 @@
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
+            <!-- CA interna do Caddy (Home Server na LAN). Certificado publico,
+                 sem chave privada; HTTP continua proibido. -->
+            <certificates src="@raw/gasflow_home_ca" />
         </trust-anchors>
     </base-config>
 </network-security-config>
