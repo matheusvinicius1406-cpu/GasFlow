@@ -119,8 +119,8 @@ def test_order_confirmed_does_not_debit_stock(db):
     db.commit()
 
     uc = UpdateOrderStatusUseCase(
-        repository=SQLAlchemyOrderRepository(db),
-        inventory_repo=SQLAlchemyInventoryRepository(db),
+        repository=SQLAlchemyOrderRepository(db, "default"),
+        inventory_repo=SQLAlchemyInventoryRepository(db, "default"),
         order_item_repo=None,
     )
     uc.execute("000001", "CONFIRMED")
@@ -259,8 +259,8 @@ def test_order_cancelled_before_delivered_does_not_change_stock(db):
     db.commit()
 
     uc = UpdateOrderStatusUseCase(
-        repository=SQLAlchemyOrderRepository(db),
-        inventory_repo=SQLAlchemyInventoryRepository(db),
+        repository=SQLAlchemyOrderRepository(db, "default"),
+        inventory_repo=SQLAlchemyInventoryRepository(db, "default"),
         order_item_repo=None,
     )
     uc.execute("000001", "CANCELLED")

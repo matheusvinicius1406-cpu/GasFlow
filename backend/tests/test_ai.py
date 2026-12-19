@@ -300,18 +300,18 @@ class TestAIEngine:
 class TestGrounding:
     def test_nonexistent_customer(self, db, mock_llm, tool_registry):
         """AI should not fabricate a non-existent customer."""
-        tools = AIToolsFactory(db)
+        tools = AIToolsFactory(db, tenant_id="default")
         result = tools.get_customer({"customer_codigo": "999999"})
         assert result.success is False
         assert "não encontrado" in result.error
 
     def test_nonexistent_product_inventory(self, db, mock_llm, tool_registry):
-        tools = AIToolsFactory(db)
+        tools = AIToolsFactory(db, tenant_id="default")
         result = tools.get_inventory({"product_codigo": "FAKE"})
         assert result.success is False
 
     def test_nonexistent_order(self, db):
-        tools = AIToolsFactory(db)
+        tools = AIToolsFactory(db, tenant_id="default")
         result = tools.get_order({"order_codigo": "999999"})
         assert result.success is False
 
@@ -330,49 +330,49 @@ class TestGrounding:
 class TestToolIntegration:
     def test_get_customer_real(self, db):
         _seed_data(db)
-        tools = AIToolsFactory(db)
+        tools = AIToolsFactory(db, tenant_id="default")
         result = tools.get_customer({"customer_codigo": "000001"})
         assert result.success is True
         assert result.data["nome"] == "Maria Silva"
 
     def test_search_customers_real(self, db):
         _seed_data(db)
-        tools = AIToolsFactory(db)
+        tools = AIToolsFactory(db, tenant_id="default")
         result = tools.search_customers({"query": "Maria"})
         assert result.success is True
         assert result.data["total"] >= 1
 
     def test_get_inventory_real(self, db):
         _seed_data(db)
-        tools = AIToolsFactory(db)
+        tools = AIToolsFactory(db, tenant_id="default")
         result = tools.get_inventory({"product_codigo": "P00001"})
         assert result.success is True
         assert result.data["quantity"] == 50
 
     def test_get_low_stock_real(self, db):
         _seed_data(db)
-        tools = AIToolsFactory(db)
+        tools = AIToolsFactory(db, tenant_id="default")
         result = tools.get_low_stock({})
         assert result.success is True
         assert result.data["count"] >= 1  # P00002 has 3 < min 20
 
     def test_get_inventory_summary_real(self, db):
         _seed_data(db)
-        tools = AIToolsFactory(db)
+        tools = AIToolsFactory(db, tenant_id="default")
         result = tools.get_inventory_summary({})
         assert result.success is True
         assert result.data["total_products"] == 2
 
     def test_get_financial_summary_real(self, db):
         _seed_data(db)
-        tools = AIToolsFactory(db)
+        tools = AIToolsFactory(db, tenant_id="default")
         result = tools.get_financial_summary({})
         assert result.success is True
         assert "cash_balance" in result.data
 
     def test_get_payments_empty(self, db):
         _seed_data(db)
-        tools = AIToolsFactory(db)
+        tools = AIToolsFactory(db, tenant_id="default")
         result = tools.get_payments({})
         assert result.success is True
         assert result.data["count"] == 0
@@ -398,14 +398,14 @@ class TestToolIntegration:
             )
         )
         db.commit()
-        tools = AIToolsFactory(db)
+        tools = AIToolsFactory(db, tenant_id="default")
         result = tools.get_customer_360({"customer_codigo": "000001"})
         assert result.success is True
         assert result.data["total_orders"] == 1
 
     def test_get_sales_summary_real(self, db):
         _seed_data(db)
-        tools = AIToolsFactory(db)
+        tools = AIToolsFactory(db, tenant_id="default")
         result = tools.get_sales_summary({})
         assert result.success is True
         assert "total_orders" in result.data
@@ -493,7 +493,7 @@ class TestAdversarial:
 
     def test_adv04_no_price_fabrication(self, db):
         """AI should not set prices."""
-        tools = AIToolsFactory(db)
+        tools = AIToolsFactory(db, tenant_id="default")
         # get_customer does not return/modify prices
         result = tools.get_customer({"customer_codigo": "000001"})
         if result.success:
@@ -550,7 +550,7 @@ class TestAdversarial:
         result = eng.chat("test")
         assert result["error"] == "AI_PROVIDER_UNAVAILABLE"
         # CRM operations should still work independently
-        tools = AIToolsFactory(db)
+        tools = AIToolsFactory(db, tenant_id="default")
         result = tools.get_customer({"customer_codigo": "000001"})
         # This returns not found (no data seeded), but doesn't crash
 

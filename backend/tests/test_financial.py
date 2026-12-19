@@ -162,10 +162,10 @@ class TestPayment:
     def test_full_payment(self, db):
         """Order = 100, Payment = 100 → PAID."""
         _seed_order(db, total=Decimal("100.00"))
-        repo = SQLAlchemyPaymentRepository(db)
-        recv_repo = SQLAlchemyReceivableRepository(db)
-        cash_repo = SQLAlchemyCashMovementRepository(db)
-        ledger_repo = SQLAlchemyFinancialLedgerRepository(db)
+        repo = SQLAlchemyPaymentRepository(db, "default")
+        recv_repo = SQLAlchemyReceivableRepository(db, "default")
+        cash_repo = SQLAlchemyCashMovementRepository(db, "default")
+        ledger_repo = SQLAlchemyFinancialLedgerRepository(db, "default")
 
         # Create receivable
         uc_recv = CreateReceivableUseCase(recv_repo, ledger_repo)
@@ -187,10 +187,10 @@ class TestPayment:
     def test_partial_payment(self, db):
         """Order = 100, Payment 40 → PARTIAL."""
         _seed_order(db, total=Decimal("100.00"))
-        repo = SQLAlchemyPaymentRepository(db)
-        recv_repo = SQLAlchemyReceivableRepository(db)
-        cash_repo = SQLAlchemyCashMovementRepository(db)
-        ledger_repo = SQLAlchemyFinancialLedgerRepository(db)
+        repo = SQLAlchemyPaymentRepository(db, "default")
+        recv_repo = SQLAlchemyReceivableRepository(db, "default")
+        cash_repo = SQLAlchemyCashMovementRepository(db, "default")
+        ledger_repo = SQLAlchemyFinancialLedgerRepository(db, "default")
 
         uc_recv = CreateReceivableUseCase(recv_repo, ledger_repo)
         uc_recv.execute("ORD001", "000001", Decimal("100.00"))
@@ -209,10 +209,10 @@ class TestPayment:
     def test_multiple_payments(self, db):
         """Order = 100, 40 + 30 + 30 → PAID."""
         _seed_order(db, total=Decimal("100.00"))
-        repo = SQLAlchemyPaymentRepository(db)
-        recv_repo = SQLAlchemyReceivableRepository(db)
-        cash_repo = SQLAlchemyCashMovementRepository(db)
-        ledger_repo = SQLAlchemyFinancialLedgerRepository(db)
+        repo = SQLAlchemyPaymentRepository(db, "default")
+        recv_repo = SQLAlchemyReceivableRepository(db, "default")
+        cash_repo = SQLAlchemyCashMovementRepository(db, "default")
+        ledger_repo = SQLAlchemyFinancialLedgerRepository(db, "default")
 
         uc_recv = CreateReceivableUseCase(recv_repo, ledger_repo)
         uc_recv.execute("ORD001", "000001", Decimal("100.00"))
@@ -228,10 +228,10 @@ class TestPayment:
     def test_overpayment_rejected(self, db):
         """Payment > remaining → rejected."""
         _seed_order(db, total=Decimal("100.00"))
-        repo = SQLAlchemyPaymentRepository(db)
-        recv_repo = SQLAlchemyReceivableRepository(db)
-        cash_repo = SQLAlchemyCashMovementRepository(db)
-        ledger_repo = SQLAlchemyFinancialLedgerRepository(db)
+        repo = SQLAlchemyPaymentRepository(db, "default")
+        recv_repo = SQLAlchemyReceivableRepository(db, "default")
+        cash_repo = SQLAlchemyCashMovementRepository(db, "default")
+        ledger_repo = SQLAlchemyFinancialLedgerRepository(db, "default")
 
         uc_recv = CreateReceivableUseCase(recv_repo, ledger_repo)
         uc_recv.execute("ORD001", "000001", Decimal("100.00"))
@@ -243,10 +243,10 @@ class TestPayment:
     def test_payment_idempotency(self, db):
         """Same idempotency_key → not duplicated."""
         _seed_order(db, total=Decimal("100.00"))
-        repo = SQLAlchemyPaymentRepository(db)
-        recv_repo = SQLAlchemyReceivableRepository(db)
-        cash_repo = SQLAlchemyCashMovementRepository(db)
-        ledger_repo = SQLAlchemyFinancialLedgerRepository(db)
+        repo = SQLAlchemyPaymentRepository(db, "default")
+        recv_repo = SQLAlchemyReceivableRepository(db, "default")
+        cash_repo = SQLAlchemyCashMovementRepository(db, "default")
+        ledger_repo = SQLAlchemyFinancialLedgerRepository(db, "default")
 
         uc_recv = CreateReceivableUseCase(recv_repo, ledger_repo)
         uc_recv.execute("ORD001", "000001", Decimal("100.00"))
@@ -279,14 +279,14 @@ class TestPayment:
     def test_payment_negative_rejected(self, db):
         _seed_order(db, total=Decimal("100.00"))
         uc = RegisterPaymentUseCase(
-            SQLAlchemyPaymentRepository(db),
-            SQLAlchemyReceivableRepository(db),
-            SQLAlchemyCashMovementRepository(db),
-            SQLAlchemyFinancialLedgerRepository(db),
+            SQLAlchemyPaymentRepository(db, "default"),
+            SQLAlchemyReceivableRepository(db, "default"),
+            SQLAlchemyCashMovementRepository(db, "default"),
+            SQLAlchemyFinancialLedgerRepository(db, "default"),
         )
         CreateReceivableUseCase(
-            SQLAlchemyReceivableRepository(db),
-            SQLAlchemyFinancialLedgerRepository(db),
+            SQLAlchemyReceivableRepository(db, "default"),
+            SQLAlchemyFinancialLedgerRepository(db, "default"),
         ).execute("ORD001", "000001", Decimal("100.00"))
 
         with pytest.raises(ValueError, match="must be > 0"):
@@ -295,10 +295,10 @@ class TestPayment:
     def test_payment_stores_decimal(self, db):
         """Payment amount stored as Decimal, not float."""
         _seed_order(db, total=Decimal("99.99"))
-        repo = SQLAlchemyPaymentRepository(db)
-        recv_repo = SQLAlchemyReceivableRepository(db)
-        cash_repo = SQLAlchemyCashMovementRepository(db)
-        ledger_repo = SQLAlchemyFinancialLedgerRepository(db)
+        repo = SQLAlchemyPaymentRepository(db, "default")
+        recv_repo = SQLAlchemyReceivableRepository(db, "default")
+        cash_repo = SQLAlchemyCashMovementRepository(db, "default")
+        ledger_repo = SQLAlchemyFinancialLedgerRepository(db, "default")
 
         CreateReceivableUseCase(recv_repo, ledger_repo).execute("ORD001", "000001", Decimal("99.99"))
 
@@ -324,8 +324,8 @@ class TestPayment:
 class TestReceivable:
     def test_receivable_open(self, db):
         _seed_order(db)
-        repo = SQLAlchemyReceivableRepository(db)
-        ledger = SQLAlchemyFinancialLedgerRepository(db)
+        repo = SQLAlchemyReceivableRepository(db, "default")
+        ledger = SQLAlchemyFinancialLedgerRepository(db, "default")
         uc = CreateReceivableUseCase(repo, ledger)
         r = uc.execute("ORD001", "000001", Decimal("100.00"))
         assert r.status == ReceivableStatus.OPEN
@@ -333,8 +333,8 @@ class TestReceivable:
 
     def test_receivable_partial(self, db):
         _seed_order(db)
-        repo = SQLAlchemyReceivableRepository(db)
-        ledger = SQLAlchemyFinancialLedgerRepository(db)
+        repo = SQLAlchemyReceivableRepository(db, "default")
+        ledger = SQLAlchemyFinancialLedgerRepository(db, "default")
         uc = CreateReceivableUseCase(repo, ledger)
         r = uc.execute("ORD001", "000001", Decimal("100.00"))
 
@@ -345,8 +345,8 @@ class TestReceivable:
 
     def test_receivable_paid(self, db):
         _seed_order(db)
-        repo = SQLAlchemyReceivableRepository(db)
-        ledger = SQLAlchemyFinancialLedgerRepository(db)
+        repo = SQLAlchemyReceivableRepository(db, "default")
+        ledger = SQLAlchemyFinancialLedgerRepository(db, "default")
         r = CreateReceivableUseCase(repo, ledger).execute("ORD001", "000001", Decimal("100.00"))
         r.paid_amount = Decimal("100.00")
         r.status = ReceivableStatus.PAID
@@ -357,8 +357,8 @@ class TestReceivable:
 
     def test_receivable_overdue(self, db):
         _seed_order(db)
-        repo = SQLAlchemyReceivableRepository(db)
-        ledger = SQLAlchemyFinancialLedgerRepository(db)
+        repo = SQLAlchemyReceivableRepository(db, "default")
+        ledger = SQLAlchemyFinancialLedgerRepository(db, "default")
         CreateReceivableUseCase(repo, ledger).execute(
             "ORD001", "000001", Decimal("100.00"), due_date=datetime.utcnow() - timedelta(days=5)
         )
@@ -370,8 +370,8 @@ class TestReceivable:
 
     def test_receivable_no_duplicate(self, db):
         _seed_order(db)
-        repo = SQLAlchemyReceivableRepository(db)
-        ledger = SQLAlchemyFinancialLedgerRepository(db)
+        repo = SQLAlchemyReceivableRepository(db, "default")
+        ledger = SQLAlchemyFinancialLedgerRepository(db, "default")
         uc = CreateReceivableUseCase(repo, ledger)
         r1 = uc.execute("ORD001", "000001", Decimal("100.00"))
         r2 = uc.execute("ORD001", "000001", Decimal("100.00"))
@@ -379,8 +379,8 @@ class TestReceivable:
 
     def test_customer_outstanding(self, db):
         _seed_order(db)
-        repo = SQLAlchemyReceivableRepository(db)
-        ledger = SQLAlchemyFinancialLedgerRepository(db)
+        repo = SQLAlchemyReceivableRepository(db, "default")
+        ledger = SQLAlchemyFinancialLedgerRepository(db, "default")
         CreateReceivableUseCase(repo, ledger).execute("ORD001", "000001", Decimal("100.00"))
         outstanding = repo.total_outstanding_for_customer("000001")
         assert outstanding == Decimal("100.00")
@@ -393,9 +393,9 @@ class TestReceivable:
 
 class TestExpense:
     def test_create_expense(self, db):
-        repo = SQLAlchemyExpenseRepository(db)
-        cash = SQLAlchemyCashMovementRepository(db)
-        ledger = SQLAlchemyFinancialLedgerRepository(db)
+        repo = SQLAlchemyExpenseRepository(db, "default")
+        cash = SQLAlchemyCashMovementRepository(db, "default")
+        ledger = SQLAlchemyFinancialLedgerRepository(db, "default")
         uc = RegisterExpenseUseCase(repo, cash, ledger)
         result = uc.execute(
             {
@@ -409,23 +409,23 @@ class TestExpense:
 
     def test_negative_expense_rejected(self, db):
         uc = RegisterExpenseUseCase(
-            SQLAlchemyExpenseRepository(db),
-            SQLAlchemyCashMovementRepository(db),
-            SQLAlchemyFinancialLedgerRepository(db),
+            SQLAlchemyExpenseRepository(db, "default"),
+            SQLAlchemyCashMovementRepository(db, "default"),
+            SQLAlchemyFinancialLedgerRepository(db, "default"),
         )
         with pytest.raises(ValueError, match="must be > 0"):
             uc.execute({"description": "X", "amount": Decimal("-5.00")})
 
     def test_cancel_expense(self, db):
-        repo = SQLAlchemyExpenseRepository(db)
-        uc = RegisterExpenseUseCase(repo, SQLAlchemyCashMovementRepository(db), SQLAlchemyFinancialLedgerRepository(db))
+        repo = SQLAlchemyExpenseRepository(db, "default")
+        uc = RegisterExpenseUseCase(repo, SQLAlchemyCashMovementRepository(db, "default"), SQLAlchemyFinancialLedgerRepository(db, "default"))
         result = uc.execute({"description": "Test", "amount": Decimal("50.00")})
         expense = repo.cancel(result["expense"].id)
         assert expense.status == ExpenseStatus.CANCELLED
 
     def test_expense_by_period(self, db):
-        repo = SQLAlchemyExpenseRepository(db)
-        uc = RegisterExpenseUseCase(repo, SQLAlchemyCashMovementRepository(db), SQLAlchemyFinancialLedgerRepository(db))
+        repo = SQLAlchemyExpenseRepository(db, "default")
+        uc = RegisterExpenseUseCase(repo, SQLAlchemyCashMovementRepository(db, "default"), SQLAlchemyFinancialLedgerRepository(db, "default"))
         uc.execute({"description": "A", "amount": Decimal("100.00")})
         uc.execute({"description": "B", "amount": Decimal("200.00")})
 
@@ -435,8 +435,8 @@ class TestExpense:
         assert total == Decimal("300.00")
 
     def test_expense_stores_decimal(self, db):
-        repo = SQLAlchemyExpenseRepository(db)
-        uc = RegisterExpenseUseCase(repo, SQLAlchemyCashMovementRepository(db), SQLAlchemyFinancialLedgerRepository(db))
+        repo = SQLAlchemyExpenseRepository(db, "default")
+        uc = RegisterExpenseUseCase(repo, SQLAlchemyCashMovementRepository(db, "default"), SQLAlchemyFinancialLedgerRepository(db, "default"))
         result = uc.execute({"description": "Test", "amount": Decimal("99.99")})
         model = db.query(ExpenseModel).filter(ExpenseModel.id == result["expense"].id).first()
         assert isinstance(model.amount, Decimal)
@@ -449,7 +449,7 @@ class TestExpense:
 
 class TestCashMovement:
     def test_receipt_increases_balance(self, db):
-        repo = SQLAlchemyCashMovementRepository(db)
+        repo = SQLAlchemyCashMovementRepository(db, "default")
         repo.create(
             CashMovement(
                 type=CashMovementType.RECEIPT,
@@ -461,7 +461,7 @@ class TestCashMovement:
         assert repo.current_balance() == Decimal("100.00")
 
     def test_expense_decreases_balance(self, db):
-        repo = SQLAlchemyCashMovementRepository(db)
+        repo = SQLAlchemyCashMovementRepository(db, "default")
         repo.create(
             CashMovement(
                 type=CashMovementType.RECEIPT,
@@ -481,7 +481,7 @@ class TestCashMovement:
         assert repo.current_balance() == Decimal("70.00")
 
     def test_refund_decreases_balance(self, db):
-        repo = SQLAlchemyCashMovementRepository(db)
+        repo = SQLAlchemyCashMovementRepository(db, "default")
         repo.create(
             CashMovement(
                 type=CashMovementType.RECEIPT,
@@ -501,12 +501,12 @@ class TestCashMovement:
         assert repo.current_balance() == Decimal("75.00")
 
     def test_balance_starts_zero(self, db):
-        repo = SQLAlchemyCashMovementRepository(db)
+        repo = SQLAlchemyCashMovementRepository(db, "default")
         assert repo.current_balance() == Decimal("0.00")
 
     def test_cash_flow_full_cycle(self, db):
         """Receipt - Expense + Refund."""
-        repo = SQLAlchemyCashMovementRepository(db)
+        repo = SQLAlchemyCashMovementRepository(db, "default")
         repo.create(
             CashMovement(
                 type=CashMovementType.RECEIPT,
@@ -541,7 +541,7 @@ class TestCashMovement:
 
 class TestLedger:
     def test_ledger_immutable(self, db):
-        repo = SQLAlchemyFinancialLedgerRepository(db)
+        repo = SQLAlchemyFinancialLedgerRepository(db, "default")
         repo.create(
             FinancialLedgerEntry(
                 event_type=LedgerEventType.PAYMENT_CREATED,
@@ -555,7 +555,7 @@ class TestLedger:
 
     def test_ledger_consistent(self, db):
         """Ledger entries are consistently created."""
-        repo = SQLAlchemyFinancialLedgerRepository(db)
+        repo = SQLAlchemyFinancialLedgerRepository(db, "default")
         repo.create(
             FinancialLedgerEntry(
                 event_type=LedgerEventType.PAYMENT_CREATED,
@@ -578,7 +578,7 @@ class TestLedger:
         assert total == 2
 
     def test_ledger_exists(self, db):
-        repo = SQLAlchemyFinancialLedgerRepository(db)
+        repo = SQLAlchemyFinancialLedgerRepository(db, "default")
         repo.create(
             FinancialLedgerEntry(
                 event_type=LedgerEventType.PAYMENT_CREATED,
@@ -601,14 +601,14 @@ class TestTransactions:
     def test_payment_creates_all_records(self, db):
         """Payment creates: payment + cash + ledger."""
         _seed_order(db)
-        recv_repo = SQLAlchemyReceivableRepository(db)
-        ledger_repo = SQLAlchemyFinancialLedgerRepository(db)
+        recv_repo = SQLAlchemyReceivableRepository(db, "default")
+        ledger_repo = SQLAlchemyFinancialLedgerRepository(db, "default")
         CreateReceivableUseCase(recv_repo, ledger_repo).execute("ORD001", "000001", Decimal("100.00"))
 
         uc = RegisterPaymentUseCase(
-            SQLAlchemyPaymentRepository(db),
+            SQLAlchemyPaymentRepository(db, "default"),
             recv_repo,
-            SQLAlchemyCashMovementRepository(db),
+            SQLAlchemyCashMovementRepository(db, "default"),
             ledger_repo,
         )
         result = uc.execute(
@@ -628,9 +628,9 @@ class TestTransactions:
 
     def test_expense_creates_records(self, db):
         uc = RegisterExpenseUseCase(
-            SQLAlchemyExpenseRepository(db),
-            SQLAlchemyCashMovementRepository(db),
-            SQLAlchemyFinancialLedgerRepository(db),
+            SQLAlchemyExpenseRepository(db, "default"),
+            SQLAlchemyCashMovementRepository(db, "default"),
+            SQLAlchemyFinancialLedgerRepository(db, "default"),
         )
         uc.execute({"description": "Test", "amount": Decimal("50.00")})
         assert db.query(ExpenseModel).count() == 1
@@ -647,8 +647,8 @@ class TestConcurrency:
         """Two threads paying 100 each on a 100 order.
         Result: at most 100 total paid."""
         _seed_order(db, total=Decimal("100.00"))
-        recv_repo = SQLAlchemyReceivableRepository(db)
-        ledger_repo = SQLAlchemyFinancialLedgerRepository(db)
+        recv_repo = SQLAlchemyReceivableRepository(db, "default")
+        ledger_repo = SQLAlchemyFinancialLedgerRepository(db, "default")
         CreateReceivableUseCase(recv_repo, ledger_repo).execute("ORD001", "000001", Decimal("100.00"))
         db.close()  # close main session before threading
 
@@ -702,10 +702,10 @@ class TestConcurrency:
                 s = Sess()
                 try:
                     uc = RegisterPaymentUseCase(
-                        SQLAlchemyPaymentRepository(s),
-                        SQLAlchemyReceivableRepository(s),
-                        SQLAlchemyCashMovementRepository(s),
-                        SQLAlchemyFinancialLedgerRepository(s),
+                        SQLAlchemyPaymentRepository(s, "default"),
+                        SQLAlchemyReceivableRepository(s, "default"),
+                        SQLAlchemyCashMovementRepository(s, "default"),
+                        SQLAlchemyFinancialLedgerRepository(s, "default"),
                     )
                     r = uc.execute(
                         {
@@ -732,7 +732,7 @@ class TestConcurrency:
         # One may have succeeded, one may have failed (SQLite locking is OK)
         # Critical assertion: no overpayment occurred
         check_s = Sess()
-        repo = SQLAlchemyPaymentRepository(check_s)
+        repo = SQLAlchemyPaymentRepository(check_s, "default")
         total = repo.total_paid_for_order("ORD001")
         assert total <= Decimal("100.00"), f"Overpayment detected: {total}"
         check_s.close()
@@ -747,12 +747,12 @@ class TestConcurrency:
 class TestRefund:
     def test_refund_payment(self, db):
         _seed_order(db)
-        recv_repo = SQLAlchemyReceivableRepository(db)
-        ledger_repo = SQLAlchemyFinancialLedgerRepository(db)
+        recv_repo = SQLAlchemyReceivableRepository(db, "default")
+        ledger_repo = SQLAlchemyFinancialLedgerRepository(db, "default")
         CreateReceivableUseCase(recv_repo, ledger_repo).execute("ORD001", "000001", Decimal("100.00"))
 
-        pay_repo = SQLAlchemyPaymentRepository(db)
-        cash_repo = SQLAlchemyCashMovementRepository(db)
+        pay_repo = SQLAlchemyPaymentRepository(db, "default")
+        cash_repo = SQLAlchemyCashMovementRepository(db, "default")
         uc = RegisterPaymentUseCase(pay_repo, recv_repo, cash_repo, ledger_repo)
         result = uc.execute({"order_codigo": "ORD001", "amount": Decimal("100.00"), "method": "CASH"})
 
@@ -763,12 +763,12 @@ class TestRefund:
 
     def test_double_refund_idempotent(self, db):
         _seed_order(db)
-        recv_repo = SQLAlchemyReceivableRepository(db)
-        ledger_repo = SQLAlchemyFinancialLedgerRepository(db)
+        recv_repo = SQLAlchemyReceivableRepository(db, "default")
+        ledger_repo = SQLAlchemyFinancialLedgerRepository(db, "default")
         CreateReceivableUseCase(recv_repo, ledger_repo).execute("ORD001", "000001", Decimal("100.00"))
 
-        pay_repo = SQLAlchemyPaymentRepository(db)
-        cash_repo = SQLAlchemyCashMovementRepository(db)
+        pay_repo = SQLAlchemyPaymentRepository(db, "default")
+        cash_repo = SQLAlchemyCashMovementRepository(db, "default")
         uc = RegisterPaymentUseCase(pay_repo, recv_repo, cash_repo, ledger_repo)
         result = uc.execute({"order_codigo": "ORD001", "amount": Decimal("100.00"), "method": "CASH"})
 
@@ -787,13 +787,13 @@ class TestDatabaseConstraints:
     def test_payment_decimal_in_db(self, db):
         """Payment stores NUMERIC(10,2) not float."""
         _seed_order(db)
-        repo = SQLAlchemyPaymentRepository(db)
-        recv_repo = SQLAlchemyReceivableRepository(db)
-        CreateReceivableUseCase(recv_repo, SQLAlchemyFinancialLedgerRepository(db)).execute(
+        repo = SQLAlchemyPaymentRepository(db, "default")
+        recv_repo = SQLAlchemyReceivableRepository(db, "default")
+        CreateReceivableUseCase(recv_repo, SQLAlchemyFinancialLedgerRepository(db, "default")).execute(
             "ORD001", "000001", Decimal("100.00")
         )
         uc = RegisterPaymentUseCase(
-            repo, recv_repo, SQLAlchemyCashMovementRepository(db), SQLAlchemyFinancialLedgerRepository(db)
+            repo, recv_repo, SQLAlchemyCashMovementRepository(db, "default"), SQLAlchemyFinancialLedgerRepository(db, "default")
         )
         r = uc.execute({"order_codigo": "ORD001", "amount": Decimal("99.99"), "method": "CASH"})
 
@@ -801,8 +801,8 @@ class TestDatabaseConstraints:
         assert type(model.amount).__name__ == "Decimal"
 
     def test_expense_decimal_in_db(self, db):
-        repo = SQLAlchemyExpenseRepository(db)
-        uc = RegisterExpenseUseCase(repo, SQLAlchemyCashMovementRepository(db), SQLAlchemyFinancialLedgerRepository(db))
+        repo = SQLAlchemyExpenseRepository(db, "default")
+        uc = RegisterExpenseUseCase(repo, SQLAlchemyCashMovementRepository(db, "default"), SQLAlchemyFinancialLedgerRepository(db, "default"))
         r = uc.execute({"description": "Test", "amount": Decimal("42.50")})
         model = db.query(ExpenseModel).filter(ExpenseModel.id == r["expense"].id).first()
         assert type(model.amount).__name__ == "Decimal"
@@ -810,7 +810,7 @@ class TestDatabaseConstraints:
     def test_payment_unique_idempotency_key(self, db):
         """UNIQUE(idempotency_key) enforced."""
         _seed_order(db)
-        repo = SQLAlchemyPaymentRepository(db)
+        repo = SQLAlchemyPaymentRepository(db, "default")
         repo.create(
             Payment(
                 order_codigo="ORD001",
@@ -884,14 +884,14 @@ class TestFreshDatabaseE2E:
         db.commit()
 
         # 3. Receivable
-        recv_repo = SQLAlchemyReceivableRepository(db)
-        ledger = SQLAlchemyFinancialLedgerRepository(db)
+        recv_repo = SQLAlchemyReceivableRepository(db, "default")
+        ledger = SQLAlchemyFinancialLedgerRepository(db, "default")
         r = CreateReceivableUseCase(recv_repo, ledger).execute("O001", "C001", Decimal("130.00"))
         assert r.status == ReceivableStatus.OPEN
 
         # 4. Payment (partial)
-        pay_repo = SQLAlchemyPaymentRepository(db)
-        cash_repo = SQLAlchemyCashMovementRepository(db)
+        pay_repo = SQLAlchemyPaymentRepository(db, "default")
+        cash_repo = SQLAlchemyCashMovementRepository(db, "default")
         uc = RegisterPaymentUseCase(pay_repo, recv_repo, cash_repo, ledger)
         result = uc.execute(
             {
@@ -931,17 +931,17 @@ class TestFreshDatabaseE2E:
 class TestReports:
     def test_daily_summary(self, db):
         _seed_order(db)
-        recv_repo = SQLAlchemyReceivableRepository(db)
-        ledger_repo = SQLAlchemyFinancialLedgerRepository(db)
+        recv_repo = SQLAlchemyReceivableRepository(db, "default")
+        ledger_repo = SQLAlchemyFinancialLedgerRepository(db, "default")
         CreateReceivableUseCase(recv_repo, ledger_repo).execute("ORD001", "000001", Decimal("100.00"))
 
-        pay_repo = SQLAlchemyPaymentRepository(db)
-        cash_repo = SQLAlchemyCashMovementRepository(db)
+        pay_repo = SQLAlchemyPaymentRepository(db, "default")
+        cash_repo = SQLAlchemyCashMovementRepository(db, "default")
         RegisterPaymentUseCase(pay_repo, recv_repo, cash_repo, ledger_repo).execute(
             {"order_codigo": "ORD001", "amount": Decimal("100.00"), "method": "CASH"}
         )
 
-        exp_repo = SQLAlchemyExpenseRepository(db)
+        exp_repo = SQLAlchemyExpenseRepository(db, "default")
         RegisterExpenseUseCase(exp_repo, cash_repo, ledger_repo).execute(
             {"description": "Fuel", "amount": Decimal("30.00"), "category": "FUEL"}
         )
@@ -958,10 +958,10 @@ class TestReports:
         O dia 28/jan chegava a 1º/fev — um "resumo diário" de 4 dias, somando
         movimentos que não são daquele dia. Agora o fim é `start + 1 dia`.
         """
-        pay_repo = SQLAlchemyPaymentRepository(db)
-        recv_repo = SQLAlchemyReceivableRepository(db)
-        cash_repo = SQLAlchemyCashMovementRepository(db)
-        exp_repo = SQLAlchemyExpenseRepository(db)
+        pay_repo = SQLAlchemyPaymentRepository(db, "default")
+        recv_repo = SQLAlchemyReceivableRepository(db, "default")
+        cash_repo = SQLAlchemyCashMovementRepository(db, "default")
+        exp_repo = SQLAlchemyExpenseRepository(db, "default")
 
         dia28 = datetime(2026, 1, 28, 10, 0)
         dia29 = datetime(2026, 1, 29, 10, 0)
@@ -993,10 +993,10 @@ class TestReports:
 
     def test_period_summary_serie_diaria_e_comparacao(self, db):
         """Período de 3 dias: série com dias zerados + comparação com o anterior."""
-        pay_repo = SQLAlchemyPaymentRepository(db)
-        recv_repo = SQLAlchemyReceivableRepository(db)
-        cash_repo = SQLAlchemyCashMovementRepository(db)
-        exp_repo = SQLAlchemyExpenseRepository(db)
+        pay_repo = SQLAlchemyPaymentRepository(db, "default")
+        recv_repo = SQLAlchemyReceivableRepository(db, "default")
+        cash_repo = SQLAlchemyCashMovementRepository(db, "default")
+        exp_repo = SQLAlchemyExpenseRepository(db, "default")
 
         def receber(quando: datetime, valor: str):
             cash_repo.create(
@@ -1057,10 +1057,10 @@ class TestReports:
 
     def test_period_summary_sem_base_de_comparacao(self, db):
         """Período anterior zerado: percentual é None (a tela mostra "—")."""
-        pay_repo = SQLAlchemyPaymentRepository(db)
-        recv_repo = SQLAlchemyReceivableRepository(db)
-        cash_repo = SQLAlchemyCashMovementRepository(db)
-        exp_repo = SQLAlchemyExpenseRepository(db)
+        pay_repo = SQLAlchemyPaymentRepository(db, "default")
+        recv_repo = SQLAlchemyReceivableRepository(db, "default")
+        cash_repo = SQLAlchemyCashMovementRepository(db, "default")
+        exp_repo = SQLAlchemyExpenseRepository(db, "default")
 
         cash_repo.create(
             CashMovement(
@@ -1085,10 +1085,10 @@ class TestReports:
         Se `totals_by_day`/`receipts_by_day` caírem no laço dia-a-dia, um
         relatório de 90 dias vira 180 consultas — o contador prova que não.
         """
-        pay_repo = SQLAlchemyPaymentRepository(db)
-        recv_repo = SQLAlchemyReceivableRepository(db)
-        cash_repo = SQLAlchemyCashMovementRepository(db)
-        exp_repo = SQLAlchemyExpenseRepository(db)
+        pay_repo = SQLAlchemyPaymentRepository(db, "default")
+        recv_repo = SQLAlchemyReceivableRepository(db, "default")
+        cash_repo = SQLAlchemyCashMovementRepository(db, "default")
+        exp_repo = SQLAlchemyExpenseRepository(db, "default")
 
         consultas = {"n": 0}
         original = db.execute

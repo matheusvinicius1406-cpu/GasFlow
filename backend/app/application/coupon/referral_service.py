@@ -456,7 +456,7 @@ class ReferralService:
         if len(digits) < 8:
             raise ReferralError("PHONE_INVALID", "Telefone inválido para cadastro.")
 
-        repo = SQLAlchemyClientRepository(self.db)
+        repo = SQLAlchemyClientRepository(self.db, self.tenant_id)
         svc = ContactService(repo)
         client, _action = svc.upsert_contact(
             {
@@ -476,7 +476,7 @@ class ReferralService:
             SQLAlchemyClientRepository,
         )
 
-        return SQLAlchemyClientRepository(self.db).buscar_por_codigo(codigo)
+        return SQLAlchemyClientRepository(self.db, self.tenant_id).buscar_por_codigo(codigo)
 
     def _referral_coupons(self, referral: ReferralModel) -> Dict[str, Any]:
         out: Dict[str, Any] = {}

@@ -531,7 +531,7 @@ def test_favorite_product_implemented():
     )
     db.commit()
 
-    repo = SQLAlchemyOrderRepository(db)
+    repo = SQLAlchemyOrderRepository(db, "default")
     metrics = repo.get_customer_metrics("C001")
 
     # GLP P13: 5+2=7 units, Água 20L: 10 units → favorite = Água 20L
@@ -558,7 +558,7 @@ def test_search_by_name(test_db):
     test_db.add(c)
     test_db.commit()
 
-    repo = SQLAlchemyClientRepository(test_db)
+    repo = SQLAlchemyClientRepository(test_db, "default")
     items, total = repo.buscar(query="João")
     assert total == 1
     assert items[0].nome == "João Silva"
@@ -572,7 +572,7 @@ def test_search_by_phone(test_db):
     test_db.add(c)
     test_db.commit()
 
-    repo = SQLAlchemyClientRepository(test_db)
+    repo = SQLAlchemyClientRepository(test_db, "default")
     items, total = repo.buscar(query="99999")
     assert total == 1
 
@@ -585,7 +585,7 @@ def test_search_by_bairro(test_db):
     test_db.add(c)
     test_db.commit()
 
-    repo = SQLAlchemyClientRepository(test_db)
+    repo = SQLAlchemyClientRepository(test_db, "default")
     items, total = repo.buscar(query="Vila")
     assert total == 1
 
@@ -600,7 +600,7 @@ def test_search_case_insensitive(test_db):
     test_db.add(c)
     test_db.commit()
 
-    repo = SQLAlchemyClientRepository(test_db)
+    repo = SQLAlchemyClientRepository(test_db, "default")
     items, total = repo.buscar(query="joão")
     assert total == 1
 
@@ -621,7 +621,7 @@ def test_search_empty_returns_all(test_db):
         test_db.add(c)
     test_db.commit()
 
-    repo = SQLAlchemyClientRepository(test_db)
+    repo = SQLAlchemyClientRepository(test_db, "default")
     items, total = repo.buscar(query="")
     assert total == 3
 
@@ -634,7 +634,7 @@ def test_search_special_characters(test_db):
     test_db.add(c)
     test_db.commit()
 
-    repo = SQLAlchemyClientRepository(test_db)
+    repo = SQLAlchemyClientRepository(test_db, "default")
     items, total = repo.buscar(query="%DROP TABLE")
     assert total == 0  # No SQL injection, just no results
 
@@ -660,7 +660,7 @@ def test_pagination_basic(test_db):
         test_db.add(c)
     test_db.commit()
 
-    repo = SQLAlchemyClientRepository(test_db)
+    repo = SQLAlchemyClientRepository(test_db, "default")
     items, total = repo.buscar(page=1, page_size=10)
     assert total == 25
     assert len(items) == 10
@@ -678,7 +678,7 @@ def test_pagination_invalid_params(test_db):
     test_db.add(c)
     test_db.commit()
 
-    repo = SQLAlchemyClientRepository(test_db)
+    repo = SQLAlchemyClientRepository(test_db, "default")
     # page=0 → offset = (0-1)*20 = -20 → treated as 0 by SQL
     items, total = repo.buscar(page=0, page_size=20)
     assert total == 1
@@ -700,7 +700,7 @@ def test_pagination_large_page_size(test_db):
         test_db.add(c)
     test_db.commit()
 
-    repo = SQLAlchemyClientRepository(test_db)
+    repo = SQLAlchemyClientRepository(test_db, "default")
     items, total = repo.buscar(page=1, page_size=999999)
     assert total == 5
     assert len(items) == 5

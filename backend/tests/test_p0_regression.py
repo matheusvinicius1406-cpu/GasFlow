@@ -208,7 +208,7 @@ def test_daily_snapshot_closes_correctly():
         service.run_daily_snapshot()
 
         # Movimenta: entrega debita 3 cheios (3 devolvidos como vazios)
-        repo = SQLAlchemyInventoryRepository(db)
+        repo = SQLAlchemyInventoryRepository(db, "default")
         repo.deliver_stock_atomic("P88888", 3, reason="Venda", reference_type="DELIVERY", reference_id="dp0-1")
 
         # Tick seguinte do poller (mesmo dia): atualiza o closing do dia

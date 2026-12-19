@@ -173,7 +173,7 @@ def _role_to_permission_level(ctx: TenantContext) -> str:
 # ── Tool Registry Setup ───────────────────────────────
 
 
-def _build_tool_registry(db: Optional[Session] = None) -> ToolRegistry:
+def _build_tool_registry(db: Optional[Session], tenant_id: str) -> ToolRegistry:
     """Build the tool registry with all available tools.
 
     Todas as tools recebem handler (AIToolsFactory) — sem handler a tool
@@ -181,7 +181,7 @@ def _build_tool_registry(db: Optional[Session] = None) -> ToolRegistry:
     só respondia perguntas genéricas.
     """
     registry = ToolRegistry()
-    factory = AIToolsFactory(db_session=db)
+    factory = AIToolsFactory(db_session=db, tenant_id=tenant_id)
 
     # READ TOOLS
     registry.register(
@@ -397,7 +397,6 @@ def _build_tool_registry(db: Optional[Session] = None) -> ToolRegistry:
                     "rua": {"type": "string"},
                     "numero": {"type": "string"},
                     "bairro": {"type": "string"},
-                    "tenant_id": {"type": "string"},
                     "ip": {"type": "string"},
                 },
                 "required": ["invite_token", "name", "phone"],
@@ -415,7 +414,6 @@ def _build_tool_registry(db: Optional[Session] = None) -> ToolRegistry:
                 "type": "object",
                 "properties": {
                     "customer_codigo": {"type": "string"},
-                    "tenant_id": {"type": "string"},
                 },
                 "required": ["customer_codigo"],
             },
@@ -428,32 +426,32 @@ def _build_tool_registry(db: Optional[Session] = None) -> ToolRegistry:
 
 # ── Global instances (lazy init) ──────────────────────
 
-_tool_registry = None
-_engine = None
+# Engine/registry por tenant: a factory das tools carrega o tenant do
+# contexto autenticado, então um singleton global vazaria o contexto de
+# um chamador para outro. Um engine por tenant (na prática, a empresa).
+_engines: Dict[str, Any] = {}
 
 
-def _get_engine():
-    """Engine singleton com registry construído uma única vez.
+def _get_engine(tenant_id: str):
+    """Engine do tenant, com registry construído uma única vez por tenant.
 
     IMPORTANTE: o registry é construído com AIToolsFactory(db_session=None)
     — cada chamada de tool abre a própria SessionLocal e a fecha, evitando
-    handlers amarrados a uma session de request que já foi fechada.
+    handlers amarrados a uma session de request que já foi fechada. O
+    tenant, porém, é o do contexto autenticado que pediu o engine.
     """
-    global _tool_registry, _engine
-    if _engine is None:
-        _tool_registry = _build_tool_registry(None)
-        _engine = AIEngine(
+    engine = _engines.get(tenant_id)
+    if engine is None:
+        engine = AIEngine(
             llm_provider=get_llm_provider(),
-            tool_registry=_tool_registry,
+            tool_registry=_build_tool_registry(None, tenant_id),
         )
-    return _engine
+        _engines[tenant_id] = engine
+    return engine
 
 
-def _get_tools():
-    global _tool_registry
-    if _tool_registry is None:
-        _get_engine()
-    return _tool_registry
+def _get_tools(tenant_id: str):
+    return _get_engine(tenant_id).tools
 
 
 # ── Fase 2: registry/executor de ferramentas ──────────────
@@ -528,7 +526,7 @@ def chat(request: ChatRequest, db: Session = Depends(get_db), ctx: TenantContext
             if screen_context.record_type or screen_context.facts:
                 system_context = screen_context.to_prompt()
 
-        engine = _get_engine()
+        engine = _get_engine(ctx.tenant_id)
         engine.conversation_repo = SQLAlchemyConversationRepository(db, ctx.tenant_id)
         engine.message_repo = SQLAlchemyMessageRepository(db)
 
@@ -753,9 +751,9 @@ def list_conversations(db: Session = Depends(get_db), ctx: TenantContext = Depen
 
 
 @router.get("/audit")
-def get_audit_log(limit: int = 50, _ctx: TenantContext = Depends(get_tenant_context)):
+def get_audit_log(limit: int = 50, ctx: TenantContext = Depends(get_tenant_context)):
     """Get AI audit log."""
-    engine = _get_engine()
+    engine = _get_engine(ctx.tenant_id)
     return engine.get_audit_log(limit=limit)
 
 

@@ -379,7 +379,7 @@ class TestReactivation:
 
         from app.application.contacts.reactivate import ReactivationService
 
-        svc = ReactivationService(db, repo, automation_repo=SQLAlchemyAutomationRepository(db))
+        svc = ReactivationService(db, repo, automation_repo=SQLAlchemyAutomationRepository(db, "default"))
         return svc, db
 
     def test_preview_lists_only_eligible(self, reactivation_env):

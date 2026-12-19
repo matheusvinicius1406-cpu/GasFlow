@@ -107,11 +107,11 @@ def repos(db):
     return {
         "conv_repo": SQLAlchemyConversationRepository(db),
         "msg_repo": SQLAlchemyConversationMessageRepository(db),
-        "client_repo": SQLAlchemyClientRepository(db),
-        "product_repo": SQLAlchemyProductRepository(db),
-        "order_repo": SQLAlchemyOrderRepository(db),
-        "item_repo": SQLAlchemyOrderItemRepository(db),
-        "inventory_repo": SQLAlchemyInventoryRepository(db),
+        "client_repo": SQLAlchemyClientRepository(db, "default"),
+        "product_repo": SQLAlchemyProductRepository(db, "default"),
+        "order_repo": SQLAlchemyOrderRepository(db, "default"),
+        "item_repo": SQLAlchemyOrderItemRepository(db, "default"),
+        "inventory_repo": SQLAlchemyInventoryRepository(db, "default"),
     }
 
 
@@ -124,7 +124,7 @@ def gateway(repos, db):
     from app.domain.ai.tools import ToolRegistry, ToolDefinition, ToolType, ToolPermission
 
     registry = ToolRegistry()
-    factory = AIToolsFactory(db_session=db)
+    factory = AIToolsFactory(db_session=db, tenant_id="default")
 
     # Register all tools
     for name, desc, tt, perm, handler, schema, conf in [
@@ -641,13 +641,13 @@ class TestConcurrency:
 
                     conv_repo = SQLAlchemyConversationRepository(thread_session)
                     msg_repo = SQLAlchemyConversationMessageRepository(thread_session)
-                    client_repo = SQLAlchemyClientRepository(thread_session)
-                    product_repo = SQLAlchemyProductRepository(thread_session)
-                    order_repo = SQLAlchemyOrderRepository(thread_session)
-                    item_repo = SQLAlchemyOrderItemRepository(thread_session)
-                    inventory_repo = SQLAlchemyInventoryRepository(thread_session)
+                    client_repo = SQLAlchemyClientRepository(thread_session, "default")
+                    product_repo = SQLAlchemyProductRepository(thread_session, "default")
+                    order_repo = SQLAlchemyOrderRepository(thread_session, "default")
+                    item_repo = SQLAlchemyOrderItemRepository(thread_session, "default")
+                    inventory_repo = SQLAlchemyInventoryRepository(thread_session, "default")
                     registry = ToolRegistry()
-                    factory = AIToolsFactory(db_session=thread_session)
+                    factory = AIToolsFactory(db_session=thread_session, tenant_id="default")
                     tools_config = [
                         (
                             "get_customer",

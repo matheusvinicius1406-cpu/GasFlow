@@ -149,26 +149,26 @@ class TestIdempotencyPersistence:
     def test_idempotency_survives_restart(self, db, idem_repo):
         """Record key → new repo instance → key still exists."""
         key = "idem-001"
-        idem_repo.record(key)
+        idem_repo.record(key, "default")
 
         new_repo = SQLAlchemyIdempotencyRepository(db)
-        assert new_repo.exists(key)
+        assert new_repo.exists(key, "default")
 
     def test_different_keys_independent(self, db, idem_repo):
         """Recording key-1 doesn't affect key-2."""
-        idem_repo.record("key-1")
-        assert idem_repo.exists("key-1")
-        assert not idem_repo.exists("key-2")
+        idem_repo.record("key-1", "default")
+        assert idem_repo.exists("key-1", "default")
+        assert not idem_repo.exists("key-2", "default")
 
     def test_no_key_bypass(self, idem_repo):
         """None/empty key always returns not found."""
-        assert not idem_repo.exists(None)
-        assert not idem_repo.exists("")
+        assert not idem_repo.exists(None, "default")
+        assert not idem_repo.exists("", "default")
 
     def test_record_idempotent(self, db, idem_repo):
         """Recording same key twice doesn't duplicate."""
-        idem_repo.record("key-dup")
-        idem_repo.record("key-dup")  # Should not raise
+        idem_repo.record("key-dup", "default")
+        idem_repo.record("key-dup", "default")  # Should not raise
         # Only one record
         count = db.query(IdempotencyKeyRecord).filter(IdempotencyKeyRecord.key == "key-dup").count()
         assert count == 1
@@ -197,8 +197,8 @@ class TestIdempotencyPersistence:
         assert repo_b.exists("shared-key", tenant_id="tenant-b") is False, (
             "VAZAMENTO: a chave da empresa A apareceu no escopo da empresa B"
         )
-        # Chamador legado sem tenant cai em `default` — também não enxerga A.
-        assert repo_b.exists("shared-key") is False
+        # Escopo `default` explícito também não enxerga A.
+        assert repo_b.exists("shared-key", "default") is False
 
         # E B consegue registrar a MESMA chave no próprio escopo.
         repo_b.record("shared-key", tenant_id="tenant-b")
@@ -336,8 +336,8 @@ class TestIdempotencyConcurrency:
         """Sequential inserts of the same key: only one record created."""
         key = "concurrent-key-001"
         repo = SQLAlchemyIdempotencyRepository(db)
-        repo.record(key)
-        repo.record(key)  # Second should be idempotent
+        repo.record(key, "default")
+        repo.record(key, "default")  # Second should be idempotent
 
         count = db.query(IdempotencyKeyRecord).filter(IdempotencyKeyRecord.key == key).count()
         assert count == 1
@@ -345,11 +345,11 @@ class TestIdempotencyConcurrency:
     def test_different_keys_both_persist(self, db):
         """Different keys both exist independently."""
         repo = SQLAlchemyIdempotencyRepository(db)
-        repo.record("key-A")
-        repo.record("key-B")
+        repo.record("key-A", "default")
+        repo.record("key-B", "default")
 
-        assert repo.exists("key-A")
-        assert repo.exists("key-B")
+        assert repo.exists("key-A", "default")
+        assert repo.exists("key-B", "default")
 
     def test_postgres_would_handle_true_concurrency(self, db):
         """Documentation: SQLite doesn't support true concurrent writes.

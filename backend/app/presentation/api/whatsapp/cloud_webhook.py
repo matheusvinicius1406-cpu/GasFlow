@@ -134,18 +134,33 @@ async def _process_and_reply(message: dict) -> bool:
 
     db = SessionLocal()
     try:
-        conv_repo = SQLAlchemyConversationRepository(db)
+        # Tenant resolvido da conta WhatsApp ("primary"), nunca do payload.
+        # Conta revogada não processa; sem linha de conta (instalação
+        # legada de empresa única) o contexto é COMPANY_TENANT_ID
+        # explícito — não um default silencioso de construtor.
+        from app.domain.security.models import COMPANY_TENANT_ID
+        from app.infrastructure.repositories.whatsapp_account_repository import (
+            SQLAlchemyWhatsAppAccountRepository,
+        )
+
+        account = SQLAlchemyWhatsAppAccountRepository(db).find_by_account_id("primary")
+        if account is not None and not account.is_active:
+            logger.warning("[cloud_api.webhook] primary account revoked; message dropped")
+            return False
+        tenant_id = account.tenant_id if account is not None else COMPANY_TENANT_ID
+
+        conv_repo = SQLAlchemyConversationRepository(db, tenant_id)
         msg_repo = SQLAlchemyConversationMessageRepository(db)
-        registry = _build_tool_registry(db)
+        registry = _build_tool_registry(db, tenant_id)
         ai_engine = AIEngine(llm_provider=get_llm_provider(), tool_registry=registry)
 
         gateway = MessageGateway(
             conversation_repo=conv_repo,
             message_repo=msg_repo,
             ai_engine=ai_engine,
-            customer_repository=SQLAlchemyClientRepository(db),
-            product_repository=SQLAlchemyProductRepository(db),
-            inventory_repository=SQLAlchemyInventoryRepository(db),
+            customer_repository=SQLAlchemyClientRepository(db, tenant_id),
+            product_repository=SQLAlchemyProductRepository(db, tenant_id),
+            inventory_repository=SQLAlchemyInventoryRepository(db, tenant_id),
         )
 
         result = gateway.process_incoming(

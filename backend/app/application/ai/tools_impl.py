@@ -14,8 +14,18 @@ from app.core.whatsapp_limits import get_whatsapp_limit_store
 class AIToolsFactory:
     """Creates tool handlers that delegate to existing use cases."""
 
-    def __init__(self, db_session=None):
+    def __init__(self, db_session=None, *, tenant_id: str):
+        # Tenant vem SEMPRE do contexto autenticado de quem constrói a
+        # factory (ctx.tenant_id / conta resolvida) — nunca de `args`,
+        # que é entrada do modelo/cliente. Omitir falha alto, como nos
+        # repositórios: tool sem contexto não lê/escreve em tenant nenhum.
+        if not tenant_id or not str(tenant_id).strip():
+            raise ValueError(
+                "AIToolsFactory exige tenant_id explícito do contexto "
+                "autenticado; args do modelo nunca definem tenant."
+            )
         self.db = db_session
+        self.tenant_id = tenant_id
 
     def _get_session(self):
         if self.db:
@@ -36,7 +46,7 @@ class AIToolsFactory:
         try:
             from app.infrastructure.repositories.client_repository import SQLAlchemyClientRepository
 
-            repo = SQLAlchemyClientRepository(session)
+            repo = SQLAlchemyClientRepository(session, self.tenant_id)
             codigo = args.get("customer_codigo")
             nome = args.get("customer_name")
             telefone = args.get("phone")
@@ -77,7 +87,7 @@ class AIToolsFactory:
         try:
             from app.infrastructure.repositories.client_repository import SQLAlchemyClientRepository
 
-            repo = SQLAlchemyClientRepository(session)
+            repo = SQLAlchemyClientRepository(session, self.tenant_id)
             busca = args.get("query", "")
             clients, total = repo.buscar(query=busca)
             return ToolResult(
@@ -104,9 +114,9 @@ class AIToolsFactory:
                 return ToolResult(success=False, error="Provide customer_codigo")
 
             uc = Customer360UseCase(
-                SQLAlchemyClientRepository(session),
-                SQLAlchemyOrderRepository(session),
-                receivable_repository=SQLAlchemyReceivableRepository(session),
+                SQLAlchemyClientRepository(session, self.tenant_id),
+                SQLAlchemyOrderRepository(session, self.tenant_id),
+                receivable_repository=SQLAlchemyReceivableRepository(session, self.tenant_id),
             )
             result = uc.execute(codigo)
             if not result:
@@ -126,8 +136,8 @@ class AIToolsFactory:
             if not codigo:
                 return ToolResult(success=False, error="Provide order_codigo")
 
-            repo = SQLAlchemyOrderRepository(session)
-            item_repo = SQLAlchemyOrderItemRepository(session)
+            repo = SQLAlchemyOrderRepository(session, self.tenant_id)
+            item_repo = SQLAlchemyOrderItemRepository(session, self.tenant_id)
             order = repo.buscar_por_codigo(codigo)
             if not order:
                 return ToolResult(success=False, error="Pedido não encontrado")
@@ -157,7 +167,7 @@ class AIToolsFactory:
         try:
             from app.infrastructure.repositories.inventory_repository import SQLAlchemyInventoryRepository
 
-            repo = SQLAlchemyInventoryRepository(session)
+            repo = SQLAlchemyInventoryRepository(session, self.tenant_id)
             codigo = args.get("product_codigo")
             if not codigo:
                 return ToolResult(success=False, error="Provide product_codigo")
@@ -186,7 +196,7 @@ class AIToolsFactory:
         try:
             from app.infrastructure.repositories.inventory_repository import SQLAlchemyInventoryRepository
 
-            repo = SQLAlchemyInventoryRepository(session)
+            repo = SQLAlchemyInventoryRepository(session, self.tenant_id)
             items = repo.list_all()
             low = [i for i in items if i.stock_status.value in ("LOW_STOCK", "OUT_OF_STOCK")]
             return ToolResult(
@@ -213,7 +223,7 @@ class AIToolsFactory:
         try:
             from app.infrastructure.repositories.inventory_repository import SQLAlchemyInventoryRepository
 
-            repo = SQLAlchemyInventoryRepository(session)
+            repo = SQLAlchemyInventoryRepository(session, self.tenant_id)
             items = repo.list_all()
             total = len(items)
             low = sum(1 for i in items if i.stock_status.value == "LOW_STOCK")
@@ -236,7 +246,7 @@ class AIToolsFactory:
         try:
             from app.infrastructure.repositories.financial_repositories import SQLAlchemyPaymentRepository
 
-            repo = SQLAlchemyPaymentRepository(session)
+            repo = SQLAlchemyPaymentRepository(session, self.tenant_id)
             order_codigo = args.get("order_codigo")
             if order_codigo:
                 payments = repo.get_by_order(order_codigo)
@@ -261,7 +271,7 @@ class AIToolsFactory:
         try:
             from app.infrastructure.repositories.financial_repositories import SQLAlchemyReceivableRepository
 
-            repo = SQLAlchemyReceivableRepository(session)
+            repo = SQLAlchemyReceivableRepository(session, self.tenant_id)
             customer = args.get("customer_codigo")
             if customer:
                 items = repo.get_by_customer(customer)
@@ -296,8 +306,8 @@ class AIToolsFactory:
                 SQLAlchemyCashMovementRepository,
             )
 
-            pay_repo = SQLAlchemyPaymentRepository(session)
-            cash_repo = SQLAlchemyCashMovementRepository(session)
+            pay_repo = SQLAlchemyPaymentRepository(session, self.tenant_id)
+            cash_repo = SQLAlchemyCashMovementRepository(session, self.tenant_id)
             balance = cash_repo.current_balance()
             payments, total = pay_repo.list_all(page=1, page_size=1000)
             total_received = sum(float(p.amount) for p in payments if p.status.value == "PAID")
@@ -318,7 +328,7 @@ class AIToolsFactory:
         try:
             from app.infrastructure.repositories.order_repository import SQLAlchemyOrderRepository
 
-            repo = SQLAlchemyOrderRepository(session)
+            repo = SQLAlchemyOrderRepository(session, self.tenant_id)
             orders = repo.listar_todos()
             total = len(orders)
             total_value = sum(float(o.total or 0) for o in orders)
@@ -338,7 +348,7 @@ class AIToolsFactory:
         try:
             from app.infrastructure.repositories.product_repository import SQLAlchemyProductRepository
 
-            repo = SQLAlchemyProductRepository(session)
+            repo = SQLAlchemyProductRepository(session, self.tenant_id)
             products = repo.listar_todos()
             busca = args.get("query", "").lower()
             if busca:
@@ -369,14 +379,14 @@ class AIToolsFactory:
             from app.infrastructure.repositories.product_repository import SQLAlchemyProductRepository
             from app.infrastructure.repositories.inventory_repository import SQLAlchemyInventoryRepository
 
-            order_repo = SQLAlchemyOrderRepository(session)
-            item_repo = SQLAlchemyOrderItemRepository(session)
+            order_repo = SQLAlchemyOrderRepository(session, self.tenant_id)
+            item_repo = SQLAlchemyOrderItemRepository(session, self.tenant_id)
             uc = CreateOrderUseCase(
                 order_repo=order_repo,
                 order_item_repo=item_repo,
-                client_repo=SQLAlchemyClientRepository(session),
-                product_repo=SQLAlchemyProductRepository(session),
-                inventory_repo=SQLAlchemyInventoryRepository(session),
+                client_repo=SQLAlchemyClientRepository(session, self.tenant_id),
+                product_repo=SQLAlchemyProductRepository(session, self.tenant_id),
+                inventory_repo=SQLAlchemyInventoryRepository(session, self.tenant_id),
             )
             order = uc.execute(args)
             return ToolResult(
@@ -396,7 +406,7 @@ class AIToolsFactory:
         try:
             from app.infrastructure.repositories.inventory_repository import SQLAlchemyInventoryRepository
 
-            repo = SQLAlchemyInventoryRepository(session)
+            repo = SQLAlchemyInventoryRepository(session, self.tenant_id)
             result = repo.add_stock_atomic(
                 product_codigo=args["product_codigo"],
                 quantity=args["quantity"],
@@ -426,10 +436,10 @@ class AIToolsFactory:
             )
 
             uc = RegisterPaymentUseCase(
-                SQLAlchemyPaymentRepository(session),
-                SQLAlchemyReceivableRepository(session),
-                SQLAlchemyCashMovementRepository(session),
-                SQLAlchemyFinancialLedgerRepository(session),
+                SQLAlchemyPaymentRepository(session, self.tenant_id),
+                SQLAlchemyReceivableRepository(session, self.tenant_id),
+                SQLAlchemyCashMovementRepository(session, self.tenant_id),
+                SQLAlchemyFinancialLedgerRepository(session, self.tenant_id),
             )
             result = uc.execute(args)
             return ToolResult(
@@ -454,7 +464,7 @@ class AIToolsFactory:
         try:
             from app.infrastructure.repositories.client_repository import SQLAlchemyClientRepository
 
-            repo = SQLAlchemyClientRepository(session)
+            repo = SQLAlchemyClientRepository(session, self.tenant_id)
             client = None
             if args.get("phone"):
                 client = repo.buscar_por_telefone(args["phone"])
@@ -548,8 +558,7 @@ class AIToolsFactory:
                     error="Muitas tentativas de cadastro. Tente novamente mais tarde.",
                 )
 
-            tenant_id = args.get("tenant_id", "default")
-            svc = ReferralService(session, tenant_id)
+            svc = ReferralService(session, self.tenant_id)
             result = svc.complete_signup(token, name, phone, address)
 
             referred = result.get("referred_client")
@@ -600,8 +609,7 @@ class AIToolsFactory:
             if not client_codigo:
                 return ToolResult(success=False, error="customer_codigo obrigatório")
 
-            tenant_id = args.get("tenant_id", "default")
-            svc = ReferralService(session, tenant_id)
+            svc = ReferralService(session, self.tenant_id)
             result = svc.client_coupons(client_codigo)
             active = result.get("active", [])
 
