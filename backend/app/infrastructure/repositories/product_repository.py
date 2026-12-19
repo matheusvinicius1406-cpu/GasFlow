@@ -4,6 +4,7 @@ Product Repository Implementation — Implementação SQLAlchemy do repositório
 
 from typing import Optional, List
 from sqlalchemy.orm import Session
+from app.domain.money import money
 from app.domain.product.entity import Product
 from app.domain.product.repository import ProductRepository
 from app.infrastructure.repositories.product_model import ProductModel
@@ -22,10 +23,11 @@ class SQLAlchemyProductRepository(TenantMixin, ProductRepository):
             codigo=model.codigo or "",
             nome=model.nome,
             tipo=model.tipo,
-            preco=model.preco,
+            # Colunas Float legadas entram pela política única (float via str).
+            preco=money(model.preco),
             cartao_habilitado=bool(model.cartao_habilitado),
-            preco_cartao_1x=model.preco_cartao_1x,
-            preco_cartao_2x=model.preco_cartao_2x,
+            preco_cartao_1x=money(model.preco_cartao_1x) if model.preco_cartao_1x is not None else None,
+            preco_cartao_2x=money(model.preco_cartao_2x) if model.preco_cartao_2x is not None else None,
             estoque=model.estoque or 0,
             ativo=bool(model.ativo),
             created_at=model.created_at,

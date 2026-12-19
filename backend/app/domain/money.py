@@ -83,7 +83,7 @@ def to_decimal(value: object) -> Decimal:
     return result
 
 
-def quantize_money(value: Decimal) -> Decimal:
+def quantize_money(value: object) -> Decimal:
     """Centavos com ROUND_HALF_UP; enorme vira ValueError, não InvalidOperation.
 
     Não aplica o teto MAX_MONEY: serve também para resultado de cálculo e
@@ -103,6 +103,17 @@ def quantize_money(value: Decimal) -> Decimal:
     except InvalidOperation as exc:
         raise ValueError("valor monetário fora da faixa suportada") from exc
     return ZERO if result == 0 else result
+
+
+def quantize_percentage(value: object) -> Decimal:
+    """Percentual com 1 casa HALF_UP em contexto isolado (nunca herda prec global)."""
+    with localcontext() as ctx:
+        ctx.prec = 50
+        try:
+            result = to_decimal(value).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+        except InvalidOperation as exc:
+            raise ValueError("percentual fora da faixa suportada") from exc
+    return Decimal("0") if result == 0 else result
 
 
 def money(value: MoneyLike) -> Decimal:
@@ -132,7 +143,7 @@ def non_negative_money(value: MoneyLike) -> Decimal:
     return result
 
 
-def rate(value: MoneyLike) -> Decimal:
+def rate(value: object) -> Decimal:
     """Taxa percentual/fixa exata, sem quantizar; finito e dentro do teto."""
     result = to_decimal(value)
     if abs(result) > MAX_RATE:

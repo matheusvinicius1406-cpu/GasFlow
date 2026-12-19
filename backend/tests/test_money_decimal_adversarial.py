@@ -279,15 +279,29 @@ def test_pix_copy_paste_rejects_non_positive_amount():
 # ── Cupom em pedido com desconto pré-existente ────────────────────────
 
 
-def test_apply_coupon_does_not_charge_existing_discount_twice():
-    """Pedido 100 + frete 0 - desconto 10 = 90; cupom fixo 10 => total 80.
+def test_coupon_dict_legacy_nan_does_not_break_listing():
+    from types import SimpleNamespace
 
-    Antes: total gravado era o new_total do domínio (90), cobrando o
-    desconto antigo de novo, com discount=20 e total inconsistente.
-    """
+    from app.presentation.api.coupons import _coupon_dict
+
+    c = SimpleNamespace(
+        id="1", code="X", name=None, description=None, type="FIXED",
+        value=Decimal("NaN"), min_order_value=Decimal("NaN"),
+        max_discount=Decimal("NaN"), applicable_products=[],
+        applicable_customers=[], start_date=None, end_date=None,
+        usage_limit=0, usage_per_customer=1, usage_count=0, is_active=True,
+        created_by=None,
+    )
+    d = _coupon_dict(c)
+    assert d["value"] is None
+    assert d["min_order_value"] is None
+    assert d["max_discount"] is None
+
+
+def _ensure_partial_orm_stubs() -> None:
+    """Stubs de models ORM só para cópias parciais sem os módulos completos."""
     import sys
     import types
-    from types import SimpleNamespace
 
     # coupon_service importa models ORM que nem toda cópia parcial tem;
     # no repo completo eles existem e nada é stubado.
@@ -321,6 +335,54 @@ def test_apply_coupon_does_not_charge_existing_discount_twice():
                     setattr(stub, attr, _Meta(attr, (_Model,), {}))
                 sys.modules[mod_name] = stub
 
+
+class _CouponFakeQuery:
+    def __init__(self, result):
+        self._result = result
+
+    def filter(self, *args):
+        return self
+
+    def first(self):
+        return self._result
+
+    def all(self):
+        return []
+
+    def count(self):
+        return 0
+
+
+class _CouponFakeDB:
+    def __init__(self, order):
+        self.order = order
+        self.added = []
+
+    def query(self, model):
+        if getattr(model, "__name__", "") == "OrderModel":
+            return _CouponFakeQuery(self.order)
+        return _CouponFakeQuery(None)  # sem resgate anterior / sem itens
+
+    def add(self, obj):
+        self.added.append(obj)
+
+    def commit(self):
+        pass
+
+    def refresh(self, obj):
+        pass
+
+
+def test_apply_coupon_does_not_charge_existing_discount_twice():
+    """Pedido 100 + frete 0 - desconto 10 = 90; cupom fixo 10 => total 80.
+
+    Antes: total gravado era o new_total do domínio (90), cobrando o
+    desconto antigo de novo, com discount=20 e total inconsistente.
+    """
+    from types import SimpleNamespace
+
+    _ensure_partial_orm_stubs()
+
     from app.application.coupon.coupon_service import CouponService
 
     now = datetime.utcnow()
@@ -337,42 +399,7 @@ def test_apply_coupon_does_not_charge_existing_discount_twice():
         usage_limit=0, usage_per_customer=1, usage_count=0, is_active=True,
     )
 
-    class _Query:
-        def __init__(self, result):
-            self._result = result
-
-        def filter(self, *args):
-            return self
-
-        def first(self):
-            return self._result
-
-        def all(self):
-            return []
-
-        def count(self):
-            return 0
-
-    class _DB:
-        def __init__(self):
-            self.added = []
-
-        def query(self, model):
-            name = getattr(model, "__name__", "")
-            if name == "OrderModel":
-                return _Query(order)
-            return _Query(None)  # sem resgate anterior / sem itens
-
-        def add(self, obj):
-            self.added.append(obj)
-
-        def commit(self):
-            pass
-
-        def refresh(self, obj):
-            pass
-
-    service = CouponService(_DB(), "t1")
+    service = CouponService(_CouponFakeDB(order), "t1")
     service.get_by_code = lambda code: coupon
     result = service.apply_to_order("000001", "DEZ")
 

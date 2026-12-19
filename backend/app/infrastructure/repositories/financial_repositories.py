@@ -6,12 +6,13 @@ Atomic transactions for financial operations.
 """
 
 from datetime import date, datetime
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from typing import Any, Optional, List, Tuple, Dict, cast
 from sqlalchemy.orm import Session
 from app.infrastructure.repositories.tenant_mixin import TenantMixin
 from sqlalchemy import CursorResult, func, text, or_
 
+from app.domain.money import quantize_money
 from app.domain.financial.payment import Payment, PaymentStatus, PaymentMethod
 from app.domain.financial.receivable import Receivable, ReceivableStatus
 from app.domain.financial.expense import Expense, ExpenseStatus, ExpenseCategory
@@ -55,9 +56,7 @@ def _parse_day(value) -> date:
 def _to_decimal(val) -> Decimal:
     if val is None:
         return Decimal("0.00")
-    if isinstance(val, Decimal):
-        return val
-    return Decimal(str(val)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return quantize_money(val)
 
 
 def _apply_common_filters(
@@ -576,7 +575,7 @@ class SQLAlchemyExpenseRepository(TenantMixin, ExpenseRepository):
         if amount is not None:
             if amount <= 0:
                 raise ValueError("Expense amount must be > 0")
-            values[ExpenseModel.amount] = amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            values[ExpenseModel.amount] = quantize_money(amount)
         if category is not None:
             values[ExpenseModel.category] = category.value if hasattr(category, "value") else str(category)
         if notes is not None:

@@ -50,6 +50,15 @@ def _svc(db: Session = Depends(get_db), ctx: TenantContext = Depends(get_tenant_
     return CouponService(db, ctx.tenant_id)
 
 
+def _safe_coupon_number(serializer, value, field: str, coupon_id) -> Optional[float]:
+    """Serializa número do cupom; legado NaN/Infinity não derruba a listagem."""
+    try:
+        return serializer(value)
+    except (ValueError, TypeError):
+        logger.warning("coupon.invalid_amount coupon_id=%s field=%s", coupon_id, field)
+        return None
+
+
 def _coupon_dict(c) -> dict:
     return {
         "id": c.id,
@@ -57,12 +66,18 @@ def _coupon_dict(c) -> dict:
         "name": c.name,
         "description": c.description,
         "type": c.type,
-        # Número JSON via política única: float legado NaN/Infinity levanta
-        # ValueError (fail-loud, não vaza NaN como JSON inválido); negativo
-        # legado serializa como está — quem rejeita é from_model/validate.
-        "value": rate_to_json_number(c.value) if c.value is not None else None,
-        "min_order_value": money_to_json_number(c.min_order_value or 0),
-        "max_discount": money_to_json_number(c.max_discount) if c.max_discount is not None else None,
+        # Número JSON via política única; valor legado inválido (NaN/Infinity)
+        # vira null (com log) em vez de 500 na listagem — a aplicação/validação
+        # continua recusando o cupom pela política de domínio.
+        "value": _safe_coupon_number(rate_to_json_number, c.value, "value", c.id)
+        if c.value is not None
+        else None,
+        "min_order_value": _safe_coupon_number(
+            money_to_json_number, c.min_order_value if c.min_order_value is not None else 0, "min_order_value", c.id
+        ),
+        "max_discount": _safe_coupon_number(money_to_json_number, c.max_discount, "max_discount", c.id)
+        if c.max_discount is not None
+        else None,
         "applicable_products": list(c.applicable_products or []),
         "applicable_customers": list(c.applicable_customers or []),
         "start_date": c.start_date.isoformat() if c.start_date else None,

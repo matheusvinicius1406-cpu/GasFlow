@@ -12,11 +12,11 @@ from app.presentation.dependencies import get_tenant_context
 from app.domain.security.models import TenantContext
 
 logger = logging.getLogger("gasflow.dashboard")
-from decimal import Decimal, ROUND_HALF_UP, localcontext
+from decimal import Decimal, localcontext
 from typing import Any
 from datetime import datetime, date
 
-from app.domain.money import ZERO, money_to_json_number, quantize_money, sum_money, to_decimal
+from app.domain.money import ZERO, money_to_json_number, quantize_money, quantize_percentage, sum_money, to_decimal
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
@@ -28,9 +28,7 @@ def _trend(current, previous) -> dict[str, Any]:
         return {"value": 0, "positive": current >= 0}
     with localcontext() as ctx:
         ctx.prec = 50
-        pct = (((current - previous) / previous) * 100).quantize(
-            Decimal("0.1"), rounding=ROUND_HALF_UP
-        )
+        pct = quantize_percentage(((current - previous) / previous) * 100)
     return {"value": float(abs(pct)), "positive": pct >= 0}
 
 
