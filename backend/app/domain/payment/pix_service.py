@@ -100,8 +100,12 @@ def build_pix_copy_paste(
     payload += _field("53", "986")
     if amount is not None:
         # Quantiza HALF_UP antes de formatar: f"{Decimal('2.675'):.2f}"
-        # sozinho arredondaria half-even para 2.67 no BR Code.
-        payload += _field("54", f"{money(amount):.2f}".replace(".", ","))
+        # sozinho arredondaria half-even para 2.67 no BR Code. Valor <= 0
+        # não entra no BR Code ("-5,00" é payload inválido).
+        amount = money(amount)
+        if amount <= 0:
+            raise ValueError("Valor do PIX deve ser maior que zero")
+        payload += _field("54", f"{amount:.2f}".replace(".", ","))
     payload += _field("58", "BR")
     payload += _field("59", _normalize(merchant_name)[:25])
     payload += _field("60", _normalize(merchant_city)[:15])

@@ -6,6 +6,7 @@ Each tenant configures their own payment methods and PIX keys.
 """
 
 from dataclasses import dataclass, field
+from decimal import localcontext
 from datetime import datetime
 from decimal import Decimal
 from enum import Enum
@@ -81,6 +82,8 @@ class PaymentMethod:
         self.discount_value = rate(self.discount_value)
         if self.fee_value < 0 or self.discount_value < 0:
             raise ValueError("fee_value/discount_value não podem ser negativos")
+        if self.discount_type == "PERCENTAGE" and self.discount_value > 100:
+            raise ValueError("desconto percentual não pode exceder 100%")
 
     created_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
     updated_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
@@ -94,21 +97,34 @@ class PaymentMethod:
         que a base zera o valor (nunca negativo); base negativa é erro.
         """
         amount = non_negative_money(base_amount)
+        # Revalida na hora do cálculo: dataclass é mutável e um fee_value
+        # trocado depois da construção não pode virar desconto disfarçado.
         discount_value = rate(self.discount_value)
         fee_value = rate(self.fee_value)
+        if discount_value < 0 or fee_value < 0:
+            raise ValueError("fee_value/discount_value não podem ser negativos")
+        if self.discount_type == "PERCENTAGE" and discount_value > 100:
+            raise ValueError("desconto percentual não pode exceder 100%")
 
-        if self.discount_type == "PERCENTAGE":
-            amount -= amount * discount_value / Decimal("100")
-        elif self.discount_type == "FIXED":
-            amount -= discount_value
+        # localcontext: percentual não herda prec do contexto global.
+        with localcontext() as ctx:
+            ctx.prec = 50
+            if self.discount_type == "PERCENTAGE":
+                amount -= amount * discount_value / Decimal("100")
+            elif self.discount_type == "FIXED":
+                amount -= discount_value
 
-        if self.fee_type == "PERCENTAGE":
-            amount += amount * fee_value / Decimal("100")
-        elif self.fee_type == "FIXED":
-            amount += fee_value
+            if self.fee_type == "PERCENTAGE":
+                amount += amount * fee_value / Decimal("100")
+            elif self.fee_type == "FIXED":
+                amount += fee_value
 
         result = quantize_money(amount)
-        return result if result > 0 else ZERO
+        if result <= 0:
+            return ZERO
+        # Resultado acima do teto Numeric(10,2) não é persistível como
+        # pagamento: falha limpo aqui em vez de devolver valor impossível.
+        return non_negative_money(result)
 
     def to_dict(self) -> dict:
         return {

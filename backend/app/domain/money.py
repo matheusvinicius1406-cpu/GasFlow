@@ -146,13 +146,23 @@ def sum_money(values: Iterable[object]) -> Decimal:
     Cada parcela entra por ``to_decimal`` (float legado via str) e o total
     quantiza em centavos no fim — 10 x 0.10 == 1.00 exato.
     """
-    total = sum((to_decimal(v or 0) for v in values), Decimal("0"))
+    # None é parcela ausente (coluna legada nula); ""/False NÃO são zero —
+    # mascarar inválido como 0 esconderia corrupção no total.
+    parcels = [Decimal("0") if v is None else to_decimal(v) for v in values]
+    # localcontext: a soma não pode herdar prec baixa do contexto global de
+    # quem chama (prec=5 transformava 123456.78+0.01 em 123460.00).
+    with localcontext() as ctx:
+        ctx.prec = 50
+        total = sum(parcels, Decimal("0"))
     return quantize_money(total)
 
 
 def change_due(paid: MoneyLike, total: MoneyLike) -> Decimal:
     """Troco = pago - total, em centavos. Negativo = falta pagar (não é erro)."""
-    return quantize_money(to_decimal(paid) - to_decimal(total))
+    with localcontext() as ctx:
+        ctx.prec = 50
+        diff = to_decimal(paid) - to_decimal(total)
+    return quantize_money(diff)
 
 
 def money_to_json_number(value: object) -> float:

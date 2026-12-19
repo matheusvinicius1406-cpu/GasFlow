@@ -13,7 +13,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 
-from app.domain.money import non_negative_money, quantize_money
+from app.domain.money import non_negative_money
 
 
 @dataclass
@@ -38,6 +38,10 @@ class OrderItem:
             raise ValueError("Código do produto é obrigatório")
         if not self.product_nome:
             raise ValueError("Nome do produto é obrigatório")
+        # bool é subclasse de int e float/str quebrariam com TypeError (500
+        # fora da borda): quantidade é int > 0, sem coerção silenciosa.
+        if isinstance(self.quantity, bool) or not isinstance(self.quantity, int):
+            raise ValueError("Quantidade deve ser um inteiro maior que 0")
         if self.quantity <= 0:
             raise ValueError("Quantidade deve ser maior que 0")
         # Decimal em centavos (float legado entra via str, nunca binário);
@@ -47,11 +51,16 @@ class OrderItem:
         # Subtotal sempre derivado em Decimal — valor vindo de fora (coluna
         # legada) é requantizado, não confiado como float.
         if self.subtotal is None:
-            self.subtotal = quantize_money(self.quantity * self.unit_price)
+            # non_negative_money: subtotal derivado também respeita o teto
+            # Numeric(10,2) — qty x preço acima dele falha aqui (ValueError
+            # limpo), não como overflow no INSERT.
+            self.subtotal = non_negative_money(self.quantity * self.unit_price)
         else:
-            self.subtotal = quantize_money(self.subtotal)
+            # Subtotal vindo de fora (coluna) é requantizado E validado:
+            # negativo ou acima do teto é corrupção, não histórico válido.
+            self.subtotal = non_negative_money(self.subtotal)
 
     @property
     def valor_total(self) -> Decimal:
         """Retorna o valor total do item (Decimal em centavos)."""
-        return quantize_money(self.quantity * self.unit_price)
+        return non_negative_money(self.quantity * self.unit_price)

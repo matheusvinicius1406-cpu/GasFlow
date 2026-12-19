@@ -86,7 +86,7 @@ class CreateOrderUseCase:
             raise ValueError(f"Produto {product.nome} está desativado")
 
         quantity = item_data.get("quantity", 1)
-        if quantity <= 0:
+        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
             raise ValueError(f"Quantidade inválida para {product.nome}")
 
         available = self._available_stock(product)
@@ -128,12 +128,12 @@ class CreateOrderUseCase:
         # negativo era silenciosamente zerado, escondendo erro do cliente).
         delivery_fee = non_negative_money(data.get("delivery_fee", ZERO))
         discount = non_negative_money(data.get("discount", ZERO))
-        subtotal = quantize_money(subtotal)
+        subtotal = non_negative_money(subtotal)
 
         if discount > subtotal:
             raise ValueError(f"Desconto (R$ {discount:.2f}) não pode exceder subtotal (R$ {subtotal:.2f})")
 
-        total = quantize_money(subtotal + delivery_fee - discount)
+        total = non_negative_money(subtotal + delivery_fee - discount)
         if total < 0:
             raise ValueError(f"Total (R$ {total:.2f}) não pode ser negativo")
 

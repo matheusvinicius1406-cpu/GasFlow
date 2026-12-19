@@ -167,6 +167,18 @@ class PaymentService:
         self, tenant_id: str, code: str, name: str, payment_type: str = "CUSTOM", **kwargs
     ) -> PaymentMethod:
         """Create a payment method for a tenant."""
+        # Valida ANTES de persistir: no caminho DB o domínio só era
+        # construído depois do commit, então fee/discount negativo gravava
+        # linha envenenada e toda listagem seguinte quebrava na leitura.
+        for key in ("fee_value", "discount_value"):
+            if kwargs.get(key) is not None:
+                kwargs[key] = rate(kwargs[key])
+                if kwargs[key] < 0:
+                    raise ValueError(f"{key} não pode ser negativo")
+        if kwargs.get("discount_type") == "PERCENTAGE" and kwargs.get(
+            "discount_value", 0
+        ) > 100:
+            raise ValueError("desconto percentual não pode exceder 100%")
         if self._use_db:
             model = self._get_method_repo().create(
                 tenant_id=tenant_id,
@@ -194,10 +206,17 @@ class PaymentService:
                 kwargs[key] = rate(kwargs[key])
                 if kwargs[key] < 0:
                     raise ValueError(f"{key} não pode ser negativo")
+        existing = self.get_method(method_id, tenant_id)
+        if existing is None:
+            return None
+        merged_discount_type = kwargs.get("discount_type", existing.discount_type)
+        merged_discount_value = kwargs.get("discount_value", existing.discount_value)
+        if merged_discount_type == "PERCENTAGE" and merged_discount_value > 100:
+            raise ValueError("desconto percentual não pode exceder 100%")
         if self._use_db:
             model = self._get_method_repo().update(method_id, **kwargs)
             return self._method_model_to_domain(model) if model else None
-        method = self.get_method(method_id, tenant_id)
+        method = existing
         if not method:
             return None
         with self._lock:
@@ -390,6 +409,8 @@ class PaymentService:
     ) -> Payment:
         """Create a payment for an order."""
         amount = non_negative_money(amount)
+        if amount <= 0:
+            raise ValueError("Valor do pagamento deve ser maior que zero")
         method = self.get_method_by_code(method_code, tenant_id)
         method_name = method.name if method else method_code
 

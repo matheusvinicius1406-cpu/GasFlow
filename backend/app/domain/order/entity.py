@@ -22,7 +22,7 @@ from decimal import Decimal
 from enum import Enum
 from typing import Optional, List
 
-from app.domain.money import ZERO, non_negative_money, quantize_money, sum_money
+from app.domain.money import ZERO, non_negative_money, sum_money
 
 
 class OrderStatus(str, Enum):
@@ -125,7 +125,11 @@ class Order:
         Tudo em Decimal: subtotal é soma exata dos itens, total quantiza em
         centavos HALF_UP uma única vez no fim.
         """
-        self.subtotal = sum_money(item.subtotal or ZERO for item in self.items)
+        # Soma de itens pode passar do teto de uma coluna; o subtotal do
+        # pedido NÃO pode (Numeric(10,2)): valida aqui, não no INSERT.
+        self.subtotal = non_negative_money(
+            sum_money(item.subtotal or ZERO for item in self.items)
+        )
         self.delivery_fee = non_negative_money(self.delivery_fee)
         self.discount = non_negative_money(self.discount)
 
@@ -133,7 +137,9 @@ class Order:
         if self.discount > self.subtotal:
             raise ValueError(f"Desconto (R$ {self.discount:.2f}) não pode exceder subtotal (R$ {self.subtotal:.2f})")
 
-        self.total = quantize_money(self.subtotal + self.delivery_fee - self.discount)
+        self.total = non_negative_money(
+            self.subtotal + self.delivery_fee - self.discount
+        )
 
         # Total não pode ser negativo
         if self.total < 0:
