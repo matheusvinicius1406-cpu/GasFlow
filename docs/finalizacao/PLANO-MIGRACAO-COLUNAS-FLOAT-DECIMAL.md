@@ -8,7 +8,8 @@ Estado em 19/12/2026 (Onda 2, frente B, empilhada no PR #107):
   cash_sessions).
 - Ainda são `Float`: `products.preco`, `products.preco_cartao_1x/2x`
   (`product_model.py`), `payment_methods.fee_value/discount_value` e
-  `payments.amount` do serviço de pagamento (`payment_model.py`), e o preço
+  `service_payments.amount` do serviço de pagamento (`payment_model.py`;
+  atenção: `payments.amount` do financeiro já é Numeric, tabela distinta), e o preço
   por segmento (`ProductSegmentPriceModel.preco`, em `client_model.py`).
 
 Nesta onda o cálculo interno virou Decimal (`app/domain/money.py`) e o float
@@ -26,7 +27,8 @@ revisão da Onda 1 vetou.
    Sem restore testado, não migrar.
 2. **Inventário de valores**: por coluna, contar linhas, `min/max`, nulos e
    valores com mais de 2 casas decimais (fee/discount percentual pode ter
-   3+ casas legítimas — essas colunas viram `Numeric(12,6)`, não `(10,2)`;
+   3+ casas legítimas — essas colunas viram `Numeric(13,6)` no mínimo
+   (ver correção 2 abaixo), não `(10,2)`;
    preço/amount viram `Numeric(10,2)`).
 3. **Comparação de totais antes**: registrar, por tenant, `SUM` quantizado
    em centavos de cada coluna monetária e contagem de linhas. É a foto que
@@ -56,3 +58,47 @@ revisão da Onda 1 vetou.
   dashboard) continuam saindo como número JSON de 1 casa — são indicador,
   não dinheiro; o cálculo já é Decimal.
 - Coordenadas, scores e durações seguem float: não são valores monetários.
+
+## Correções da revisão adversarial (#109, 19/12/2026)
+
+O plano acima tinha furos que precisam entrar ANTES de qualquer migration:
+
+1. **Inventário de valores inválidos é gate, não curiosidade**: coluna
+   `Float`/`double precision` pode guardar `NaN`, `Infinity`, negativo e
+   valor acima de `99.999.999,99`. Contar por coluna/tenant essas linhas
+   (Postgres: `coluna IS NULL`, `coluna <> coluna` p/ NaN,
+   `abs(coluna) = 'Infinity'::float8`, `coluna < 0`,
+   `abs(coluna) > 99999999.99`) e **parar** se houver qualquer uma:
+   `ROUND(NaN::numeric, 2)` e overflow de `Numeric(10,2)` quebram o
+   `ALTER TABLE` no meio, e preço negativo migrado continua sendo
+   rejeitado pelo domínio na leitura (linha envenenada). Regularizar
+   antes, com decisão registrada por linha.
+2. **Precisão de taxa**: `fee_value`/`discount_value` aceitam hoje taxa de
+   até `1.000.000` (`MAX_RATE`) com casas decimais arbitrárias.
+   `Numeric(12,6)` NÃO comporta `1000000.000000` (precisa de 13 dígitos:
+   `Numeric(13,6)` no mínimo) e arredonda silenciosamente taxa com mais
+   de 6 casas (ex.: `2.9999999%`). Inventariar `max(abs(coluna))` e casas
+   decimais reais; se houver taxa >6 casas, decidir explicitamente
+   (mais escala ou arredondamento aceito e registrado) — nunca truncar
+   em silêncio.
+3. **Comparação de totais é por linha arredondada, não `SUM` cru**:
+   `SUM(coluna)` em float e depois arredondar difere centavos de
+   `SUM(ROUND(coluna::numeric, 2))` quando há valores com >2 casas.
+   A foto "antes" correta é, por tenant/coluna: contagem de linhas,
+   `SUM(ROUND(coluna::numeric, 2))` (o valor que a migration vai gravar),
+   contagem de linhas cujo valor muda com o arredondamento e soma dos
+   deltas. Depois da migration, `SUM(coluna)` tem que igualar essa foto
+   centavo a centavo; divergência = rollback.
+4. **Confirmar a lista de colunas no banco real**, não só nos models:
+   consultar `information_schema.columns` por `double precision`/`real`
+   em todas as tabelas do schema (cupons, notas de compra e tabelas
+   legadas podem ter Float fora dos models conhecidos) e incluir cada
+   coluna monetária encontrada no inventário — ou registrar por que não
+   é dinheiro (coordenada/score).
+5. **Rollback explícito**: a migration reversa declara o cast
+   (`USING coluna::double precision`), roda na mesma janela de lock do
+   `ALTER TABLE` (lock exclusivo — janela de manutenção, não horário de
+   pico) e só é "sem perda" para valores que já estavam em centavos/6
+   casas; taxa gravada depois da migration com mais precisão que o
+   `double` representa volta aproximada. Se a comparação do item 3
+   falhar, o rollback é o restore do backup, não o cast reverso.
