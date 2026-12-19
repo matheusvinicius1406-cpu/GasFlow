@@ -112,3 +112,57 @@ def test_token_anterior_aceito_na_janela_de_rotacao(client, monkeypatch):
         headers={"x-relay-token": "token-antigo-0123456789"},
     )
     assert resp.status_code == 200
+
+
+def test_ws_legado_query_valida_com_subprotocol_generico_aceito(client):
+    # Cliente legado: ?token= válido + subprotocol genérico (não é o token).
+    # O subprotocol genérico não pode rejeitar a conexão.
+    with client.websocket_connect(
+        f"/relay/ws?tenant=tenant-ws-legado-sub&token={TOKEN}",
+        subprotocols=["gasflow-relay"],
+    ):
+        pass
+
+
+def test_ws_token_como_segundo_subprotocol_aceito(client):
+    # Cada subprotocol oferecido é tentado como token, não só o primeiro.
+    with client.websocket_connect(
+        "/relay/ws?tenant=tenant-ws-sub2",
+        subprotocols=["gasflow-relay", TOKEN],
+    ):
+        pass
+
+
+def test_ws_subprotocol_generico_e_query_errada_rejeitado(client):
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with client.websocket_connect(
+            f"/relay/ws?tenant=tenant-ws-sub-errado&token={WRONG}",
+            subprotocols=["gasflow-relay"],
+        ):
+            pass
+    assert exc.value.code == 4401
+
+
+def test_previous_sozinho_autentica_sem_503(client, monkeypatch):
+    # Janela de rotação com só RELAY_TOKEN_PREVIOUS configurado.
+    monkeypatch.setattr(relay_main, "RELAY_TOKEN", "")
+    monkeypatch.setattr(relay_main, "RELAY_TOKEN_PREVIOUS", "token-antigo-0123456789")
+    resp = client.post(
+        "/driver/location",
+        json=BATCH,
+        headers={"x-relay-token": "token-antigo-0123456789"},
+    )
+    assert resp.status_code == 200
+    resp = client.post(
+        "/driver/location", json=BATCH, headers={"x-relay-token": WRONG}
+    )
+    assert resp.status_code == 401
+
+
+def test_sem_nenhum_token_configurado_503(client, monkeypatch):
+    monkeypatch.setattr(relay_main, "RELAY_TOKEN", "")
+    monkeypatch.setattr(relay_main, "RELAY_TOKEN_PREVIOUS", "")
+    resp = client.post(
+        "/driver/location", json=BATCH, headers={"x-relay-token": TOKEN}
+    )
+    assert resp.status_code == 503

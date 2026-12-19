@@ -20,6 +20,15 @@ compatibilidade com o cliente atual, ``?token=`` na query string — este
 último é DEPRECADO: query string vaza em log de proxy/túnel e histórico.
 Remover o fallback de query assim que o desktop enviar o header.
 
+ATENÇÃO (subprotocol): quando o token vem via ``Sec-WebSocket-Protocol``,
+o servidor é obrigado a devolvê-lo no header de RESPOSTA do handshake
+(``accept(subprotocol=<token>)``), senão o browser aborta a conexão. Ou
+seja, o token trafega também na resposta e pode parar em log de
+proxy/túnel/ferramenta de diagnóstico que capture headers — vazamento
+análogo ao da query string, só que no sentido contrário. Por isso o
+header ``X-Relay-Token`` é o caminho preferido e o subprotocol é só para
+cliente que não consegue setar header (browser).
+
 Código local apenas — o deploy no Fly.io fica para o dono do projeto
 (fly deploy + secrets), conforme decidido na sessão.
 """
@@ -95,17 +104,34 @@ _last_position: Dict[str, Dict[str, Any]] = {}
 # ── Auth simples ─────────────────────────────────────────────
 
 
-def _check_token(token: str) -> None:
-    if not RELAY_TOKEN:
-        raise HTTPException(503, detail="Relay sem RELAY_TOKEN configurado")
+def _accepted_tokens() -> List[str]:
+    """Tokens configurados (atual e/ou anterior da janela de rotação).
+
+    RELAY_TOKEN_PREVIOUS sozinho também autentica: durante a rotação pode
+    existir só ele configurado, e isso não é "relay sem token" (503).
+    503 é só quando NENHUM dos dois está configurado (fail-closed).
+    """
+    return [t for t in (RELAY_TOKEN, RELAY_TOKEN_PREVIOUS) if t]
+
+
+def _token_valid(token: str) -> bool:
     # Comparação em tempo constante: `!=` vaza, por timing, quantos
     # caracteres iniciais do token estão corretos. compare_digest exige
     # mesmo tipo; encode() evita TypeError com caracteres não-ASCII.
-    accepted = [RELAY_TOKEN] + ([RELAY_TOKEN_PREVIOUS] if RELAY_TOKEN_PREVIOUS else [])
-    if not token or not any([
+    # any() sobre a lista (sem curto-circuito por candidato errado além do
+    # primeiro match) — no máximo 2 candidatos.
+    if not token:
+        return False
+    return any(
         hmac.compare_digest(token.encode("utf-8"), candidate.encode("utf-8"))
-        for candidate in accepted
-    ]):
+        for candidate in _accepted_tokens()
+    )
+
+
+def _check_token(token: str) -> None:
+    if not _accepted_tokens():
+        raise HTTPException(503, detail="Relay sem RELAY_TOKEN configurado")
+    if not _token_valid(token):
         raise HTTPException(401, detail="Invalid relay token")
 
 
@@ -115,7 +141,13 @@ def _ws_token(ws: WebSocket, query_token: str) -> "tuple[str, Optional[str]]":
     Ordem: header X-Relay-Token > Sec-WebSocket-Protocol > ?token=
     (legado/deprecado). Retorna (token, subprotocol_a_aceitar): quando o
     token vem via subprotocol, o servidor precisa devolvê-lo no accept(),
-    senão o cliente (browser) aborta a conexão.
+    senão o cliente (browser) aborta a conexão (e o token volta no header
+    de resposta — ver docstring do módulo).
+
+    Cliente legado pode oferecer um subprotocol GENÉRICO (ex.:
+    "gasflow-relay") junto do ?token= válido: subprotocol que não é o
+    token NÃO pode rejeitar a conexão. Por isso cada subprotocol oferecido
+    é tentado como token e, se nenhum autenticar, cai para o ?token=.
     """
     header_token = ws.headers.get("x-relay-token", "")
     if header_token:
@@ -125,8 +157,9 @@ def _ws_token(ws: WebSocket, query_token: str) -> "tuple[str, Optional[str]]":
         for p in ws.headers.get("sec-websocket-protocol", "").split(",")
         if p.strip()
     ]
-    if offered:
-        return offered[0], offered[0]
+    for candidate in offered:
+        if _token_valid(candidate):
+            return candidate, candidate
     return query_token, None
 
 
