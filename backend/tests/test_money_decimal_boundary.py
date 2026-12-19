@@ -67,6 +67,9 @@ def test_rate_is_exact_decimal_not_quantized():
 
 def test_order_totals_without_float_drift():
     # 3 x 33.33 + taxa 5.005 - desconto 10.004, tudo em Decimal na borda.
+    # Cada campo monetário quantiza em centavos na entrada (5.005 -> 5.01,
+    # 10.004 -> 10.00), então o total é 99.99 + 5.01 - 10.00 = 95.00 —
+    # não 94.99, que seria o resultado sem quantizar os campos.
     order = OrderCreate(
         client_codigo="C1",
         items=[{"product_codigo": "P13", "quantity": 3}],
@@ -76,7 +79,7 @@ def test_order_totals_without_float_drift():
     assert order.delivery_fee == Decimal("5.01")
     assert order.discount == Decimal("10.00")
     subtotal = Decimal("33.33") * 3
-    assert subtotal + order.delivery_fee - order.discount == Decimal("94.99")
+    assert subtotal + order.delivery_fee - order.discount == Decimal("95.00")
 
 
 def test_ten_cents_sum_is_exact():
@@ -165,3 +168,34 @@ def test_non_negative_money_rejects_negative_after_rounding():
             items=[{"product_codigo": "P13", "quantity": 1}],
             discount="-1.00",
         )
+
+
+# ── Regressão revisão: valor enorme (422, não 500) e -0.00 ────────────
+
+
+@pytest.mark.parametrize("raw", ["1e30", 1e30, Decimal("1e30"), "-1e30"])
+def test_money_huge_value_is_validation_error_not_invalid_operation(raw):
+    # quantize de 1e30 estoura a precisão do contexto Decimal
+    # (InvalidOperation, que não é ValueError): sem converter, escaparia
+    # da validação e viraria 500 em vez de 422.
+    with pytest.raises(ValidationError):
+        _Probe(amount=raw)
+    with pytest.raises(ValueError):
+        quantize_money(Decimal("1e30"))
+
+
+def test_money_negative_zero_normalizes_to_positive_zero():
+    probe = _Probe(amount="-0.004")
+    assert probe.amount == Decimal("0.00")
+    assert not probe.amount.is_signed()  # não é -0.00
+    assert json.loads(probe.model_dump_json())["amount"] == 0.0
+    assert quantize_money(Decimal("-0.001")) == Decimal("0.00")
+    assert not quantize_money(Decimal("-0.001")).is_signed()
+
+
+def test_non_negative_entry_points_reject_negative():
+    # ProductCreate.preco é NonNegativeMoney (responses seguem Money).
+    with pytest.raises(ValidationError):
+        ProductCreate(nome="P13", tipo="GAS", preco="-1.00")
+    # -0.004 quantiza para 0.00: não é negativo, aceita.
+    assert ProductCreate(nome="P13", tipo="GAS", preco="-0.004").preco == Decimal("0.00")

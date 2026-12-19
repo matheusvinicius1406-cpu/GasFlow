@@ -20,12 +20,12 @@ também expostas aqui (mesma implementação) para compatibilidade com o plano.
 import logging
 
 from decimal import Decimal
-from typing import List, Optional
+from typing import Annotated, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app.presentation.schemas.money import DecimalRate, Money
+from app.presentation.schemas.money import DecimalRate, Money, NonNegativeMoney
 
 from app.infrastructure.database.dependencies import get_db
 from sqlalchemy.orm import Session
@@ -80,8 +80,8 @@ class CouponCreate(BaseModel):
     description: Optional[str] = None
     type: str
     value: Optional[DecimalRate] = None
-    min_order_value: Money = Decimal("0.00")
-    max_discount: Optional[Money] = None
+    min_order_value: NonNegativeMoney = Decimal("0.00")
+    max_discount: Optional[NonNegativeMoney] = None
     applicable_products: List[str] = Field(default_factory=list)
     applicable_customers: List[str] = Field(default_factory=list)
     start_date: Optional[str] = None
@@ -153,7 +153,10 @@ def validate_coupon(
     code: str,
     order_codigo: Optional[str] = Query(default=None),
     order_total: Optional[Money] = Query(default=None),
-    delivery_fee: Money = Query(default=Decimal("0.00")),
+    # Annotated + Query(): na forma `Money = Query(default=...)` o FastAPI
+    # descarta os metadados do Annotated e o BeforeValidator do Money não
+    # roda (5.005 passava sem quantizar e 1e30 sem virar 422).
+    delivery_fee: Annotated[Money, Query()] = Decimal("0.00"),
     client_codigo: Optional[str] = Query(default=None),
     products: Optional[str] = Query(default=None, description="csv de product_codigo"),
     svc: CouponService = Depends(_svc),

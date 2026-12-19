@@ -15,6 +15,11 @@ Decisões (documentadas para não regredir):
   a precisão é garantida na entrada/cálculo da borda, e o número
   emitido é o float mais próximo do valor em centavos (ex.: 10.10 -> 10.1,
   igual ao contrato anterior).
+- ESCOPO: Decimal é só a BORDA (entrada/saída dos schemas). O cálculo a
+  jusante continua float — ex.: ``PaymentMethod.calculate_amount`` recebe
+  e devolve float, e ``model_dump()`` emite número para os use cases
+  legados. Não afirmar "dinheiro Decimal ponta a ponta": fechar isso é
+  frente própria (domínio + colunas), não este tipo.
 - ``DecimalRate`` é para valor que pode ser percentual OU fixo
   (fee/discount de método de pagamento, valor de cupom): Decimal exato
   sem quantizar em centavos, para não truncar percentual como 2.999%.
@@ -34,8 +39,19 @@ ZERO = Decimal("0.00")
 
 
 def quantize_money(value: Decimal) -> Decimal:
-    """Arredonda para centavos com ROUND_HALF_UP (padrão do domínio)."""
-    return value.quantize(CENT, rounding=ROUND_HALF_UP)
+    """Arredonda para centavos com ROUND_HALF_UP (padrão do domínio).
+
+    Valor enorme (ex.: 1e30) estoura a precisão do contexto Decimal e o
+    quantize levanta InvalidOperation — que NÃO é ValueError, então
+    escaparia da validação do Pydantic e viraria 500. Converter para
+    ValueError faz a borda responder 422, como qualquer entrada inválida.
+    -0.00 normaliza para 0.00 (sinal de zero não é dinheiro).
+    """
+    try:
+        result = value.quantize(CENT, rounding=ROUND_HALF_UP)
+    except InvalidOperation as exc:
+        raise ValueError("valor monetário fora da faixa suportada") from exc
+    return ZERO if result == 0 else result
 
 
 def _to_decimal(value: object) -> Decimal:
@@ -68,7 +84,12 @@ def _non_negative(value: Decimal) -> Decimal:
 def _serialize_money(value: Decimal) -> float:
     # Contrato numérico atual (painel/mobile: number). O valor já está
     # quantizado em centavos; float aqui é só a forma de transporte.
-    return float(quantize_money(value))
+    # Mesma proteção do quantize: valor enorme vindo de coluna legada /
+    # model_construct não pode estourar InvalidOperation na serialização.
+    try:
+        return float(quantize_money(value))
+    except InvalidOperation as exc:
+        raise ValueError("valor monetário fora da faixa suportada") from exc
 
 
 def _serialize_rate(value: Decimal) -> float:

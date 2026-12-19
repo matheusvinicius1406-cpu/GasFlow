@@ -6,13 +6,13 @@ from datetime import datetime
 from typing import Optional
 from pydantic import BaseModel
 
-from app.presentation.schemas.money import Money
+from app.presentation.schemas.money import Money, NonNegativeMoney
 
 
 class ProductCreate(BaseModel):
     nome: str
     tipo: str
-    preco: Money
+    preco: NonNegativeMoney
     estoque: int = 0
     cartao_habilitado: bool = False
     preco_cartao_1x: Optional[Money] = None
