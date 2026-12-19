@@ -197,26 +197,166 @@ class AuthService:
                     permissions=ROLE_PERMISSIONS.get(sys_role, []),
                 )
 
-        # Persist default admin user
-        if not user_repo.get_by_username("admin"):
-            admin_role = role_repo.get_by_name("ADMIN")
+        # Admin de bootstrap: identidade EXATA (id `admin-001` + username
+        # `admin`, os dois que este método cria). Só ela é recuperada/
+        # sincronizada automaticamente — um usuário comum que por acaso
+        # tenha username `admin` (ou o id, com outro username) nunca é
+        # promovido nem tem a senha tomada pelo boot; esse caso é
+        # divergência para o inventário/regularização manual.
+        admin_by_name = user_repo.get_by_username("admin")
+        admin_by_id = user_repo.get_by_id("admin-001")
+        admin_role = role_repo.get_by_name("ADMIN")
+
+        if admin_by_name is None and admin_by_id is None:
             if admin_role:
-                user_repo.create(
-                    user_id="admin-001",
-                    username="admin",
-                    email="admin@gasflow.local",
-                    display_name="Administrator",
-                    password_hash=hash_password(settings.admin_password),
+                # Usuário + membership + audit numa transação só: boot
+                # interrompido no meio não deixa admin órfão commitado.
+                try:
+                    user_repo.create(
+                        user_id="admin-001",
+                        username="admin",
+                        email="admin@gasflow.local",
+                        display_name="Administrator",
+                        password_hash=hash_password(settings.admin_password),
+                        role_id=admin_role.id,
+                        commit=False,
+                    )
+                    membership_repo.create(
+                        "admin-001", COMPANY_TENANT_ID, admin_role.id, commit=False
+                    )
+                    self._audit(
+                        "admin-001",
+                        COMPANY_TENANT_ID,
+                        AuditAction.USER_CREATED.value,
+                        result="BOOTSTRAP",
+                        resource="auth_membership",
+                        resource_id="admin-001",
+                        details={"bootstrap": True},
+                        commit=False,
+                    )
+                    self._db.commit()
+                except Exception:
+                    self._db.rollback()
+                    raise
+            return
+
+        is_bootstrap_admin = (
+            admin_by_name is not None
+            and admin_by_id is not None
+            and admin_by_name.id == admin_by_id.id == "admin-001"
+            and admin_by_name.username == "admin"
+        )
+        if not is_bootstrap_admin:
+            logger.warning(
+                "auth.bootstrap.identity_mismatch admin_by_name=%s admin_by_id=%s "
+                "— bootstrap NÃO recupera/promove; regularização manual.",
+                getattr(admin_by_name, "id", None),
+                getattr(admin_by_id, "username", None),
+            )
+            self._audit(
+                "admin-001",
+                COMPANY_TENANT_ID,
+                AuditAction.RESOURCE_MODIFIED.value,
+                result="BOOTSTRAP_REFUSED",
+                resource="auth_membership",
+                resource_id="admin-001",
+                details={"bootstrap_recovery": "identity_mismatch"},
+            )
+            return
+
+        admin_user = admin_by_id
+        # ADMIN_PASSWORD é autoritativa a cada boot: se a senha do env
+        # mudou (ex.: GasFlow Desktop regenerando settings.json), sincroniza
+        # o hash persistido — sem isso o login ignora a nova senha.
+        password_changed = not verify_password(
+            settings.admin_password, admin_user.password_hash
+        )
+        if password_changed:
+            admin_user.password_hash = hash_password(settings.admin_password)
+
+        memberships = membership_repo.list_for_user(admin_user.id)
+        if len(memberships) == 1 and memberships[0].tenant_id == COMPANY_TENANT_ID:
+            # Estado correto (papel conferido abaixo): nada a recriar —
+            # reexecutar o boot é no-op, sem duplicar membership/audit.
+            if admin_role and memberships[0].role_id != admin_role.id:
+                # Membership existe com papel não-ADMIN: NÃO promover em
+                # silêncio no boot; registrar para decisão do dono.
+                logger.warning(
+                    "auth.bootstrap.admin_membership_role role_id=%s — "
+                    "membership do admin sem papel ADMIN; boot não promove.",
+                    memberships[0].role_id,
                 )
-                membership_repo.create("admin-001", COMPANY_TENANT_ID, admin_role.id)
-        else:
-            # ADMIN_PASSWORD é autoritativa a cada boot: se a senha do env
-            # mudou (ex.: GasFlow Desktop regenerando settings.json), sincroniza
-            # o hash persistido — sem isso o login ignora a nova senha.
-            admin_user = user_repo.get_by_username("admin")
-            if admin_user and not verify_password(settings.admin_password, admin_user.password_hash):
-                admin_user.password_hash = hash_password(settings.admin_password)
-                self._db.commit()
+                self._audit(
+                    admin_user.id,
+                    COMPANY_TENANT_ID,
+                    AuditAction.RESOURCE_MODIFIED.value,
+                    result="BOOTSTRAP_REFUSED",
+                    resource="auth_membership",
+                    resource_id=admin_user.id,
+                    details={"bootstrap_recovery": "non_admin_role"},
+                    commit=False,
+                )
+            self._db.commit()
+            return
+
+        if memberships:
+            # Membership só em outro tenant ou múltiplas: adicionar a da
+            # empresa criaria ambiguidade (login fail-closed) ou escolheria
+            # contexto pelo dono. Não mexer; auditar a recusa.
+            logger.warning(
+                "auth.bootstrap.admin_memberships tenants=%s — boot não "
+                "adiciona membership; regularização manual.",
+                [m.tenant_id for m in memberships],
+            )
+            self._audit(
+                admin_user.id,
+                COMPANY_TENANT_ID,
+                AuditAction.RESOURCE_MODIFIED.value,
+                result="BOOTSTRAP_REFUSED",
+                resource="auth_membership",
+                resource_id=admin_user.id,
+                details={
+                    "bootstrap_recovery": "existing_memberships",
+                    "tenant_ids": [m.tenant_id for m in memberships],
+                },
+                commit=False,
+            )
+            self._db.commit()
+            return
+
+        # Órfão de bootstrap (existe, zero memberships): recriar a
+        # membership ADMIN da empresa de forma idempotente (o estado
+        # acima torna o próximo boot no-op) e auditável, na mesma
+        # transação da sincronização de senha.
+        if not admin_role:
+            self._db.rollback()
+            logger.warning("auth.bootstrap.admin_role_missing — recuperação adiada.")
+            return
+        try:
+            membership_repo.create(
+                admin_user.id, COMPANY_TENANT_ID, admin_role.id, commit=False
+            )
+            if admin_user.role_id is None:
+                admin_user.role_id = admin_role.id
+            self._audit(
+                admin_user.id,
+                COMPANY_TENANT_ID,
+                AuditAction.RESOURCE_MODIFIED.value,
+                result="BOOTSTRAP_RECOVERY",
+                resource="auth_membership",
+                resource_id=admin_user.id,
+                details={"bootstrap_recovery": "membership_recreated"},
+                commit=False,
+            )
+            self._db.commit()
+            logger.warning(
+                "auth.bootstrap.membership_recovered user_id=%s tenant=%s",
+                admin_user.id,
+                COMPANY_TENANT_ID,
+            )
+        except Exception:
+            self._db.rollback()
+            raise
 
     def _get_user_repo(self):
         from app.infrastructure.repositories.auth_repository import SQLAlchemyUserRepository
@@ -458,29 +598,44 @@ class AuthService:
         # contexto canônico/plataforma. A senha já foi verificada neste
         # ponto, então o erro pode ser específico sem virar oráculo de
         # enumeração para quem não conhece a senha.
-        membership = self._get_membership(user.id)
+        membership, membership_error, tenant_ids = self._resolve_company_membership(user.id)
         role = self._get_role(membership.role_id) if membership else None
         system_role = self._session_system_role(role)
         if membership is None or system_role is None:
-            # Sem membership, papel inválido no banco ou SERVICE: recusa
-            # limpa (nunca 500, nunca contexto inventado) + audit.
-            result_code = "NO_MEMBERSHIP" if membership is None else "INVALID_ROLE"
-            logger.warning(
-                "auth.login.refused user_id=%s reason=%s — login recusado: "
-                "sem membership/papel válido na empresa.",
-                user.id, result_code,
-            )
-            self._audit(
-                user.id,
-                membership.tenant_id if membership else COMPANY_TENANT_ID,
-                AuditAction.AUTH_FAILURE.value,
-                result=result_code,
-                ip=ip_address,
-            )
-            return {
-                "success": False,
-                "error": "User has no company membership. Contact the administrator.",
-            }
+            # Sem membership, ambígua (2+ tenants), fora da empresa,
+            # papel inválido no banco ou SERVICE: recusa limpa (nunca
+            # 500, nunca contexto escolhido/inventado) + audit com o
+            # motivo exato. A senha já foi verificada: o erro pode ser
+            # específico sem virar oráculo de enumeração.
+            if membership is None:
+                self._audit_membership_refusal(
+                    user.id, membership_error or "NO_MEMBERSHIP", tenant_ids, ip=ip_address
+                )
+                errors = {
+                    "AMBIGUOUS_MEMBERSHIP": (
+                        "User has ambiguous memberships in multiple tenants. "
+                        "Contact the administrator."
+                    ),
+                }
+                error = errors.get(
+                    membership_error or "",
+                    "User has no company membership. Contact the administrator.",
+                )
+            else:
+                logger.warning(
+                    "auth.login.refused user_id=%s reason=INVALID_ROLE — "
+                    "login recusado: papel inválido na empresa.",
+                    user.id,
+                )
+                self._audit(
+                    user.id,
+                    COMPANY_TENANT_ID,
+                    AuditAction.AUTH_FAILURE.value,
+                    result="INVALID_ROLE",
+                    ip=ip_address,
+                )
+                error = "User has no company membership. Contact the administrator."
+            return {"success": False, "error": error}
         tenant_id = membership.tenant_id
 
         # Create session
@@ -647,8 +802,15 @@ class AuthService:
         if not user.is_active or not user.driver_id:
             return None
 
-        membership = self._get_membership(user.id, tenant_id)
+        membership, membership_error, tenant_ids = self._resolve_company_membership(
+            user.id, tenant_id
+        )
         if not membership:
+            # Ambiguidade/fora da empresa também recusam aqui: o QR não
+            # pode emitir sessão num contexto que o login recusaria.
+            self._audit_membership_refusal(
+                user.id, membership_error or "NO_MEMBERSHIP", tenant_ids, ip=ip_address
+            )
             return None
         role = self._get_role(membership.role_id)
         if not role or role.system_role != SystemRole.DRIVER:
@@ -778,23 +940,27 @@ class AuthService:
         if not user.is_active:
             return None
 
-        membership = self._get_membership(user.id, session_model.tenant_id)
+        membership, membership_error, tenant_ids = self._resolve_company_membership(
+            user.id, session_model.tenant_id
+        )
         role = self._get_role(membership.role_id) if membership else None
         system_role = self._session_system_role(role)
         if membership is None or system_role is None:
-            # Membership removida / papel inválido / SERVICE depois do
-            # login: refresh não ressuscita contexto — recusa + audit.
-            logger.warning(
-                "auth.refresh.refused user_id=%s — refresh recusado.",
-                user.id,
-            )
-            self._audit(
-                user.id,
-                session_model.tenant_id,
-                AuditAction.AUTH_FAILURE.value,
-                result="NO_MEMBERSHIP" if membership is None else "INVALID_ROLE",
-                ip=ip_address,
-            )
+            # Membership removida/ambígua/fora da empresa, papel
+            # inválido ou SERVICE depois do login: refresh não
+            # ressuscita nem mantém contexto — recusa + audit.
+            if membership is None:
+                self._audit_membership_refusal(
+                    user.id, membership_error or "NO_MEMBERSHIP", tenant_ids, ip=ip_address
+                )
+            else:
+                self._audit(
+                    user.id,
+                    COMPANY_TENANT_ID,
+                    AuditAction.AUTH_FAILURE.value,
+                    result="INVALID_ROLE",
+                    ip=ip_address,
+                )
             return None
 
         new_refresh = operator_token.generate_refresh_token()
@@ -899,21 +1065,25 @@ class AuthService:
         # Membership válida no tenant da sessão é obrigatória: removida
         # depois do login, a sessão deixa de autorizar (401), em vez de
         # seguir como OPERATOR sem permissões no contexto canônico.
-        membership = self._get_membership(user.id, session_model.tenant_id)
+        membership, membership_error, tenant_ids = self._resolve_company_membership(
+            user.id, session_model.tenant_id
+        )
         role = self._get_role(membership.role_id) if membership else None
         system_role = self._session_system_role(role)
         if membership is None or system_role is None:
-            logger.warning(
-                "auth.validate.refused user_id=%s tenant=%s — sessão recusada.",
-                user.id,
-                session_model.tenant_id,
-            )
-            self._audit(
-                user.id,
-                session_model.tenant_id,
-                AuditAction.AUTH_FAILURE.value,
-                result="NO_MEMBERSHIP" if membership is None else "INVALID_ROLE",
-            )
+            # Sessão viva não contorna a regra do login: membership que
+            # virou ambígua/fora da empresa mata a sessão no validate.
+            if membership is None:
+                self._audit_membership_refusal(
+                    user.id, membership_error or "NO_MEMBERSHIP", tenant_ids
+                )
+            else:
+                self._audit(
+                    user.id,
+                    COMPANY_TENANT_ID,
+                    AuditAction.AUTH_FAILURE.value,
+                    result="INVALID_ROLE",
+                )
             return None
         # P0 3.2: permissões do DB (catálogo + matriz + overrides) com
         # fallback para o JSON/dict legado quando o DB não tem catálogo.
@@ -953,16 +1123,23 @@ class AuthService:
         user = self._users.get(session.user_id)
         if not user or not user.is_active:
             return None
-        membership = self._get_membership(user.id, session.tenant_id)
+        membership, membership_error, tenant_ids = self._resolve_company_membership(
+            user.id, session.tenant_id
+        )
         role = self._get_role(membership.role_id) if membership else None
         system_role = self._session_system_role(role)
         if membership is None or system_role is None:
-            self._audit(
-                user.id,
-                session.tenant_id,
-                AuditAction.AUTH_FAILURE.value,
-                result="NO_MEMBERSHIP" if membership is None else "INVALID_ROLE",
-            )
+            if membership is None:
+                self._audit_membership_refusal(
+                    user.id, membership_error or "NO_MEMBERSHIP", tenant_ids
+                )
+            else:
+                self._audit(
+                    user.id,
+                    COMPANY_TENANT_ID,
+                    AuditAction.AUTH_FAILURE.value,
+                    result="INVALID_ROLE",
+                )
             return None
         permissions = set(role.permissions)
         session.last_seen_at = datetime.utcnow()
@@ -1008,6 +1185,12 @@ class AuthService:
         `tenant_id` é obrigatório na prática: omitir levanta ValueError
         (antes caía em silêncio no tenant canônico). Sentinel None só
         para preservar a assinatura posicional existente.
+
+        Atômico no banco: usuário + membership + audit numa transação
+        só (flush em cada passo, um commit no fim). Falha na membership
+        — ou no audit — faz rollback total: nunca nasce usuário órfão
+        commitado, que é exatamente quem o login fail-closed recusa.
+        Tenant/papel são validados ANTES de qualquer escrita.
         """
         if not tenant_id or not str(tenant_id).strip():
             raise ValueError(
@@ -1018,20 +1201,24 @@ class AuthService:
             user_repo = self._get_user_repo()
             if user_repo.get_by_username(username):
                 return {"success": False, "error": "Username already exists"}
+            if not self._get_tenant_repo().get_by_tenant_id(tenant_id):
+                # Sem FK no modelo, membership em tenant inexistente
+                # nasceria órfã de contexto — validar antes de escrever.
+                return {"success": False, "error": f"Tenant '{tenant_id}' not found"}
             role_repo = self._get_role_repo()
             role = role_repo.get_by_name(role_name)
             if not role:
                 return {"success": False, "error": f"Role '{role_name}' not found"}
-            if role.system_role == SystemRole.SERVICE.value:
-                # `SERVICE` é identidade interna de máquina-para-máquina, não
-                # papel de usuário (invariante do enum). Uma linha legada em
-                # `auth_roles` não pode virar atribuição por `/auth/users`.
+            if self._session_system_role(self._db_role_to_domain(role)) is None:
+                # SERVICE (identidade máquina-para-máquina, invariante do
+                # enum) ou system_role fora do enum numa linha legada:
+                # nenhum dos dois vira atribuição por `/auth/users`.
                 return {
                     "success": False,
-                    "error": "SERVICE is an internal identity and cannot be assigned to users",
+                    "error": "SERVICE is an internal identity and cannot be assigned to users"
+                    if role.system_role == SystemRole.SERVICE.value
+                    else f"Role '{role_name}' is invalid",
                 }
-            import uuid
-
             from sqlalchemy.exc import IntegrityError
 
             user_id = str(uuid.uuid4())
@@ -1042,19 +1229,41 @@ class AuthService:
                     email=email,
                     display_name=display_name or username,
                     password_hash=hash_password(password),
+                    # Espelho legado sincronizado desde o nascimento: o
+                    # inventário de órfãos usa role_id como pista do papel.
+                    role_id=role.id,
+                    commit=False,
                 )
+                self._get_membership_repo().create(
+                    user_id, tenant_id, role.id, commit=False
+                )
+                self._audit(
+                    user_id,
+                    tenant_id,
+                    AuditAction.USER_CREATED.value,
+                    result="SUCCESS",
+                    commit=False,
+                )
+                self._db.commit()
             except IntegrityError as exc:
+                self._db.rollback()
                 # SEC-01B: corrida contra outro INSERT do mesmo username viola
                 # o unique global — resposta controlada (400 na API), nunca 500.
+                # O rollback desfaz também membership/audit parciais.
                 if "username" in str(exc).lower():
                     return {"success": False, "error": "Username already exists"}
                 raise
-            self._get_membership_repo().create(user_id, tenant_id, role.id)
-            self._audit(user_id, tenant_id, AuditAction.USER_CREATED.value, result="SUCCESS")
+            except Exception:
+                # Qualquer falha depois do primeiro flush (membership,
+                # audit, commit): nada fica commitado pela metade.
+                self._db.rollback()
+                raise
             return {"success": True, "user_id": user_id}
         else:
             if username in self._users_by_username:
                 return {"success": False, "error": "Username already exists"}
+            if tenant_id not in self._tenants:
+                return {"success": False, "error": f"Tenant '{tenant_id}' not found"}
             role = next((r for r in self._roles.values() if r.name == role_name), None)
             if not role:
                 return {"success": False, "error": f"Role '{role_name}' not found"}
@@ -1122,14 +1331,28 @@ class AuthService:
 
     @_db_synchronized
     def get_user_context(self, user_id: str, tenant_id: str) -> Optional[TenantContext]:
-        """Get tenant context for a user."""
-        user = self._users.get(user_id)
+        """Contexto do usuário — mesma resolução canônica do login.
+
+        Tenant explícito fora da empresa ou membership ambígua não
+        geram contexto por esta porta lateral.
+        """
+        if self._use_db:
+            user_model = self._get_user_repo().get_by_id(user_id)
+            user = self._db_user_to_domain(user_model) if user_model else None
+        else:
+            user = self._users.get(user_id)
         if not user or not user.is_active:
             return None
-        membership = self._get_membership(user_id, tenant_id)
+        membership, membership_error, tenant_ids = self._resolve_company_membership(
+            user_id, tenant_id
+        )
         role = self._get_role(membership.role_id) if membership else None
         system_role = self._session_system_role(role)
         if membership is None or system_role is None:
+            if membership is None:
+                self._audit_membership_refusal(
+                    user_id, membership_error or "NO_MEMBERSHIP", tenant_ids
+                )
             return None
         return TenantContext(
             user_id=user.id,
@@ -1151,6 +1374,7 @@ class AuthService:
         resource_id: str = "",
         ip: str = "",
         details: Optional[Dict] = None,
+        commit: bool = True,
     ):
         if self._use_db:
             self._get_audit_repo().create(
@@ -1162,6 +1386,7 @@ class AuthService:
                 resource_id=resource_id,
                 ip_address=ip,
                 details=details,
+                commit=commit,
             )
         else:
             record = AuditRecord(
@@ -1203,36 +1428,86 @@ class AuthService:
 
     # ── Helpers ──────────────────────────────────────────
 
-    def _get_membership(self, user_id: str, tenant_id: Optional[str] = None) -> Optional[TenantMembership]:
-        """Membership do usuário; sem tenant, a da EMPRESA tem preferência.
-
-        Login sem tenant explícito não pode cair numa membership legada
-        de outro tenant por ordem arbitrária do banco: primeiro procura
-        `COMPANY_TENANT_ID`; só sem ela usa a primeira em ordem
-        determinística (tenant_id, created_at, id) — mesmo resultado a
-        cada login, nunca "a que o banco devolver".
-        """
+    def _list_memberships(self, user_id: str) -> List[TenantMembership]:
+        """Todas as memberships do usuário (ordem determinística)."""
         if self._use_db:
-            membership_repo = self._get_membership_repo()
-            if tenant_id:
-                model = membership_repo.get(user_id, tenant_id)
-            else:
-                model = membership_repo.get(user_id, COMPANY_TENANT_ID)
-                if model is None:
-                    model = membership_repo.get_first_for_user(user_id)
-            return self._db_membership_to_domain(model) if model else None
-        else:
-            if tenant_id:
-                for m in self._memberships:
-                    if m.user_id == user_id and m.tenant_id == tenant_id:
-                        return m
-                return None
-            mine = [m for m in self._memberships if m.user_id == user_id]
-            for m in mine:
-                if m.tenant_id == COMPANY_TENANT_ID:
-                    return m
-            mine.sort(key=lambda m: (m.tenant_id, str(m.created_at or ""), str(m.id or "")))
-            return mine[0] if mine else None
+            models = self._get_membership_repo().list_for_user(user_id)
+            return [self._db_membership_to_domain(m) for m in models]
+        mine = [m for m in self._memberships if m.user_id == user_id]
+        mine.sort(key=lambda m: (m.tenant_id, str(m.created_at or ""), str(m.id or "")))
+        return mine
+
+    def _resolve_company_membership(
+        self, user_id: str, explicit_tenant_id: Optional[str] = None
+    ):
+        """Contexto de empresa única — resolução fail-closed.
+
+        Devolve ``(membership, error_code, tenant_ids)``. Só resolve
+        quando há **exatamente uma** membership — no caso normal, a
+        da empresa (``COMPANY_TENANT_ID``) — casando com o tenant
+        explícito quando ele é informado (sessão/desafio QR):
+
+        - nenhuma membership → ``NO_MEMBERSHIP``;
+        - 2+ memberships (tenants distintos ou duplicadas com papéis
+          possivelmente distintos) → ``AMBIGUOUS_MEMBERSHIP`` — nem a
+          preferência pela empresa nem ORDER BY resolvem: escolher uma
+          seria decidir o contexto do usuário por ele, e poderia
+          conceder o privilégio do tenant errado;
+        - tenant explícito diferente do da única membership →
+          ``NO_MEMBERSHIP`` (sem membership naquele contexto).
+
+        Membership única legada fora da empresa resolve para o seu
+        único tenant (determinístico, sem ambiguidade e sem privilégio
+        de plataforma — `is_platform_admin` continua exigindo ADMIN da
+        empresa ou SYSTEM). Matar esse login legado é decisão de
+        produto separada, com inventário; o que não pode é escolher
+        entre vários contextos em silêncio.
+
+        Quem chama audita o `error_code` (com `tenant_ids`) e recusa.
+        """
+        memberships = self._list_memberships(user_id)
+        tenant_ids = [m.tenant_id for m in memberships]
+        if not memberships:
+            return None, "NO_MEMBERSHIP", tenant_ids
+        if len(memberships) > 1:
+            return None, "AMBIGUOUS_MEMBERSHIP", tenant_ids
+        membership = memberships[0]
+        if explicit_tenant_id is not None and explicit_tenant_id != membership.tenant_id:
+            return None, "NO_MEMBERSHIP", tenant_ids
+        return membership, None, tenant_ids
+
+    def _audit_membership_refusal(
+        self, user_id: str, error_code: str, tenant_ids, ip: str = ""
+    ) -> None:
+        """Recusa de membership auditável: código + tenants envolvidos.
+
+        Sem papel, sem token, sem dado sensível — só o que o dono
+        precisa para regularizar (qual usuário, quais tenants).
+        """
+        logger.warning(
+            "auth.membership.refused user_id=%s reason=%s tenants=%s",
+            user_id,
+            error_code,
+            tenant_ids,
+        )
+        self._audit(
+            user_id,
+            COMPANY_TENANT_ID,
+            AuditAction.AUTH_FAILURE.value,
+            result=error_code,
+            ip=ip,
+            details={"membership_resolution": error_code, "tenant_ids": list(tenant_ids)},
+        )
+
+    def _get_membership(self, user_id: str, tenant_id: Optional[str] = None) -> Optional[TenantMembership]:
+        """Membership resolvida no contexto canônico, ou None.
+
+        Compatibilidade para chamadores que só precisam do sim/não;
+        quem autoriza sessão usa `_resolve_company_membership` para
+        auditar o motivo exato da recusa.
+        """
+        membership, _error, _tenants = self._resolve_company_membership(user_id, tenant_id)
+        return membership
 
     @_db_synchronized
     def get_user(self, user_id: str) -> Optional[User]:
@@ -1258,37 +1533,37 @@ class AuthService:
 
     @_db_synchronized
     def create_tenant(self, tenant_id: str, name: str, creator_user_id: str = "") -> Dict[str, Any]:
-        """Create a new tenant and optionally add creator as ADMIN."""
+        """Cria o tenant (legado) SEM membership automática do criador.
+
+        Empresa única: associar o criador como ADMIN do tenant novo
+        daria a ele uma segunda membership e o login/validate dele
+        passaria a recusar por ambiguidade — criar tenant não pode
+        envenenar a sessão de quem cria. `creator_user_id` fica só
+        como ator do audit. Quem precisar de usuário naquele tenant
+        provisiona explicitamente via `create_user`.
+        """
         if self._use_db:
             tenant_repo = self._get_tenant_repo()
             if tenant_repo.get_by_tenant_id(tenant_id):
                 return {"success": False, "error": f"Tenant '{tenant_id}' already exists"}
-            tenant_repo.create(tenant_id, name)
-            # If creator provided, add them as ADMIN to this tenant
-            if creator_user_id:
-                role_repo = self._get_role_repo()
-                admin_role = role_repo.get_by_name("ADMIN")
-                if admin_role:
-                    self._get_membership_repo().create(creator_user_id, tenant_id, admin_role.id)
-            self._audit(creator_user_id or "system", tenant_id, AuditAction.TENANT_CREATED.value, result="SUCCESS")
+            try:
+                tenant_repo.create(tenant_id, name, commit=False)
+                self._audit(
+                    creator_user_id or "system",
+                    tenant_id,
+                    AuditAction.TENANT_CREATED.value,
+                    result="SUCCESS",
+                    commit=False,
+                )
+                self._db.commit()
+            except Exception:
+                self._db.rollback()
+                raise
             return {"success": True, "tenant_id": tenant_id}
         else:
             if tenant_id in self._tenants:
                 return {"success": False, "error": f"Tenant '{tenant_id}' already exists"}
-            tenant = Tenant(id=tenant_id, name=name)
-            self._tenants[tenant_id] = tenant
-            if creator_user_id:
-                user = self._users.get(creator_user_id)
-                if user:
-                    admin_role = next((r for r in self._roles.values() if r.system_role == SystemRole.ADMIN), None)
-                    if admin_role:
-                        self._memberships.append(
-                            TenantMembership(
-                                user_id=creator_user_id,
-                                tenant_id=tenant_id,
-                                role_id=admin_role.id,
-                            )
-                        )
+            self._tenants[tenant_id] = Tenant(id=tenant_id, name=name)
             self._audit(creator_user_id or "system", tenant_id, AuditAction.TENANT_CREATED.value, result="SUCCESS")
             return {"success": True, "tenant_id": tenant_id}
 

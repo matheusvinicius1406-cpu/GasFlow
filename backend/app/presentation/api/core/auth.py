@@ -367,12 +367,11 @@ async def create_tenant(req: CreateTenantRequest, ctx: TenantContext = Depends(r
     """Cria uma nova empresa (somente administradores de plataforma).
 
     SEC-01C: com apenas `require_admin`, qualquer admin de empresa criava
-    tenants novos — e `auth.create_tenant` o associa ADMINISTRADOR ao tenant
-    criado (membership automática), ou seja, spawn de empresas sob controle
-    alheio. Escopo de plataforma é validado no `ctx` da sessão; o
-    `req.tenant_id` serve apenas para nomear o recurso, nunca para autorizar.
-    Contrato legítimo de criação (payload, 200/400, membership do criador)
-    inalterado para quem é de plataforma.
+    tenants novos (spawn de empresas sob controle alheio). Escopo de
+    plataforma é validado no `ctx` da sessão; o `req.tenant_id` serve
+    apenas para nomear o recurso, nunca para autorizar. Empresa única:
+    criar tenant NÃO gera membership automática do criador — uma segunda
+    membership tornaria o login dele ambíguo (fail-closed).
     """
     if not is_platform_admin(ctx):
         raise HTTPException(status_code=403, detail="Tenant management requires platform administrator")

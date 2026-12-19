@@ -52,7 +52,16 @@ class SQLAlchemyUserRepository:
         display_name: str = "",
         password_hash: str = "",
         status: str = "ACTIVE",
+        role_id: Optional[str] = None,
+        commit: bool = True,
     ) -> AuthUserModel:
+        """Cria o usuário; `commit=False` só faz flush.
+
+        Quem compõe uma operação atômica (usuário + membership + audit)
+        passa `commit=False` em cada passo e commita uma vez no fim —
+        qualquer falha depois do flush é desfeita pelo rollback do
+        chamador, sem usuário órfão commitado no meio do caminho.
+        """
         model = AuthUserModel(
             id=user_id,
             username=username,
@@ -60,10 +69,14 @@ class SQLAlchemyUserRepository:
             display_name=display_name or username,
             password_hash=password_hash,
             status=status,
+            role_id=role_id,
         )
         self.db.add(model)
-        self.db.commit()
-        self.db.refresh(model)
+        if commit:
+            self.db.commit()
+            self.db.refresh(model)
+        else:
+            self.db.flush()
         return model
 
     def update(self, user_id: str, **kwargs) -> Optional[AuthUserModel]:
@@ -320,15 +333,18 @@ class SQLAlchemyTenantRepository:
     def get_by_tenant_id(self, tenant_id: str) -> Optional[AuthTenantModel]:
         return self.db.query(AuthTenantModel).filter(AuthTenantModel.tenant_id == tenant_id).first()
 
-    def create(self, tenant_id: str, name: str) -> AuthTenantModel:
+    def create(self, tenant_id: str, name: str, commit: bool = True) -> AuthTenantModel:
         model = AuthTenantModel(
             id=tenant_id,
             tenant_id=tenant_id,
             name=name,
         )
         self.db.add(model)
-        self.db.commit()
-        self.db.refresh(model)
+        if commit:
+            self.db.commit()
+            self.db.refresh(model)
+        else:
+            self.db.flush()
         return model
 
     def list_all(self) -> List[AuthTenantModel]:
@@ -388,6 +404,11 @@ class SQLAlchemyMembershipRepository:
         podia cair em tenant/papel diferentes entre execuções. A
         preferência pela empresa é do AuthService; aqui só a ordem é
         estável: (tenant_id, created_at, id).
+
+        NÃO usar para autorizar sessão: com memberships em tenants
+        distintos, "a primeira" continua sendo uma escolha arbitrária
+        de contexto — o AuthService resolve via `list_for_user` e
+        recusa ambiguidade (fail-closed, empresa única).
         """
         return (
             self.db.query(AuthMembershipModel)
@@ -402,7 +423,27 @@ class SQLAlchemyMembershipRepository:
             .first()
         )
 
-    def create(self, user_id: str, tenant_id: str, role_id: str) -> AuthMembershipModel:
+    def list_for_user(self, user_id: str) -> List[AuthMembershipModel]:
+        """Todas as memberships do usuário, em ordem determinística.
+
+        É a entrada do resolvedor de contexto canônico: ele precisa ver
+        TODAS para recusar ambiguidade (2+ tenants), em vez de escolher
+        uma — `get_first_for_user` não serve para autorizar sessão.
+        """
+        return (
+            self.db.query(AuthMembershipModel)
+            .filter(AuthMembershipModel.user_id == user_id)
+            .order_by(
+                AuthMembershipModel.tenant_id,
+                AuthMembershipModel.created_at,
+                AuthMembershipModel.id,
+            )
+            .all()
+        )
+
+    def create(
+        self, user_id: str, tenant_id: str, role_id: str, commit: bool = True
+    ) -> AuthMembershipModel:
         import uuid as _uuid
 
         model = AuthMembershipModel(
@@ -412,8 +453,11 @@ class SQLAlchemyMembershipRepository:
             role_id=role_id,
         )
         self.db.add(model)
-        self.db.commit()
-        self.db.refresh(model)
+        if commit:
+            self.db.commit()
+            self.db.refresh(model)
+        else:
+            self.db.flush()
         return model
 
     def list_for_tenant(self, tenant_id: str) -> List[AuthMembershipModel]:
@@ -441,6 +485,7 @@ class SQLAlchemyAuditRepository:
         before_json: Optional[Dict] = None,
         after_json: Optional[Dict] = None,
         platform: str = "",
+        commit: bool = True,
     ) -> AuthAuditModel:
         import uuid
 
@@ -461,7 +506,12 @@ class SQLAlchemyAuditRepository:
             platform=platform,
         )
         self.db.add(model)
-        self.db.commit()
+        if commit:
+            self.db.commit()
+        else:
+            # Audit na mesma transação da mutação que ele registra:
+            # ou os dois persistem, ou nenhum.
+            self.db.flush()
         return model
 
     def list_for_tenant(self, tenant_id: str, limit: int = 50) -> List[AuthAuditModel]:

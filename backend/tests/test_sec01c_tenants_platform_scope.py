@@ -5,9 +5,8 @@ Achados corrigidos (pré-`d135caf`):
 1. `GET /auth/tenants` exigia apenas `require_admin` — qualquer ADMIN de
    qualquer empresa enumerava todas as empresas do deploy (enumeração
    cross-tenant).
-2. `POST /auth/tenants` idem — qualquer admin criava tenants novos e
-   `auth.create_tenant` o associava ADMINISTRADOR ao tenant criado
-   (membership automática) → spawn de empresas sob controle alheio.
+2. `POST /auth/tenants` idem — qualquer admin criava tenants novos
+   (spawn de empresas sob controle alheio).
 
 Fix: os dois endpoints exigem `require_admin` (autorização administrativa
 preservada) E `is_platform_admin(ctx)` (escopo de plataforma, validado no
@@ -18,6 +17,8 @@ Contexto canônico (empresa única): ADMIN da empresa atende
 `is_platform_admin` pelo PAPEL explícito, não por mera associação ao
 tenant `default`; OPERATOR da empresa e ADMIN de outro tenant, não.
 Sem membership válida, login é recusado e sessão viva deixa de validar.
+Criar tenant não gera membership automática do criador: uma segunda
+membership tornaria o login dele ambíguo (fail-closed).
 
 Ambiente isolado: `conftest.py` redireciona o engine para SQLite temporário —
 sem migrations e sem tocar em gasflow.db.
@@ -249,18 +250,18 @@ def test_nonbootstrap_admin_in_default_is_platform_by_policy(client, env):
     assert res.status_code == 200, res.text
     assert res.json() == {"success": True, "tenant_id": tid}
 
-    # Membership automática do criador = ADMIN do novo tenant (contrato
-    # legítimo de `create_tenant` preservado).
+    # Sem membership automática do criador (ambiguidade fail-closed);
+    # ele segue plataforma pelo papel na empresa.
     count = _db_scalar(
         "SELECT COUNT(*) FROM auth_memberships m JOIN auth_roles r ON m.role_id = r.id "
         "WHERE m.user_id = :uid AND m.tenant_id = :tid AND r.name = 'ADMIN'",
         {"uid": user_id, "tid": tid},
     )
-    assert count == 1
+    assert count == 0
 
 
-def test_legit_creation_keeps_creator_admin_membership(client, env):
-    """Criação legítima (bootstrap) mantém a membership automática prevista."""
+def test_legit_creation_adds_no_creator_membership(client, env):
+    """Criação legítima (bootstrap) não adiciona membership ao criador."""
     tid = f"c1cm_{env['suffix']}"
     res = client.post("/auth/tenants", headers=env["root_headers"], json={"tenant_id": tid, "name": "Com Membership"})
     assert res.status_code == 200, res.text
@@ -270,7 +271,7 @@ def test_legit_creation_keeps_creator_admin_membership(client, env):
         "WHERE m.user_id = :uid AND m.tenant_id = :tid AND r.name = 'ADMIN'",
         {"uid": env["root_user_id"], "tid": tid},
     )
-    assert count == 1
+    assert count == 0
 
 
 def test_duplicate_tenant_returns_controlled_400(client, env):
