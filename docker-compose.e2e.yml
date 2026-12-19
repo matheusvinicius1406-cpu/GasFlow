@@ -87,8 +87,9 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
     container_name: gasflow-e2e-frontend
+    # Onda 1 D/E: loopback — Playwright roda na mesma máquina/CI.
     ports:
-      - "8080:80"
+      - "127.0.0.1:8080:80"
     depends_on:
       backend:
         condition: service_healthy

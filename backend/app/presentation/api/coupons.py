@@ -19,9 +19,13 @@ também expostas aqui (mesma implementação) para compatibilidade com o plano.
 
 import logging
 
+from decimal import Decimal
+from typing import Annotated, List, Optional
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from typing import List, Optional
+
+from app.presentation.schemas.money import DecimalRate, Money, NonNegativeMoney
 
 from app.infrastructure.database.dependencies import get_db
 from sqlalchemy.orm import Session
@@ -75,9 +79,9 @@ class CouponCreate(BaseModel):
     name: Optional[str] = None
     description: Optional[str] = None
     type: str
-    value: Optional[float] = None
-    min_order_value: float = 0
-    max_discount: Optional[float] = None
+    value: Optional[DecimalRate] = None
+    min_order_value: NonNegativeMoney = Decimal("0.00")
+    max_discount: Optional[NonNegativeMoney] = None
     applicable_products: List[str] = Field(default_factory=list)
     applicable_customers: List[str] = Field(default_factory=list)
     start_date: Optional[str] = None
@@ -90,8 +94,8 @@ class CouponCreate(BaseModel):
 class CouponUpdate(BaseModel):
     name: Optional[str] = None
     description: Optional[str] = None
-    min_order_value: Optional[float] = None
-    max_discount: Optional[float] = None
+    min_order_value: Optional[Money] = None
+    max_discount: Optional[Money] = None
     applicable_products: Optional[List[str]] = None
     applicable_customers: Optional[List[str]] = None
     end_date: Optional[str] = None
@@ -148,8 +152,11 @@ def redemptions(
 def validate_coupon(
     code: str,
     order_codigo: Optional[str] = Query(default=None),
-    order_total: Optional[float] = Query(default=None),
-    delivery_fee: float = Query(default=0),
+    order_total: Optional[Money] = Query(default=None),
+    # Annotated + Query(): na forma `Money = Query(default=...)` o FastAPI
+    # descarta os metadados do Annotated e o BeforeValidator do Money não
+    # roda (5.005 passava sem quantizar e 1e30 sem virar 422).
+    delivery_fee: Annotated[Money, Query()] = Decimal("0.00"),
     client_codigo: Optional[str] = Query(default=None),
     products: Optional[str] = Query(default=None, description="csv de product_codigo"),
     svc: CouponService = Depends(_svc),

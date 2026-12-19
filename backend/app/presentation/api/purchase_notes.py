@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.application.purchase.purchase_service import PurchaseNoteError, PurchaseNoteService
 from app.infrastructure.database.dependencies import get_db
 from app.presentation.dependencies import require_permission
+from app.presentation.schemas.money import NonNegativeMoney
 from app.domain.security.models import TenantContext
 
 router = APIRouter(prefix="/purchase-notes", tags=["Purchase Notes"])
@@ -37,7 +38,7 @@ class PurchaseNoteItemIn(BaseModel):
     product_codigo: str = Field(min_length=1, max_length=50)
     product_name: Optional[str] = None
     quantity: int = Field(gt=0)
-    unit_price: float = Field(ge=0, description="Preço unitário em reais")
+    unit_price: NonNegativeMoney = Field(description="Preço unitário em reais")
 
 
 class PurchaseNoteCreate(BaseModel):

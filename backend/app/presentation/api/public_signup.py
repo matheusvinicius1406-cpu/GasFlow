@@ -23,6 +23,7 @@ from typing import Optional
 from app.core.client_ip import client_ip
 from app.core.whatsapp_limits import get_whatsapp_limit_store
 from app.infrastructure.database.dependencies import get_db
+from app.presentation.schemas.money import DecimalRate
 
 router = APIRouter(prefix="/public/referral", tags=["Public Signup"])
 
@@ -67,7 +68,7 @@ class PublicInvitePeekResponse(BaseModel):
 
     valid: bool
     reason: str  # ok | already_used | not_found | malformed
-    coupon_value: Optional[float] = None
+    coupon_value: Optional[DecimalRate] = None
     coupon_type: Optional[str] = None
     validity_days: Optional[int] = None
 
@@ -76,7 +77,7 @@ class PublicSignupResponse(BaseModel):
     status: str
     referred_codigo: Optional[str] = None
     coupon_code: Optional[str] = None
-    coupon_value: Optional[float] = None
+    coupon_value: Optional[DecimalRate] = None
     coupon_valid_until: Optional[str] = None
     message: str
 

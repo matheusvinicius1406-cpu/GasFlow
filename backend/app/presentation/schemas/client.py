@@ -5,8 +5,12 @@ FASE 6: Adicionado tipo, email, paginação e Customer 360.
 """
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Optional, List
+
 from pydantic import BaseModel, Field
+
+from app.presentation.schemas.money import Money
 
 
 class ClientCreate(BaseModel):
@@ -93,14 +97,14 @@ class Customer360Response(BaseModel):
 
     # CRM Metrics (derived from orders)
     total_orders: int = 0
-    total_spent: float = 0.0
-    average_ticket: float = 0.0
+    total_spent: Money = Decimal("0.00")
+    average_ticket: Money = Decimal("0.00")
     first_order_at: Optional[datetime] = None
     last_order_at: Optional[datetime] = None
     days_since_last_order: Optional[int] = None
     favorite_product: Optional[str] = None
 
     # FASE 8: Financial metrics (derived from Payment/Receivable)
-    paid_amount: float = 0.0
-    outstanding_balance: float = 0.0
-    pending_amount: float = 0.0
+    paid_amount: Money = Decimal("0.00")
+    outstanding_balance: Money = Decimal("0.00")
+    pending_amount: Money = Decimal("0.00")

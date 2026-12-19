@@ -16,8 +16,10 @@ services:
   osrm:
     image: ghcr.io/project-osrm/osrm-backend:latest
     container_name: gasflow-osrm
+    # Onda 1 D/E: loopback por padrão (backend na mesma máquina).
+    # Expor na LAN é decisão explícita via override local.
     ports:
-      - "5000:5000"
+      - "127.0.0.1:5000:5000"
     volumes:
       - ./data:/data
     command: >

@@ -8,6 +8,8 @@ from datetime import datetime
 from typing import Optional, List
 from pydantic import BaseModel, Field
 
+from app.presentation.schemas.money import Money
+
 
 # ── Stock Movement ────────────────────────────────────────
 
@@ -122,7 +124,7 @@ class ProductInventoryResponse(BaseModel):
     codigo: str
     nome: str
     tipo: str
-    preco: float
+    preco: Money
     ativo: bool
     quantity: int
     minimum_quantity: int

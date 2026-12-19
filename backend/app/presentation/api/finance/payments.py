@@ -27,10 +27,14 @@ Endpoints:
 from fastapi import APIRouter, HTTPException, Depends, Request
 from app.presentation.dependencies import get_tenant_context, require_admin
 from app.domain.security.models import TenantContext
-from pydantic import BaseModel
+
+from decimal import Decimal
 from typing import Optional
 
+from pydantic import BaseModel
+
 from app.core.config import settings
+from app.presentation.schemas.money import DecimalRate, NonNegativeMoney
 from app.domain.payment.service import get_payment_service
 from app.domain.payment.models import PaymentStatus
 from app.infrastructure.payment.psp_gateway import verify_webhook_signature
@@ -79,9 +83,9 @@ class CreateMethodRequest(BaseModel):
     requires_confirmation: bool = False
     description: str = ""
     fee_type: str = "NONE"
-    fee_value: float = 0.0
+    fee_value: DecimalRate = Decimal("0")
     discount_type: str = "NONE"
-    discount_value: float = 0.0
+    discount_value: DecimalRate = Decimal("0")
 
 
 class UpdateMethodRequest(BaseModel):
@@ -90,9 +94,9 @@ class UpdateMethodRequest(BaseModel):
     requires_confirmation: Optional[bool] = None
     description: Optional[str] = None
     fee_type: Optional[str] = None
-    fee_value: Optional[float] = None
+    fee_value: Optional[DecimalRate] = None
     discount_type: Optional[str] = None
-    discount_value: Optional[float] = None
+    discount_value: Optional[DecimalRate] = None
 
 
 class CreatePixRequest(BaseModel):
@@ -117,7 +121,7 @@ class CreatePaymentRequest(BaseModel):
     order_id: str
     order_codigo: str = ""
     customer_codigo: str = ""
-    amount: float
+    amount: NonNegativeMoney
     method_code: str
 
 
@@ -126,7 +130,7 @@ class ConfirmPaymentRequest(BaseModel):
 
 
 class GeneratePixPayloadRequest(BaseModel):
-    amount: float
+    amount: NonNegativeMoney
     description: str = ""
     order_codigo: str = ""
 
@@ -155,9 +159,9 @@ async def create_method(req: CreateMethodRequest, ctx: TenantContext = Depends(r
         requires_confirmation=req.requires_confirmation,
         description=req.description,
         fee_type=req.fee_type,
-        fee_value=req.fee_value,
+        fee_value=float(req.fee_value),
         discount_type=req.discount_type,
-        discount_value=req.discount_value,
+        discount_value=float(req.discount_value),
     )
     return {"success": True, "method": method.to_dict()}
 
@@ -253,7 +257,7 @@ async def generate_pix_payload(req: GeneratePixPayloadRequest, ctx: TenantContex
     try:
         result = service.generate_pix_payload(
             tenant_id=ctx.tenant_id,
-            amount=req.amount,
+            amount=float(req.amount),
             description=req.description,
             order_codigo=req.order_codigo,
         )
@@ -369,7 +373,7 @@ async def create_payment(req: CreatePaymentRequest, ctx: TenantContext = Depends
         order_id=req.order_id,
         order_codigo=req.order_codigo,
         customer_codigo=req.customer_codigo,
-        amount=req.amount,
+        amount=float(req.amount),
         method_code=req.method_code,
     )
     # Realtime (Onda E/I4): pagamento criado entra como PENDING no painel.
