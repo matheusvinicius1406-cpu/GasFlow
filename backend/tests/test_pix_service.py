@@ -276,7 +276,8 @@ class TestPixEndpoints:
             headers=headers,
         )
         resp = client.post("/payments/pix/payload", json={"amount": 0}, headers=headers)
-        assert resp.status_code == 400
+        # PositiveMoney rejeita zero na borda (422), sem chegar ao serviço.
+        assert resp.status_code == 422
 
     def test_status_not_found(self, app_client):
         client, headers = app_client

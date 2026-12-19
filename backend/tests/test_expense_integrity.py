@@ -77,7 +77,8 @@ class TestExpenseEditCompensatesCash:
             headers=headers,
         )
         assert res.status_code == 200, res.text
-        assert res.json()["expense"]["amount"] == "60.00"
+        # Contrato Onda 2: dinheiro em resposta JSON é número quantizado.
+        assert res.json()["expense"]["amount"] == 60.0
         assert res.json()["amount_changed"] == {"from": "100.00", "to": "60.00", "delta": "40.00"}
 
         assert _balance(client, headers) == before + Decimal("40.00")

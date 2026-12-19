@@ -354,12 +354,14 @@ class TestProjection:
         assert "Sem previsão de receita futura" in body["model"]
         # Recebível de 5 dias entra; o de 400 dias não
         assert Decimal(body["expected_in"]) >= Decimal("200.00")
-        assert Decimal(body["current_balance"]) == Decimal("1234.56")
+        # Contrato Onda 2: JSON numérico; str() evita o artefato binário de float.
+        current_balance = Decimal(str(body["current_balance"]))
+        assert current_balance == Decimal("1234.56")
         # Média diária de despesas ≥ 300/30 = 10 (outras despesas do tenant podem somar)
-        assert Decimal(body["avg_daily_expenses"]) >= Decimal("10.00")
+        assert Decimal(str(body["avg_daily_expenses"])) >= Decimal("10.00")
         # Fechamento = saldo + entradas − saídas projetadas
-        assert Decimal(body["projected_balance"]) == (
-            Decimal(body["current_balance"]) + Decimal(body["expected_in"]) - Decimal(body["expected_out"])
+        assert Decimal(str(body["projected_balance"])) == (
+            current_balance + Decimal(str(body["expected_in"])) - Decimal(str(body["expected_out"]))
         )
 
 
