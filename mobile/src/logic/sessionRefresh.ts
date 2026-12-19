@@ -29,7 +29,11 @@ export interface SessionFetchDeps {
   getBaseUrl: () => string | null;
   getTokens: () => SessionTokens;
   /** Persiste o par novo no Keystore e no store — nunca em log. */
-  saveTokens: (tokens: { accessToken: string; refreshToken: string }) => Promise<void> | void;
+  saveTokens: (tokens: {
+    accessToken: string;
+    refreshToken: string;
+    relayDriverToken?: string;
+  }) => Promise<void> | void;
   /** Refresh recusado (401): voltar ao login, preservando a fila offline. */
   onExpired: () => void;
   now?: () => number;
@@ -99,7 +103,11 @@ export function createSessionFetch(deps: SessionFetchDeps): SessionFetch {
 
       try {
         const pair = await refreshSession(deps.fetchFn, baseUrl, refreshToken);
-        await deps.saveTokens({ accessToken: pair.access_token, refreshToken: pair.refresh_token });
+        await deps.saveTokens({
+          accessToken: pair.access_token,
+          refreshToken: pair.refresh_token,
+          ...(pair.relay_driver_token ? { relayDriverToken: pair.relay_driver_token } : {}),
+        });
         return true;
       } catch (error) {
         // 401 = refresh inválido/expirado/reusado: sessão acabou.

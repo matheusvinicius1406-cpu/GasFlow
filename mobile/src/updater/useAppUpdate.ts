@@ -38,7 +38,9 @@ import {
   onInstallResult,
   openInstallPermissionSettings,
   verifyApkFile,
+  verifyManifestSignatureNative,
 } from "../native/ApkUpdater.ts";
+import { evaluateManifestSignature } from "../logic/manifestSignature.ts";
 
 export type UpdatePhase =
   | "idle"
@@ -119,6 +121,8 @@ export function useAppUpdate(): UseAppUpdate {
           Platform.OS === "android" && typeof Platform.Version === "number"
             ? Platform.Version
             : 0,
+        // Onda 2: manifesto assinado só é aceito com verificação nativa.
+        verifyManifestSignature: verifyManifestSignatureNative,
       },
     );
 
@@ -184,6 +188,18 @@ export function useAppUpdate(): UseAppUpdate {
         ...prev,
         phase: "error",
         error: "Esta versão não é mais nova que a instalada.",
+      }));
+      return;
+    }
+
+    // Defesa em profundidade: reverifica a assinatura do manifesto em
+    // estado antes de baixar (ele pode ter vindo de um cache antigo).
+    const sig = await evaluateManifestSignature(manifest, verifyManifestSignatureNative);
+    if (!sig.ok) {
+      setState((prev) => ({
+        ...prev,
+        phase: "error",
+        error: "Não foi possível confirmar a autenticidade da atualização.",
       }));
       return;
     }
@@ -304,6 +320,17 @@ export function useAppUpdate(): UseAppUpdate {
     const allowed = await canRequestPackageInstalls();
     if (!allowed) {
       if (mounted.current) setState((prev) => ({ ...prev, phase: "permission" }));
+      return;
+    }
+    // Assinatura do manifesto em estado também reverificada aqui (não só
+    // no start): instalar é o ato irreversível, não o download.
+    const sig = await evaluateManifestSignature(manifest, verifyManifestSignatureNative);
+    if (!sig.ok) {
+      setState((prev) => ({
+        ...prev,
+        phase: "error",
+        error: "Não foi possível confirmar a autenticidade da atualização.",
+      }));
       return;
     }
     try {

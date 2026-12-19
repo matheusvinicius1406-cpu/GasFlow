@@ -19,12 +19,22 @@ import {
   evaluateUpdate,
 } from "./updateManifest.ts";
 import type { ManifestStorage } from "./updateCache.ts";
+import {
+  canonicalManifestPayload,
+  evaluateManifestSignature,
+  type ManifestSignatureConfig,
+  type ManifestSignatureStatus,
+  type ManifestSignatureVerifier,
+} from "./manifestSignature.ts";
 import { readCachedManifest, writeCachedManifest } from "./updateCache.ts";
 
 export type UpdateCheckStatus = "update" | "none" | "offline" | "error";
+type ManifestReplayDecision = "accept" | "older" | "divergent";
 export type UpdateCheckSource = "network" | "cache" | null;
 
 export interface UpdateCheckOutcome {
+  /** Resultado da política de assinatura do manifesto aceito (ou do recusado). */
+  signatureStatus?: ManifestSignatureStatus | null;
   status: UpdateCheckStatus;
   manifest: UpdateManifest | null;
   evaluation: UpdateEvaluation | null;
@@ -40,6 +50,10 @@ export interface UpdateServiceDeps {
   urlForChannel?: (channel: CurrentAppInfo["channel"]) => string;
   timeoutMs?: number;
   androidSdk?: number;
+  /** Verificador ECDSA (nativo no app; Node crypto nos testes). */
+  verifyManifestSignature?: ManifestSignatureVerifier | null;
+  /** Override de config p/ testes; produção usa a constante embutida. */
+  manifestSignatureConfig?: ManifestSignatureConfig;
 }
 
 const DEFAULT_TIMEOUT_MS = 8_000;
@@ -71,8 +85,9 @@ function buildOutcome(
   source: UpdateCheckSource,
   error: string | null,
   checkedAt: number,
+  signatureStatus: ManifestSignatureStatus | null = null,
 ): UpdateCheckOutcome {
-  return { status, manifest, evaluation, source, error, checkedAt };
+  return { status, manifest, evaluation, source, error, checkedAt, signatureStatus };
 }
 
 /**
@@ -92,6 +107,7 @@ export async function checkForAppUpdate(
 
   let networkError: string | null = null;
   let invalidManifest = false;
+  let replay: ManifestReplayDecision = "accept";
 
   try {
     const raw = await fetchJson(url, deps.fetchFn, timeoutMs);
@@ -99,19 +115,45 @@ export async function checkForAppUpdate(
       expectedApplicationId: currentApplicationId(),
     });
     if (parsed.ok && parsed.manifest) {
-      await writeCachedManifest(deps.storage, parsed.manifest);
-      const evaluation = evaluateUpdate(parsed.manifest, current, deps.androidSdk ?? 0);
-      return buildOutcome(
-        evaluation.available ? "update" : "none",
+      // Assinatura (Onda 2): assinado inválido/não verificável é recusado
+      // ANTES de cachear/avaliar — nunca vira "legado". Sem assinatura
+      // segue o legado enquanto REQUIRE_MANIFEST_SIGNATURE for false.
+      const sig = await evaluateManifestSignature(
         parsed.manifest,
-        evaluation,
-        "network",
-        null,
-        checkedAt,
+        deps.verifyManifestSignature,
+        deps.manifestSignatureConfig,
       );
+      if (!sig.ok) {
+        invalidManifest = true;
+        networkError = `manifesto recusado: ${sig.status}`;
+      } else if ((replay = await evaluateManifestReplay(deps, current, parsed.manifest)) !== "accept") {
+        // Anti-replay: manifesto válido (mesmo assinado) com version_code
+        // MENOR que o maior já aceito neste canal, ou MESMO version_code com
+        // conteúdo diferente (ou perda de assinatura), é recusado — não
+        // substitui o cache nem é oferecido. Republicar correção = subir
+        // version_code; o mesmo manifesto repetido é idempotente.
+        invalidManifest = true;
+        networkError =
+          replay === "older"
+            ? "manifesto recusado: replay de versão anterior à já vista"
+            : "manifesto recusado: mesmo version_code com conteúdo diferente do já aceito";
+      } else {
+        await writeCachedManifest(deps.storage, parsed.manifest);
+        const evaluation = evaluateUpdate(parsed.manifest, current, deps.androidSdk ?? 0);
+        return buildOutcome(
+          evaluation.available ? "update" : "none",
+          parsed.manifest,
+          evaluation,
+          "network",
+          null,
+          checkedAt,
+          sig.status,
+        );
+      }
+    } else {
+      invalidManifest = true;
+      networkError = `manifesto inválido: ${parsed.errors.join(", ")}`;
     }
-    invalidManifest = true;
-    networkError = `manifesto inválido: ${parsed.errors.join(", ")}`;
   } catch (error) {
     networkError = error instanceof Error ? error.message : "falha de rede";
   }
@@ -122,15 +164,25 @@ export async function checkForAppUpdate(
       expectedApplicationId: currentApplicationId(),
     });
     if (cached.ok && cached.manifest) {
-      const evaluation = evaluateUpdate(cached.manifest, current, deps.androidSdk ?? 0);
-      return buildOutcome(
-        evaluation.available ? "update" : "offline",
+      // Cache também reverifica a assinatura: storage local não é confiança.
+      const sig = await evaluateManifestSignature(
         cached.manifest,
-        evaluation,
-        "cache",
-        networkError,
-        checkedAt,
+        deps.verifyManifestSignature,
+        deps.manifestSignatureConfig,
       );
+      if (sig.ok) {
+        const evaluation = evaluateUpdate(cached.manifest, current, deps.androidSdk ?? 0);
+        return buildOutcome(
+          evaluation.available ? "update" : "offline",
+          cached.manifest,
+          evaluation,
+          "cache",
+          networkError,
+          checkedAt,
+          sig.status,
+        );
+      }
+      networkError = `manifesto em cache recusado: ${sig.status}`;
     }
   }
 
@@ -142,6 +194,53 @@ export async function checkForAppUpdate(
     networkError,
     checkedAt,
   );
+}
+
+/**
+ * Política anti-replay do manifesto por canal, comparada ao cache revalidado
+ * (parse + assinatura) do canal atual:
+ *
+ * - version_code MAIOR que o do cache: aceito (upgrade);
+ * - version_code MENOR: `older` — replay de versão anterior;
+ * - version_code IGUAL: aceito só se o payload canônico for idêntico
+ *   (repetição idempotente do mesmo manifesto/artefato). Conteúdo diferente
+ *   (`divergent`) ou perda de assinatura de um manifesto que era assinado
+ *   são recusados — corrigir a mesma versão exige subir version_code;
+ * - sem cache válido não há referência: a primeira instalação depende de
+ *   HTTPS/pinagem + (quando assinado) da assinatura verificada antes.
+ *
+ * Reinstalação da mesma versão instalada e retomada de instalação
+ * interrompida continuam bloqueadas/tratadas por `evaluateUpdate`,
+ * `verifyDownloadedApk` e pelo estado do `useAppUpdate` (resume reverifica
+ * assinatura, hash, tamanho e signer do APK antes de instalar).
+ */
+async function evaluateManifestReplay(
+  deps: UpdateServiceDeps,
+  current: CurrentAppInfo,
+  networkManifest: UpdateManifest,
+): Promise<ManifestReplayDecision> {
+  const cachedRaw = await readCachedManifest(deps.storage, current.channel);
+  if (cachedRaw === null) return "accept";
+  const cached = parseUpdateManifest(cachedRaw, {
+    expectedApplicationId: currentApplicationId(),
+  });
+  if (!cached.ok || !cached.manifest) return "accept";
+  if (cached.manifest.channel !== networkManifest.channel) return "accept";
+  const sig = await evaluateManifestSignature(
+    cached.manifest,
+    deps.verifyManifestSignature,
+    deps.manifestSignatureConfig,
+  );
+  if (!sig.ok) return "accept";
+  if (networkManifest.version_code < cached.manifest.version_code) return "older";
+  if (networkManifest.version_code === cached.manifest.version_code) {
+    const sameFields =
+      canonicalManifestPayload(networkManifest) === canonicalManifestPayload(cached.manifest);
+    const signatureDowngrade =
+      Boolean(cached.manifest.manifest_signature) && !networkManifest.manifest_signature;
+    if (!sameFields || signatureDowngrade) return "divergent";
+  }
+  return "accept";
 }
 
 /** Nome de arquivo estável para o APK baixado (sem path do usuário). */

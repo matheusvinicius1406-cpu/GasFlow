@@ -44,6 +44,7 @@ export interface OperatorUser {
   email?: string;
   display_name?: string;
   must_change_password?: boolean;
+  driver_id?: string | null;
 }
 
 export interface LoginResult {
@@ -53,6 +54,12 @@ export interface LoginResult {
   token?: string;
   /** Vida do access token em segundos (usada para renovar antes de vencer). */
   expires_in?: number;
+  /**
+   * Credencial assinada do relay por entregador (Onda 2, backend #105).
+   * Aditiva: ausente quando o backend não tem o segredo configurado —
+   * aí o app segue no token legado/direto. Nunca é segredo compartilhado.
+   */
+  relay_driver_token?: string;
   role: string;
   tenant_id: string;
   user: OperatorUser;
@@ -143,12 +150,25 @@ export function toCoordinatePair(
   return { latitude: lat, longitude: lng };
 }
 
+/** Erro HTTP com status preservado (mensagem idêntica à histórica). */
+export class HttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "HttpError";
+    this.status = status;
+  }
+}
+
 async function requestJson<T>(fetchFn: typeof fetch, url: string, init: RequestInit): Promise<T> {
   const res = await fetchFn(url, init);
   if (!res.ok) {
     const detail = await res.json().catch(() => ({}));
     if (passwordChangeRequired(res, detail)) throw new PasswordChangeRequiredError();
-    throw new Error((detail as { error?: string; detail?: string }).error ?? `HTTP ${res.status}`);
+    throw new HttpError(
+      res.status,
+      (detail as { error?: string; detail?: string }).error ?? `HTTP ${res.status}`,
+    );
   }
   return (await res.json()) as T;
 }
@@ -183,7 +203,12 @@ export async function refreshSession(
   fetchFn: typeof fetch,
   baseUrl: string,
   refreshToken: string,
-): Promise<{ access_token: string; refresh_token: string; expires_in?: number }> {
+): Promise<{
+  access_token: string;
+  refresh_token: string;
+  expires_in?: number;
+  relay_driver_token?: string;
+}> {
   const res = await fetchFn(`${baseUrlClean(baseUrl)}/auth/refresh`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -196,12 +221,16 @@ export async function refreshSession(
     access_token?: string;
     refresh_token?: string;
     expires_in?: number;
+    // Forward-compat: se o backend passar a reemitir no refresh, o app
+    // já captura. Hoje (#105) só login/QR emitem — ver docs da Onda 2.
+    relay_driver_token?: string;
   };
   if (!data?.access_token || !data?.refresh_token) throw new RefreshRejectedError(0);
   return {
     access_token: data.access_token,
     refresh_token: data.refresh_token,
     expires_in: data.expires_in,
+    ...(data.relay_driver_token ? { relay_driver_token: data.relay_driver_token } : {}),
   };
 }
 
@@ -568,7 +597,7 @@ export interface RelayPosition {
   recorded_at?: string | null;
 }
 
-/** Nuvem: POST no relay (fora da LAN) — auth por token compartilhado do relay. */
+/** Nuvem: POST no relay — X-Relay-Token assinado por entregador (preferido) ou legado compartilhado (dual-accept). */
 export async function postDriverLocationRelay(
   fetchFn: typeof fetch,
   relayBaseUrl: string,

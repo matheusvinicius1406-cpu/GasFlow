@@ -71,6 +71,7 @@ import type { QueueOwner } from "../logic/offlineQueue";
 import { refreshConnection } from "../logic/connectionManager";
 import { withFetchTimeout } from "../logic/async";
 import { useConnectionStore } from "../logic/connectionStore";
+import { chooseRelayCredential, getRelayTokenStorage } from "../logic/relayCredential";
 import { nextStatusAfter, type DeliveryFlowAction } from "../logic/deliveryFlow";
 import {
   type DriverAvailability,
@@ -130,8 +131,8 @@ const sessionFetch = createSessionFetch({
     const session = useSessionStore.getState();
     return { accessToken: session.accessToken, refreshToken: session.refreshToken };
   },
-  saveTokens: ({ accessToken, refreshToken }) =>
-    useSessionStore.getState().applyRefreshedTokens(accessToken, refreshToken),
+  saveTokens: ({ accessToken, refreshToken, relayDriverToken }) =>
+    useSessionStore.getState().applyRefreshedTokens(accessToken, refreshToken, relayDriverToken),
   onExpired: () => {
     // Refresh inválido/expirado/reusado: o servidor já revogou a família.
     onSessionClosed();
@@ -325,6 +326,12 @@ const backgroundTracking = createBackgroundTracking({
   },
 });
 
+/** Relay recusou a credencial assinada: limpa estado + Keystore. */
+function clearSignedRelayCredential(): void {
+  useSessionStore.setState({ relayDriverToken: null });
+  void getRelayTokenStorage().clear().catch(() => undefined);
+}
+
 let trackingController: TrackingController | null = null;
 
 /** Controller singleton do rastreamento (gate B2 + cadência + roteamento). */
@@ -343,6 +350,8 @@ export function getTrackingController(): TrackingController {
       intervalSeconds: trackingRuntime.intervalSeconds,
       token: useSessionStore.getState().accessToken ?? "",
       relayToken: trackingRuntime.relayToken,
+      relayDriverToken: useSessionStore.getState().relayDriverToken,
+      onSignedRelayRejected: clearSignedRelayCredential,
       driverId: trackingRuntime.driverId || useSessionStore.getState().driverId || "",
       tenantId: trackingRuntime.tenantId,
       connection: useConnectionStore.getState().connection,
@@ -468,27 +477,53 @@ function toDetail(d: DeliveryDTO): DeliveryDetail {
 export function makeTransport() {
   return async (item: QueueItem) => {
     const { connection, relayToken } = useConnectionStore.getState();
-    const { accessToken, driverId } = useSessionStore.getState();
+    const { accessToken, driverId, relayDriverToken } = useSessionStore.getState();
     const token = accessToken ?? "";
 
     if (item.kind === "location") {
-      // Relay legado: só quando o build configura X-Relay-Token.
-      if (connection.mode === "cloud" && connection.baseUrl && relayToken && driverId) {
-        await postDriverLocationRelay(authorizedFetch, connection.baseUrl, relayToken, {
-          driverId,
-          tenantId: "default",
-          positions: [
-            {
-              lat: Number(item.payload.latitude),
-              lng: Number(item.payload.longitude),
-              speed: (item.payload.speed as number) ?? null,
-              heading: (item.payload.bearing as number) ?? null,
-              accuracy: (item.payload.accuracy as number) ?? null,
-              recorded_at: (item.payload.recorded_at as string) ?? null,
-            },
-          ],
-        });
-        return;
+      // driver_id da sessão só existe no QR; no login/boot quem resolve é
+      // o /driver/me (trackingRuntime) — sem isto a fila nunca usava a
+      // credencial assinada após login comum.
+      const effectiveDriverId = trackingRuntime.driverId || driverId || "";
+      // Relay: assinado do entregador preferido; legado só no dual-accept.
+      const relayCredential = chooseRelayCredential({
+        signedToken: relayDriverToken,
+        legacyToken: relayToken,
+        driverId: effectiveDriverId,
+      });
+      if (connection.mode === "cloud" && connection.baseUrl && relayCredential.token && effectiveDriverId) {
+        const positions = [
+          {
+            lat: Number(item.payload.latitude),
+            lng: Number(item.payload.longitude),
+            speed: (item.payload.speed as number) ?? null,
+            heading: (item.payload.bearing as number) ?? null,
+            accuracy: (item.payload.accuracy as number) ?? null,
+            recorded_at: (item.payload.recorded_at as string) ?? null,
+          },
+        ];
+        try {
+          await postDriverLocationRelay(authorizedFetch, connection.baseUrl, relayCredential.token, {
+            driverId: effectiveDriverId,
+            tenantId: "default",
+            positions,
+          });
+          return;
+        } catch (error) {
+          const status = (error as { status?: number })?.status;
+          if (relayCredential.kind !== "signed" || (status !== 401 && status !== 403)) throw error;
+          // Revogação/rotação: limpa a credencial morta e tenta o legado;
+          // sem legado, cai para o direto com JWT abaixo.
+          clearSignedRelayCredential();
+          if (relayToken && relayToken !== relayCredential.token) {
+            await postDriverLocationRelay(authorizedFetch, connection.baseUrl, relayToken, {
+              driverId: effectiveDriverId,
+              tenantId: "default",
+              positions,
+            });
+            return;
+          }
+        }
       }
       // Home Server direto: LAN ou endpoint público (JWT do entregador).
       if (connection.baseUrl && token) {
@@ -572,7 +607,12 @@ export function LoginScreenWired() {
 
       const access = result.access_token || result.token || "";
       // driver_id é resolvido pelo /driver/me; aqui só a sessão.
-      setSession({ access_token: access, refresh_token: result.refresh_token, driver_id: "" });
+      setSession({
+        access_token: access,
+        refresh_token: result.refresh_token,
+        driver_id: "",
+        relay_driver_token: result.relay_driver_token ?? null,
+      });
       useSessionStore.setState({
         username,
         mustChangePassword: Boolean(result.user?.must_change_password),
@@ -608,7 +648,12 @@ export function LoginScreenWired() {
 
       const access = session.access_token || session.token || "";
       const driverId = session.user?.driver_id ?? "";
-      setSession({ access_token: access, refresh_token: session.refresh_token, driver_id: driverId });
+      setSession({
+        access_token: access,
+        refresh_token: session.refresh_token,
+        driver_id: driverId,
+        relay_driver_token: session.relay_driver_token ?? null,
+      });
       useSessionStore.setState({
         username: session.user?.username ?? null,
         mustChangePassword: Boolean(session.user?.must_change_password),
