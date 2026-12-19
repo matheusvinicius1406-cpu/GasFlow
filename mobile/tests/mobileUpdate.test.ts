@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import {
   MOBILE_VERSION_PATH,
   compareVersions,
+  evaluateMobileVersionUpdate,
   fetchMobileVersion,
   isUpdateRequired,
   parseMobileVersionInfo,
@@ -99,4 +100,74 @@ test("fetch consulta a rota certa e trata erro HTTP sem lançar", async () => {
   });
   assert.equal(failed.ok, false);
   assert.ok(failed.errors[0].includes("500"));
+});
+
+// --- Gate de instalação: SHA-256 obrigatório (transição segura) ---
+
+const INSTALLED = { versionName: "1.2.1", versionCode: 4 };
+const FULL = {
+  version_code: 5,
+  apk_sha256: "a".repeat(64),
+  apk_size_bytes: 52_000_000,
+};
+
+test("payload legado sem hash: avisa atualização, mas NÃO instala", () => {
+  const info = parseMobileVersionInfo(payload()).info as MobileVersionInfo;
+  const ev = evaluateMobileVersionUpdate(info, INSTALLED);
+  assert.equal(ev.available, true);
+  assert.equal(ev.installable, false);
+  assert.ok(ev.blockers.includes("apk_sha256_missing"));
+  assert.ok(ev.blockers.includes("apk_size_bytes_missing"));
+  assert.ok(ev.blockers.includes("version_code_missing"));
+});
+
+test("hash null (espelho antes do APK existir) bloqueia instalação", () => {
+  const info = parseMobileVersionInfo(
+    payload({ ...FULL, apk_sha256: null }),
+  ).info as MobileVersionInfo;
+  const ev = evaluateMobileVersionUpdate(info, INSTALLED);
+  assert.equal(ev.installable, false);
+  assert.ok(ev.blockers.includes("apk_sha256_missing"));
+});
+
+test("integridade completa + version_code maior = instalável", () => {
+  const info = parseMobileVersionInfo(payload(FULL)).info as MobileVersionInfo;
+  const ev = evaluateMobileVersionUpdate(info, INSTALLED);
+  assert.equal(ev.installable, true);
+  assert.deepEqual(ev.blockers, []);
+  assert.equal(ev.reason, "update_installable");
+});
+
+test("anti-downgrade: version_code igual/menor nunca instala", () => {
+  for (const code of [4, 3]) {
+    const info = parseMobileVersionInfo(
+      payload({ ...FULL, version_code: code }),
+    ).info as MobileVersionInfo;
+    const ev = evaluateMobileVersionUpdate(info, INSTALLED);
+    assert.equal(ev.installable, false);
+  }
+  const older = parseMobileVersionInfo(
+    payload({ ...FULL, latest_version: "1.2.0", version_code: 3 }),
+  ).info as MobileVersionInfo;
+  assert.equal(evaluateMobileVersionUpdate(older, INSTALLED).reason, "downgrade_blocked");
+});
+
+test("sem download_url ou tamanho implausível bloqueia", () => {
+  const noUrl = parseMobileVersionInfo(
+    payload({ ...FULL, download_url: "" }),
+  ).info as MobileVersionInfo;
+  assert.ok(evaluateMobileVersionUpdate(noUrl, INSTALLED).blockers.includes("no_download_url"));
+  const tiny = parseMobileVersionInfo(
+    payload({ ...FULL, apk_size_bytes: 10 }),
+  ).info as MobileVersionInfo;
+  assert.ok(
+    evaluateMobileVersionUpdate(tiny, INSTALLED).blockers.includes("apk_size_bytes_implausible"),
+  );
+});
+
+test("já na versão mais nova: sem atualização", () => {
+  const info = parseMobileVersionInfo(payload(FULL)).info as MobileVersionInfo;
+  const ev = evaluateMobileVersionUpdate(info, { versionName: "1.2.2", versionCode: 5 });
+  assert.equal(ev.available, false);
+  assert.equal(ev.reason, "already_current");
 });

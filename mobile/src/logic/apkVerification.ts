@@ -22,8 +22,11 @@ export interface ApkInspection {
 
 export type ApkVerificationError =
   | "size_mismatch"
+  | "download_incomplete"
+  | "sha256_missing"
   | "sha256_mismatch"
   | "sha256_invalid"
+  | "downgrade_blocked"
   | "application_id_mismatch"
   | "version_code_mismatch"
   | "version_name_mismatch"
@@ -46,19 +49,44 @@ export function verifyDownloadedApk(
   manifest: UpdateManifest,
   inspection: ApkInspection,
   installedSignerSha256: string,
+  installedVersionCode?: number,
 ): ApkVerificationResult {
   const errors: ApkVerificationError[] = [];
 
-  if (inspection.fileSizeBytes !== manifest.apk_size_bytes) {
+  // Download interrompido/corrompido: menor que o anunciado nunca instala.
+  // Maior também não (outro arquivo), mas é divergência, não interrupção.
+  if (
+    !Number.isFinite(inspection.fileSizeBytes) ||
+    inspection.fileSizeBytes <= 0 ||
+    inspection.fileSizeBytes < manifest.apk_size_bytes
+  ) {
+    errors.push("download_incomplete");
+  } else if (inspection.fileSizeBytes !== manifest.apk_size_bytes) {
     errors.push("size_mismatch");
   }
 
-  const expected = normalizeSha256(manifest.apk_sha256);
-  const actual = normalizeSha256(inspection.sha256);
-  if (!isValidSha256(expected) || !isValidSha256(actual)) {
+  // SHA-256 é obrigatório: ausente (manifesto/servidor antigo sem o campo,
+  // ou inspeção que não calculou) bloqueia igual a divergente — nunca é
+  // tratado como "sem verificação".
+  const expected = normalizeSha256(manifest.apk_sha256 ?? "");
+  const actual = normalizeSha256(inspection.sha256 ?? "");
+  if (!(manifest.apk_sha256 ?? "").trim() || !(inspection.sha256 ?? "").trim()) {
+    errors.push("sha256_missing");
+  } else if (!isValidSha256(expected) || !isValidSha256(actual)) {
     errors.push("sha256_invalid");
   } else if (expected !== actual) {
     errors.push("sha256_mismatch");
+  }
+
+  // Anti-downgrade na borda da instalação (defesa em profundidade além de
+  // evaluateUpdate): versão menor OU igual à instalada nunca instala por
+  // este caminho. Sem regra explícita de rollback, não há exceção.
+  if (
+    installedVersionCode !== undefined &&
+    Number.isInteger(installedVersionCode) &&
+    inspection.versionCode <= installedVersionCode
+  ) {
+    errors.push("downgrade_blocked");
   }
 
   if (inspection.applicationId !== manifest.application_id) {
@@ -86,7 +114,12 @@ export function verifyDownloadedApk(
 export function describeApkError(error: ApkVerificationError): string {
   switch (error) {
     case "size_mismatch":
+    case "download_incomplete":
       return "O arquivo baixado está incompleto.";
+    case "sha256_missing":
+      return "Não foi possível confirmar a integridade do arquivo baixado.";
+    case "downgrade_blocked":
+      return "Esta versão não é mais nova que a instalada.";
     case "sha256_mismatch":
     case "sha256_invalid":
       return "O arquivo baixado foi corrompido ou adulterado.";

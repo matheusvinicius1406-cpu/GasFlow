@@ -13,11 +13,19 @@
  * - `download_url` só é aceito em HTTPS ou caminho relativo servido pelo
  *   próprio backend (`""` quando o operador ainda não publicou o APK);
  * - `min_required` acima da versão instalada significa atualização obrigatória.
+ * - INSTALAR exige integridade completa (`evaluateMobileVersionUpdate`):
+ *   `apk_sha256` válido + `apk_size_bytes` plausível + `version_code` maior
+ *   que o instalado. Payload legado sem esses campos continua PARSEÁVEL
+ *   (para avisar que há atualização / que ela é obrigatória — transição sem
+ *   quebrar o parque instalado), mas nunca é instalável automaticamente:
+ *   hash ausente = download bloqueado, não "download sem verificação".
  *
  * Módulo puro (fetch e relógio injetados) — roda em `node --test` e no app.
  */
 
 /** Mesma rota usada por `api.ts` para o backend (prefixo `/api` não é stripado). */
+import { MAX_APK_BYTES, MIN_APK_BYTES } from "./updateManifest.ts";
+
 export const MOBILE_VERSION_PATH = "/api/v1/mobile/version";
 
 /**
@@ -45,8 +53,8 @@ export interface MobileVersionInfo {
   channel?: "stable" | "beta";
   runtime_version?: string;
   mandatory?: boolean;
-  apk_sha256?: string;
-  apk_size_bytes?: number;
+  apk_sha256?: string | null;
+  apk_size_bytes?: number | null;
 }
 
 export interface MobileVersionParseResult {
@@ -196,6 +204,92 @@ export function parseMobileVersionInfo(raw: unknown): MobileVersionParseResult {
     ok: true,
     info: { ...(info as MobileVersionInfo), ...integrity },
     errors: [],
+  };
+}
+
+
+export type MobileUpdateBlocker =
+  | "no_download_url"
+  | "apk_sha256_missing"
+  | "apk_sha256_invalid"
+  | "apk_size_bytes_missing"
+  | "apk_size_bytes_implausible"
+  | "version_code_missing"
+  | "downgrade_or_equal";
+
+export interface MobileUpdateEvaluation {
+  /** Há versão mais nova anunciada (mesmo que não instalável daqui). */
+  available: boolean;
+  /** Instalada abaixo de min_required / mandatory. */
+  required: boolean;
+  /**
+   * Pode baixar+instalar automaticamente por esta fonte. Só é true com
+   * SHA-256 válido, tamanho plausível, URL presente e version_code
+   * estritamente maior que o instalado (anti-downgrade).
+   */
+  installable: boolean;
+  blockers: MobileUpdateBlocker[];
+  reason:
+    | "already_current"
+    | "downgrade_blocked"
+    | "update_installable"
+    | "update_blocked";
+}
+
+/**
+ * Decisão de instalação para a fonte Home Server.
+ *
+ * Transição segura: servidor antigo que ainda não envia `apk_sha256`/
+ * `apk_size_bytes`/`version_code` (o espelho `mobile_version.json` grava
+ * `null` até o APK da release existir) NÃO quebra o app — `available` e
+ * `required` continuam verdadeiros para a UI avisar — mas `installable`
+ * fica false. O caminho de instalação continua sendo o manifesto estático
+ * (`updateManifest.ts`, SHA-256 obrigatório desde o schema) ou a publicação
+ * do hash pelo servidor. Nunca instalar APK sem hash conferido depois do
+ * download (`verifyDownloadedApk`).
+ */
+export function evaluateMobileVersionUpdate(
+  info: MobileVersionInfo,
+  installed: { versionName: string; versionCode: number },
+): MobileUpdateEvaluation {
+  const required =
+    Boolean(info.mandatory) || isUpdateRequired(installed.versionName, info);
+  const semverCmp = compareVersions(info.latest_version, installed.versionName);
+
+  if (semverCmp < 0 || (info.version_code !== undefined && info.version_code < installed.versionCode)) {
+    return { available: false, required: false, installable: false, blockers: ["downgrade_or_equal"], reason: "downgrade_blocked" };
+  }
+  if (semverCmp === 0 && (info.version_code === undefined || info.version_code === installed.versionCode)) {
+    return { available: false, required: false, installable: false, blockers: [], reason: "already_current" };
+  }
+
+  const blockers: MobileUpdateBlocker[] = [];
+  if (!info.download_url) blockers.push("no_download_url");
+  if (info.apk_sha256 === undefined || info.apk_sha256 === null || info.apk_sha256 === "") {
+    blockers.push("apk_sha256_missing");
+  } else if (!SHA256.test(info.apk_sha256)) {
+    blockers.push("apk_sha256_invalid");
+  }
+  if (info.apk_size_bytes === undefined || info.apk_size_bytes === null) {
+    blockers.push("apk_size_bytes_missing");
+  } else if (info.apk_size_bytes < MIN_APK_BYTES || info.apk_size_bytes > MAX_APK_BYTES) {
+    blockers.push("apk_size_bytes_implausible");
+  }
+  if (info.version_code === undefined) {
+    // Sem version_code não dá para provar anti-downgrade (semver sozinho
+    // nunca decide) — bloqueia a instalação automática.
+    blockers.push("version_code_missing");
+  } else if (info.version_code <= installed.versionCode) {
+    blockers.push("downgrade_or_equal");
+  }
+
+  const installable = blockers.length === 0;
+  return {
+    available: true,
+    required,
+    installable,
+    blockers,
+    reason: installable ? "update_installable" : "update_blocked",
   };
 }
 

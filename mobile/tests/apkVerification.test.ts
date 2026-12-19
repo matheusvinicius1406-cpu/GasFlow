@@ -47,9 +47,13 @@ test("APK íntegro passa", () => {
 });
 
 test("tamanho divergente", () => {
-  const result = verifyDownloadedApk(manifest, { ...inspection, fileSizeBytes: 1 }, SIGNER);
-  assert.equal(result.ok, false);
-  assert.deepEqual(result.errors, ["size_mismatch"]);
+  const bigger = verifyDownloadedApk(
+    manifest,
+    { ...inspection, fileSizeBytes: manifest.apk_size_bytes + 1 },
+    SIGNER,
+  );
+  assert.equal(bigger.ok, false);
+  assert.deepEqual(bigger.errors, ["size_mismatch"]);
 });
 
 test("SHA-256 divergente (arquivo corrompido)", () => {
@@ -97,4 +101,36 @@ test("mensagens de erro são específicas e não vazam detalhes", () => {
   assert.match(describeApkError("sha256_mismatch"), /corrompido|adulterado/i);
   assert.match(describeApkError("signer_mismatch"), /assinatura/i);
   assert.match(describeApkError("application_id_mismatch"), /não é o GasFlow/i);
+});
+
+test("download interrompido (menor que o anunciado) bloqueia", () => {
+  const result = verifyDownloadedApk(
+    manifest,
+    { ...inspection, fileSizeBytes: manifest.apk_size_bytes - 1 },
+    SIGNER,
+    4,
+  );
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.includes("download_incomplete"));
+  const empty = verifyDownloadedApk(manifest, { ...inspection, fileSizeBytes: 0 }, SIGNER, 4);
+  assert.ok(empty.errors.includes("download_incomplete"));
+});
+
+test("SHA-256 ausente no manifesto ou na inspeção bloqueia (não é 'sem verificação')", () => {
+  const noManifestHash = verifyDownloadedApk({ ...manifest, apk_sha256: "" }, inspection, SIGNER, 4);
+  assert.equal(noManifestHash.ok, false);
+  assert.ok(noManifestHash.errors.includes("sha256_missing"));
+  const noInspectionHash = verifyDownloadedApk(manifest, { ...inspection, sha256: "" }, SIGNER, 4);
+  assert.equal(noInspectionHash.ok, false);
+  assert.ok(noInspectionHash.errors.includes("sha256_missing"));
+});
+
+test("anti-downgrade: versionCode igual ou menor que o instalado bloqueia", () => {
+  const equal = verifyDownloadedApk(manifest, inspection, SIGNER, manifest.version_code);
+  assert.equal(equal.ok, false);
+  assert.ok(equal.errors.includes("downgrade_blocked"));
+  const lower = verifyDownloadedApk(manifest, inspection, SIGNER, manifest.version_code + 1);
+  assert.ok(lower.errors.includes("downgrade_blocked"));
+  const newer = verifyDownloadedApk(manifest, inspection, SIGNER, manifest.version_code - 1);
+  assert.equal(newer.ok, true);
 });

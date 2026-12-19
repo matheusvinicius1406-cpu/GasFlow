@@ -4,7 +4,11 @@ import {
   ACCESS_TOKEN_KEY,
   PASSWORD_CHANGE_REQUIRED_EVENT,
   REFRESH_TOKEN_KEY,
+  SESSION_COOKIE_MODE,
   SESSION_REFRESHED_EVENT,
+  clearSessionTokens,
+  getAccessToken,
+  setAccessToken,
 } from './session'
 
 const API_BASE_URL = import.meta.env?.VITE_API_URL || '/api'
@@ -19,8 +23,7 @@ export {
 } from './session'
 
 function clearSession() {
-  localStorage.removeItem(ACCESS_TOKEN_KEY)
-  localStorage.removeItem(REFRESH_TOKEN_KEY)
+  clearSessionTokens()
 }
 
 /**
@@ -33,19 +36,38 @@ function clearSession() {
  */
 let refreshInFlight: Promise<string | null> | null = null
 
-async function refreshAccessToken(): Promise<string | null> {
-  const refresh = localStorage.getItem(REFRESH_TOKEN_KEY)
-  if (!refresh) return null
+async function refreshAccessToken(migrateLegacy = false): Promise<string | null> {
+  // Modo cookie: o refresh vive no cookie httpOnly — corpo vazio, o
+  // navegador anexa o cookie (withCredentials). Exceção de transição:
+  // se ainda houver refresh legado no localStorage, ele é enviado UMA
+  // vez para o backend trocar pelo cookie; depois as chaves são apagadas.
+  // Modo legado (flag desligada): comportamento idêntico ao anterior.
+  // Legado só é enviado no boot (migração) ou no modo legado. Num refresh
+  // comum em modo cookie, reenviar um refresh antigo poderia ser lido
+  // como reuso e revogar a sessão — o cookie é a única fonte.
+  const legacyRefresh =
+    !SESSION_COOKIE_MODE || migrateLegacy
+      ? localStorage.getItem(REFRESH_TOKEN_KEY)
+      : null
+  if (!SESSION_COOKIE_MODE && !legacyRefresh) return null
   if (!refreshInFlight) {
     refreshInFlight = api.auth
-      .refresh(refresh)
+      .refresh(legacyRefresh ?? undefined)
       .then((res) => {
         const access = res.data?.access_token as string | undefined
         if (!access) return null
-        localStorage.setItem(ACCESS_TOKEN_KEY, access)
-        // O refresh também gira; guardar o novo é o que mantém a sessão viva.
-        if (res.data?.refresh_token) {
-          localStorage.setItem(REFRESH_TOKEN_KEY, res.data.refresh_token)
+        setAccessToken(access)
+        if (SESSION_COOKIE_MODE) {
+          // Nada de token persistido: apaga legado e descarta qualquer
+          // refresh_token que o backend ainda devolva no corpo.
+          localStorage.removeItem(ACCESS_TOKEN_KEY)
+          localStorage.removeItem(REFRESH_TOKEN_KEY)
+        } else {
+          localStorage.setItem(ACCESS_TOKEN_KEY, access)
+          // O refresh também gira; guardar o novo é o que mantém a sessão viva.
+          if (res.data?.refresh_token) {
+            localStorage.setItem(REFRESH_TOKEN_KEY, res.data.refresh_token)
+          }
         }
         try {
           window.dispatchEvent(new CustomEvent(SESSION_REFRESHED_EVENT, { detail: access }))
@@ -62,8 +84,16 @@ async function refreshAccessToken(): Promise<string | null> {
   return refreshInFlight
 }
 
+/** Boot em modo cookie: tenta restaurar a sessão pelo cookie httpOnly. */
+export function restoreSessionFromCookie(): Promise<string | null> {
+  return refreshAccessToken(true)
+}
+
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
+  // Só em modo cookie: sem isso o navegador não envia/recebe o cookie
+  // httpOnly do refresh (same-origin dispensa, cross-origin exige).
+  withCredentials: SESSION_COOKIE_MODE,
   timeout: 10000,
   headers: {
     'Content-Type': 'application/json',
@@ -73,7 +103,11 @@ export const apiClient = axios.create({
 // Request interceptor - attach auth token
 apiClient.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem('gasflow_token')
+    // Modo cookie: só memória. Legado: localStorage primeiro (desktop/
+    // realtime/testes leem de lá), memória como espelho.
+    const token = SESSION_COOKIE_MODE
+      ? getAccessToken()
+      : localStorage.getItem(ACCESS_TOKEN_KEY) ?? getAccessToken()
     if (token) {
       config.headers.Authorization = `Bearer ${token}`
     }
@@ -131,8 +165,8 @@ export const api = {
     login: (username: string, password: string) =>
       apiClient.post('/auth/login', { username, password }),
     // B5: troca o refresh por um par novo (rotação com detecção de reuso).
-    refresh: (refreshToken: string) =>
-      apiClient.post('/auth/refresh', { refresh_token: refreshToken }),
+    refresh: (refreshToken?: string) =>
+      apiClient.post('/auth/refresh', refreshToken ? { refresh_token: refreshToken } : {}),
     // P0 (3.8): troca obrigatória/self-service pós-reset
     changePassword: (currentPassword: string, newPassword: string) =>
       apiClient.post('/auth/change-password', {
