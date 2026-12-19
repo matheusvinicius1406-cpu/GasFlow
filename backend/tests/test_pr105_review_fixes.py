@@ -78,6 +78,7 @@ def test_relay_token_so_para_driver_da_empresa(auth, relay_secret):
     assert "relay_driver_token" not in result
 
     # DRIVER de outro tenant legado também não (relay exige canônico):
+    assert auth.create_tenant("empresa-legada", "Empresa Legada")["success"] is True
     _make_user(auth, "drv-outro-tenant", "DRIVER", tenant_id="empresa-legada", driver_id="000003")
     result = auth.login("drv-outro-tenant", "SenhaForte1!")
     assert result["success"] is True
@@ -224,27 +225,33 @@ def test_get_active_sessions_redige_token(auth):
 # ── M1: preferência pela empresa, ordem determinística ────────────────
 
 
-def test_login_prefere_membership_da_empresa(auth):
+def test_login_membership_ambigua_e_recusada_sem_escolha(auth):
+    """2+ memberships = fail-closed com audit, nunca escolhe contexto."""
+    assert auth.create_tenant("empresa-legada", "Empresa Legada")["success"] is True
     user = _make_user(auth, "multi-tenant", "OPERATOR", tenant_id="empresa-legada")
     operator_role = next(r for r in auth._roles.values() if r.system_role is SystemRole.OPERATOR)
-    # Membership da empresa entra DEPOIS na lista — mesmo assim vence:
+    # Membership da empresa entra DEPOIS na lista — ainda assim é ambíguo:
     auth._memberships.append(TenantMembership(
         user_id=user.id, tenant_id=COMPANY_TENANT_ID, role_id=operator_role.id,
     ))
     result = auth.login("multi-tenant", "SenhaForte1!")
-    assert result["success"] is True
-    assert result["tenant_id"] == COMPANY_TENANT_ID
+    assert result["success"] is False
+    assert "token" not in result
+    assert any(record.result == "AMBIGUOUS_MEMBERSHIP" for record in auth._audit_log)
 
 
-def test_login_sem_empresa_ordem_deterministica(auth):
+def test_login_sem_empresa_multiplas_legadas_e_recusado(auth):
+    assert auth.create_tenant("tenant-z", "Tenant Z")["success"] is True
+    assert auth.create_tenant("tenant-a", "Tenant A")["success"] is True
     user = _make_user(auth, "so-legadas", "OPERATOR", tenant_id="tenant-z")
     operator_role = next(r for r in auth._roles.values() if r.system_role is SystemRole.OPERATOR)
     auth._memberships.append(TenantMembership(
         user_id=user.id, tenant_id="tenant-a", role_id=operator_role.id,
     ))
     result = auth.login("so-legadas", "SenhaForte1!")
-    assert result["success"] is True
-    assert result["tenant_id"] == "tenant-a"
+    assert result["success"] is False
+    assert "token" not in result
+    assert any(record.result == "AMBIGUOUS_MEMBERSHIP" for record in auth._audit_log)
 
 
 # ── M5: papel inválido / SERVICE = recusa limpa + audit ───────────────
