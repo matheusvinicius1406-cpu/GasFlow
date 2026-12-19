@@ -18,8 +18,11 @@ Regras de Negócio:
 
 from dataclasses import dataclass, field
 from datetime import datetime
+from decimal import Decimal
 from enum import Enum
 from typing import Optional, List
+
+from app.domain.money import ZERO, non_negative_money, quantize_money, sum_money
 
 
 class OrderStatus(str, Enum):
@@ -81,11 +84,11 @@ class Order:
 
     id: Optional[int] = None
 
-    # Valores
-    subtotal: float = 0.0
-    delivery_fee: float = 0.0
-    discount: float = 0.0
-    total: float = 0.0
+    # Valores — Decimal em centavos (Onda 2; float legado entra via str)
+    subtotal: Decimal = ZERO
+    delivery_fee: Decimal = ZERO
+    discount: Decimal = ZERO
+    total: Decimal = ZERO
 
     # Pagamento
     payment_method: Optional[str] = None
@@ -111,22 +114,26 @@ class Order:
             raise ValueError("Código do pedido deve ter 6 dígitos")
         if not self.client_codigo:
             raise ValueError("Código do cliente é obrigatório")
-        if self.subtotal < 0:
-            raise ValueError("Subtotal não pode ser negativo")
-        if self.delivery_fee < 0:
-            raise ValueError("Taxa de entrega não pode ser negativa")
-        if self.discount < 0:
-            raise ValueError("Desconto não pode ser negativo")
+        self.subtotal = non_negative_money(self.subtotal)
+        self.delivery_fee = non_negative_money(self.delivery_fee)
+        self.discount = non_negative_money(self.discount)
+        self.total = non_negative_money(self.total)
 
     def calcular_totais(self):
-        """Recalcula totais baseado nos itens — único autoritário de cálculo."""
-        self.subtotal = sum(item.subtotal or 0 for item in self.items)
+        """Recalcula totais baseado nos itens — único autoritário de cálculo.
+
+        Tudo em Decimal: subtotal é soma exata dos itens, total quantiza em
+        centavos HALF_UP uma única vez no fim.
+        """
+        self.subtotal = sum_money(item.subtotal or ZERO for item in self.items)
+        self.delivery_fee = non_negative_money(self.delivery_fee)
+        self.discount = non_negative_money(self.discount)
 
         # Valida desconto
         if self.discount > self.subtotal:
             raise ValueError(f"Desconto (R$ {self.discount:.2f}) não pode exceder subtotal (R$ {self.subtotal:.2f})")
 
-        self.total = self.subtotal + self.delivery_fee - self.discount
+        self.total = quantize_money(self.subtotal + self.delivery_fee - self.discount)
 
         # Total não pode ser negativo
         if self.total < 0:

@@ -10,7 +10,10 @@ Regras de Negócio:
 
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Optional
+
+from app.domain.money import ZERO, non_negative_money, quantize_money
 
 
 @dataclass
@@ -21,10 +24,10 @@ class OrderItem:
     product_codigo: str
     product_nome: str
     quantity: int
-    unit_price: float
+    unit_price: Decimal
 
     id: Optional[int] = None
-    subtotal: Optional[float] = None
+    subtotal: Optional[Decimal] = None
     created_at: Optional[datetime] = None
 
     def __post_init__(self):
@@ -37,14 +40,18 @@ class OrderItem:
             raise ValueError("Nome do produto é obrigatório")
         if self.quantity <= 0:
             raise ValueError("Quantidade deve ser maior que 0")
-        if self.unit_price < 0:
-            raise ValueError("Preço unitário não pode ser negativo")
+        # Decimal em centavos (float legado entra via str, nunca binário);
+        # preço negativo/enorme/NaN falha limpo aqui, não no banco.
+        self.unit_price = non_negative_money(self.unit_price)
 
-        # Calcula subtotal se não fornecido
+        # Subtotal sempre derivado em Decimal — valor vindo de fora (coluna
+        # legada) é requantizado, não confiado como float.
         if self.subtotal is None:
-            self.subtotal = self.quantity * self.unit_price
+            self.subtotal = quantize_money(self.quantity * self.unit_price)
+        else:
+            self.subtotal = quantize_money(self.subtotal)
 
     @property
-    def valor_total(self) -> float:
-        """Retorna o valor total do item."""
-        return self.quantity * self.unit_price
+    def valor_total(self) -> Decimal:
+        """Retorna o valor total do item (Decimal em centavos)."""
+        return quantize_money(self.quantity * self.unit_price)

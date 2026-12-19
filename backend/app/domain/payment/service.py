@@ -22,6 +22,7 @@ from app.domain.payment.models import (
     PaymentType,
     PixKeyType,
 )
+from app.domain.money import money_to_json_number, non_negative_money, rate, sum_money
 from app.domain.payment.pix_service import (
     PixService,
     _sanitize_txid,
@@ -188,6 +189,11 @@ class PaymentService:
 
     def update_method(self, method_id: str, tenant_id: str, **kwargs) -> Optional[PaymentMethod]:
         """Update a payment method."""
+        for key in ("fee_value", "discount_value"):
+            if kwargs.get(key) is not None:
+                kwargs[key] = rate(kwargs[key])
+                if kwargs[key] < 0:
+                    raise ValueError(f"{key} não pode ser negativo")
         if self._use_db:
             model = self._get_method_repo().update(method_id, **kwargs)
             return self._method_model_to_domain(model) if model else None
@@ -348,13 +354,14 @@ class PaymentService:
         return _sanitize_txid(f"GAS{int(time.time() * 1000)}")
 
     def generate_pix_payload(
-        self, tenant_id: str, amount: float, description: str = "", order_codigo: str = ""
+        self, tenant_id: str, amount, description: str = "", order_codigo: str = ""
     ) -> Optional[dict]:
         """Gera payload PIX (BR Code + QR) com a config ativa do tenant.
 
         Retorna None se o tenant não tem chave PIX ativa configurada.
         Lança ValueError se amount <= 0.
         """
+        amount = non_negative_money(amount)
         if amount <= 0:
             raise ValueError("Valor do PIX deve ser maior que zero")
         config = self.get_pix_config(tenant_id)
@@ -377,11 +384,12 @@ class PaymentService:
         order_id: str,
         order_codigo: str,
         customer_codigo: str,
-        amount: float,
+        amount,
         method_code: str,
         **kwargs,
     ) -> Payment:
         """Create a payment for an order."""
+        amount = non_negative_money(amount)
         method = self.get_method_by_code(method_code, tenant_id)
         method_name = method.name if method else method_code
 
@@ -542,12 +550,12 @@ class PaymentService:
                     return payment
         return None
 
-    def get_order_total_paid(self, order_id: str, tenant_id: str) -> float:
-        """Get total amount paid for an order."""
+    def get_order_total_paid(self, order_id: str, tenant_id: str):
+        """Total pago do pedido em Decimal (pagamentos parciais somam exato)."""
         if self._use_db:
             return self._get_payment_repo().sum_confirmed_by_order(order_id, tenant_id)
         payments = self.get_payments_for_order(order_id, tenant_id)
-        return sum(p.amount for p in payments if p.status == PaymentStatus.CONFIRMED)
+        return sum_money(p.amount for p in payments if p.status == PaymentStatus.CONFIRMED)
 
     def get_payment_summary(self, tenant_id: str) -> Dict:
         """Get payment summary for dashboard."""
@@ -556,18 +564,21 @@ class PaymentService:
         payments = [p for p in self._payments.values() if p.tenant_id == tenant_id]
         confirmed = [p for p in payments if p.status == PaymentStatus.CONFIRMED]
         pending = [p for p in payments if p.status == PaymentStatus.PENDING]
-        total_received = sum(p.amount for p in confirmed)
-        total_pending = sum(p.amount for p in pending)
-        by_method: Dict[str, Dict[str, float]] = {}
+        # Agrega em Decimal; float só no dict de saída (contrato JSON).
+        total_received = sum_money(p.amount for p in confirmed)
+        total_pending = sum_money(p.amount for p in pending)
+        by_method: Dict[str, Dict] = {}
         for p in confirmed:
             method = p.method_code or "UNKNOWN"
             if method not in by_method:
-                by_method[method] = {"count": 0, "total": 0}
+                by_method[method] = {"count": 0, "total": sum_money([])}
             by_method[method]["count"] += 1
-            by_method[method]["total"] += p.amount
+            by_method[method]["total"] = sum_money([by_method[method]["total"], p.amount])
+        for entry in by_method.values():
+            entry["total"] = money_to_json_number(entry["total"])
         return {
-            "total_received": total_received,
-            "total_pending": total_pending,
+            "total_received": money_to_json_number(total_received),
+            "total_pending": money_to_json_number(total_pending),
             "total_payments": len(payments),
             "confirmed_count": len(confirmed),
             "pending_count": len(pending),

@@ -5,6 +5,7 @@ Product Use Cases — Casos de uso do Produto.
 from datetime import datetime
 from typing import Optional, List
 from app.domain.product.entity import Product
+from app.domain.money import non_negative_money
 from app.domain.product.repository import ProductRepository
 
 
@@ -70,7 +71,7 @@ class UpdateProductUseCase:
         if data.get("tipo") is not None:
             product.tipo = data["tipo"]
         if data.get("preco") is not None:
-            product.preco = data["preco"]
+            product.atualizar_preco(data["preco"])
         if data.get("estoque") is not None:
             product.estoque = data["estoque"]
         if data.get("ativo") is not None:
@@ -78,9 +79,11 @@ class UpdateProductUseCase:
         if data.get("cartao_habilitado") is not None:
             product.cartao_habilitado = data["cartao_habilitado"]
         if "preco_cartao_1x" in data:
-            product.preco_cartao_1x = data["preco_cartao_1x"]
+            v = data["preco_cartao_1x"]
+            product.preco_cartao_1x = non_negative_money(v) if v is not None else None
         if "preco_cartao_2x" in data:
-            product.preco_cartao_2x = data["preco_cartao_2x"]
+            v = data["preco_cartao_2x"]
+            product.preco_cartao_2x = non_negative_money(v) if v is not None else None
 
         product.updated_at = datetime.utcnow()
         return self.repository.atualizar(product)

@@ -6,7 +6,9 @@ Decimal money model. Immutable after creation (except status transitions).
 """
 
 from datetime import datetime
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
+
+from app.domain.money import money
 from enum import Enum
 from typing import Optional
 
@@ -41,13 +43,14 @@ class Payment:
         notes: Optional[str] = None,
         created_at: Optional[datetime] = None,
     ):
-        if isinstance(amount, float):
-            amount = Decimal(str(amount))
+        # Política única: int/str/float legado viram Decimal em centavos;
+        # NaN/Infinity/enorme falham limpo (antes: AttributeError/InvalidOperation).
+        amount = money(amount)
         if amount <= 0:
             raise ValueError("Payment amount must be greater than zero")
         self.id = id
         self.order_codigo = order_codigo
-        self.amount = amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        self.amount = amount
         self.method = method
         self.status = status
         self.paid_at = paid_at

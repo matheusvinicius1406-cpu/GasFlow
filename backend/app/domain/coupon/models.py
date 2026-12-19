@@ -16,13 +16,15 @@ Regras de negócio (prompt Fase 2):
 
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from typing import List, Optional
+
+from app.domain.money import quantize_money
 
 
 def money(v) -> Decimal:
-    """Arredonda para centavos (padrão financeiro)."""
-    return Decimal(str(v)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    """Arredonda para centavos (política única em app.domain.money)."""
+    return quantize_money(v)
 
 
 class CouponType:

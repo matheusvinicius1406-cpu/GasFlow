@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.domain.money import money_to_json_number
 from app.domain.security.models import TenantContext
 from app.infrastructure.database.dependencies import get_db
 from app.infrastructure.repositories.client_repository import SQLAlchemyClientRepository
@@ -417,7 +418,7 @@ def list_segment_prices(
             {
                 "product_codigo": r.product_codigo,
                 "segmento": r.segmento,
-                "preco": float(r.preco),
+                "preco": money_to_json_number(r.preco),
             }
             for r in rows
         ],
@@ -434,10 +435,10 @@ def upsert_segment_price(
 ):
     repo = SQLAlchemySegmentPriceRepository(db, ctx.tenant_id)
     try:
-        row = repo.upsert(payload.product_codigo, payload.segmento, float(payload.preco))
+        row = repo.upsert(payload.product_codigo, payload.segmento, payload.preco)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"product_codigo": row.product_codigo, "segmento": row.segmento, "preco": float(row.preco)}
+    return {"product_codigo": row.product_codigo, "segmento": row.segmento, "preco": money_to_json_number(row.preco)}
 
 
 @router.delete("/segment-prices/{product_codigo}/{segmento}")

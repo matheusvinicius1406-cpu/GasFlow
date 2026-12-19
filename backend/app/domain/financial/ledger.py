@@ -6,7 +6,9 @@ NO UPDATE, NO DELETE. Corrections = new entry.
 """
 
 from datetime import datetime
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
+
+from app.domain.money import money
 from enum import Enum
 from typing import Optional
 
@@ -35,11 +37,11 @@ class FinancialLedgerEntry:
         description: str = "",
         created_at: Optional[datetime] = None,
     ):
-        if isinstance(amount, float):
-            amount = Decimal(str(amount))
+        # Ledger aceita amount assinado: estorno/ajuste negativo é legítimo
+        # e não pode ser rejeitado por validação simplista.
         self.id = id
         self.event_type = event_type
-        self.amount = amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        self.amount = money(amount)
         self.reference_type = reference_type
         self.reference_id = reference_id
         self.description = description

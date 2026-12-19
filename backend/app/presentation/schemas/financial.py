@@ -10,6 +10,8 @@ from decimal import Decimal
 from typing import Optional, List
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.presentation.schemas.money import NonNegativeMoney
+
 
 # ── Payment ──────────────────────────────────────────
 
@@ -21,7 +23,7 @@ class PaymentCreate(BaseModel):
     not required in the body.
     """
 
-    amount: Decimal = Field(..., gt=0, description="Payment amount > 0")
+    amount: NonNegativeMoney = Field(..., description="Payment amount > 0 (domínio exige > 0)")
     method: str = Field("CASH", description="CASH, PIX, CARD, TRANSFER, OTHER")
     reference: Optional[str] = None
     idempotency_key: Optional[str] = None
@@ -66,7 +68,7 @@ class ReceivableResponse(BaseModel):
 
 class ExpenseCreate(BaseModel):
     description: str = Field(..., min_length=1)
-    amount: Decimal = Field(..., gt=0, description="Expense amount > 0")
+    amount: NonNegativeMoney = Field(..., description="Expense amount > 0 (domínio exige > 0)")
     category: str = Field("OTHER")
     date: Optional[datetime] = None
     payment_method: Optional[str] = None
@@ -91,7 +93,7 @@ class ExpenseEdit(BaseModel):
     Only fields provided are updated; others remain unchanged.
     """
     description: Optional[str] = None
-    amount: Optional[Decimal] = Field(None, gt=0, description="Expense amount must be > 0")
+    amount: Optional[NonNegativeMoney] = Field(None, description="Expense amount must be > 0")
     category: Optional[str] = Field(None, description="ExpenseCategory value (e.g. FUEL, MAINTENANCE, SUPPLIES, UTILITIES, SALARY, TAX, OTHER)")
     notes: Optional[str] = None
 
@@ -135,12 +137,12 @@ class CashSessionResponse(BaseModel):
 
 
 class CashSessionOpenRequest(BaseModel):
-    opening_balance: Decimal = Field(..., ge=0, description="Fundo de abertura (>= 0)")
+    opening_balance: NonNegativeMoney = Field(..., description="Fundo de abertura (>= 0)")
     opening_notes: Optional[str] = None
 
 
 class CashSessionCloseRequest(BaseModel):
-    counted_balance: Decimal = Field(..., ge=0, description="Valor contado na gaveta (conferência cega, >= 0)")
+    counted_balance: NonNegativeMoney = Field(..., description="Valor contado na gaveta (conferência cega, >= 0)")
     notes: Optional[str] = None
 
 
@@ -428,7 +430,7 @@ class CashMovementListResponse(BaseModel):
 
 class BudgetItem(BaseModel):
     category: str = Field(..., min_length=1, max_length=100)
-    amount: Decimal = Field(..., ge=0, description="Meta do mês (>= 0)")
+    amount: NonNegativeMoney = Field(..., description="Meta do mês (>= 0)")
 
 
 class BudgetUpsertRequest(BaseModel):

@@ -4,8 +4,8 @@ Dinheiro Decimal na borda — regressão de arredondamento/precisão (Onda 1 D/E
 Contrato travado aqui:
 - entrada monetária vira Decimal quantizado em centavos, ROUND_HALF_UP
   (mesmo padrão de app.domain.coupon.models.money);
-- JSON/model_dump continuam emitindo NÚMERO (painel/mobile tipam number),
-  já quantizado — mudar para string quebraria os clientes;
+- JSON continua emitindo NÚMERO (painel/mobile tipam number), já
+  quantizado; model_dump() emite Decimal para o cálculo interno (Onda 2);
 - taxa percentual/fixa ambígua (fee/discount/cupom) é Decimal exato,
   sem truncar em centavos; quem quantiza é o resultado monetário.
 """
@@ -105,16 +105,17 @@ def test_json_stays_numeric_and_quantized():
     assert isinstance(payload["amount"], float)
 
 
-def test_model_dump_stays_numeric_for_legacy_domain():
-    # Use cases legados recebem model_dump() e esperam float.
+def test_model_dump_emits_decimal_for_internal_calculation():
+    # Onda 2: model_dump() (python) emite Decimal — use cases calculam sem
+    # perda Decimal->float. JSON continua numérico (teste acima).
     dumped = OrderCreate(
         client_codigo="C1",
         items=[{"product_codigo": "P13", "quantity": 1}],
         delivery_fee="5.005",
         discount=0,
     ).model_dump()
-    assert dumped["delivery_fee"] == 5.01
-    assert isinstance(dumped["delivery_fee"], float)
+    assert dumped["delivery_fee"] == Decimal("5.01")
+    assert isinstance(dumped["delivery_fee"], Decimal)
 
 
 def test_response_from_float_attributes_is_quantized():
@@ -180,8 +181,8 @@ def test_money_huge_value_is_validation_error_not_invalid_operation(raw):
     # da validação e viraria 500 em vez de 422.
     with pytest.raises(ValidationError):
         _Probe(amount=raw)
-    with pytest.raises(ValueError):
-        quantize_money(Decimal("1e30"))
+    # Onda 2: quantize_money usa precisão local alta e não estoura mais;
+    # quem rejeita o enorme é o teto de money()/Money (acima).
 
 
 def test_money_negative_zero_normalizes_to_positive_zero():

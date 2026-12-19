@@ -7,9 +7,19 @@ Each tenant configures their own payment methods and PIX keys.
 
 from dataclasses import dataclass, field
 from datetime import datetime
+from decimal import Decimal
 from enum import Enum
 from typing import Optional
 import uuid
+
+from app.domain.money import (
+    ZERO,
+    money_to_json_number,
+    non_negative_money,
+    quantize_money,
+    rate,
+    rate_to_json_number,
+)
 
 
 class PaymentType(str, Enum):
@@ -56,32 +66,49 @@ class PaymentMethod:
     requires_confirmation: bool = False  # Manual confirmation needed
     description: str = ""
 
-    # Fees and discounts
+    # Fees and discounts — Decimal exato (percentual não quantiza em
+    # centavos; quem quantiza é o resultado de calculate_amount).
     fee_type: str = "NONE"  # NONE, PERCENTAGE, FIXED
-    fee_value: float = 0.0
+    fee_value: Decimal = Decimal("0")
     discount_type: str = "NONE"  # NONE, PERCENTAGE, FIXED
-    discount_value: float = 0.0
+    discount_value: Decimal = Decimal("0")
+
+    def __post_init__(self):
+        # Float da coluna legada entra via str; NaN/Infinity/enorme e taxa
+        # negativa (fee/discount são magnitudes; o sinal vem do tipo)
+        # falham limpo com ValueError.
+        self.fee_value = rate(self.fee_value)
+        self.discount_value = rate(self.discount_value)
+        if self.fee_value < 0 or self.discount_value < 0:
+            raise ValueError("fee_value/discount_value não podem ser negativos")
 
     created_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
     updated_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
 
-    def calculate_amount(self, base_amount: float) -> float:
-        """Calculate final amount after fees and discounts."""
-        amount = base_amount
+    def calculate_amount(self, base_amount) -> Decimal:
+        """Valor final após desconto e taxa, em Decimal/centavos HALF_UP.
 
-        # Apply discount
+        Antes: float + round() (banker's sobre binário: 2.675 -> 2.67).
+        Agora a base quantiza em centavos, percentual aplica exato sobre
+        Decimal e só o resultado quantiza (2.675 -> 2.68). Desconto maior
+        que a base zera o valor (nunca negativo); base negativa é erro.
+        """
+        amount = non_negative_money(base_amount)
+        discount_value = rate(self.discount_value)
+        fee_value = rate(self.fee_value)
+
         if self.discount_type == "PERCENTAGE":
-            amount -= amount * (self.discount_value / 100)
+            amount -= amount * discount_value / Decimal("100")
         elif self.discount_type == "FIXED":
-            amount -= self.discount_value
+            amount -= discount_value
 
-        # Apply fee
         if self.fee_type == "PERCENTAGE":
-            amount += amount * (self.fee_value / 100)
+            amount += amount * fee_value / Decimal("100")
         elif self.fee_type == "FIXED":
-            amount += self.fee_value
+            amount += fee_value
 
-        return max(0, round(amount, 2))
+        result = quantize_money(amount)
+        return result if result > 0 else ZERO
 
     def to_dict(self) -> dict:
         return {
@@ -95,9 +122,10 @@ class PaymentMethod:
             "requires_confirmation": self.requires_confirmation,
             "description": self.description,
             "fee_type": self.fee_type,
-            "fee_value": self.fee_value,
+            # Contrato JSON numérico: float só na serialização.
+            "fee_value": rate_to_json_number(self.fee_value),
             "discount_type": self.discount_type,
-            "discount_value": self.discount_value,
+            "discount_value": rate_to_json_number(self.discount_value),
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
@@ -148,8 +176,9 @@ class Payment:
     order_codigo: str = ""
     customer_codigo: str = ""
 
-    # Payment details
-    amount: float = 0.0
+    # Payment details — Decimal em centavos; estorno é status, o amount
+    # continua positivo (negativo aqui seria erro de entrada).
+    amount: Decimal = ZERO
     method_code: str = ""  # References PaymentMethod.code
     method_name: str = ""
     status: PaymentStatus = PaymentStatus.PENDING
@@ -175,6 +204,9 @@ class Payment:
     # Metadata
     created_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
     updated_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
+
+    def __post_init__(self):
+        self.amount = non_negative_money(self.amount)
 
     def confirm(self, by: str = "", notes: str = "") -> bool:
         """Confirm payment (manual or automatic)."""
@@ -212,7 +244,7 @@ class Payment:
             "order_id": self.order_id,
             "order_codigo": self.order_codigo,
             "customer_codigo": self.customer_codigo,
-            "amount": self.amount,
+            "amount": money_to_json_number(self.amount),
             "method_code": self.method_code,
             "method_name": self.method_name,
             "status": self.status.value,

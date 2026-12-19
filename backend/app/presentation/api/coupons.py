@@ -94,8 +94,8 @@ class CouponCreate(BaseModel):
 class CouponUpdate(BaseModel):
     name: Optional[str] = None
     description: Optional[str] = None
-    min_order_value: Optional[Money] = None
-    max_discount: Optional[Money] = None
+    min_order_value: Optional[NonNegativeMoney] = None
+    max_discount: Optional[NonNegativeMoney] = None
     applicable_products: Optional[List[str]] = None
     applicable_customers: Optional[List[str]] = None
     end_date: Optional[str] = None

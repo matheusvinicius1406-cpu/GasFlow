@@ -150,19 +150,22 @@ async def list_methods(ctx: TenantContext = Depends(get_tenant_context)):
 async def create_method(req: CreateMethodRequest, ctx: TenantContext = Depends(require_admin)):
     """Create a payment method (admin only)."""
     service = get_payment_service()
-    method = service.create_method(
-        tenant_id=ctx.tenant_id,
-        code=req.code,
-        name=req.name,
-        payment_type=req.payment_type,
-        display_order=req.display_order,
-        requires_confirmation=req.requires_confirmation,
-        description=req.description,
-        fee_type=req.fee_type,
-        fee_value=float(req.fee_value),
-        discount_type=req.discount_type,
-        discount_value=float(req.discount_value),
-    )
+    try:
+        method = service.create_method(
+            tenant_id=ctx.tenant_id,
+            code=req.code,
+            name=req.name,
+            payment_type=req.payment_type,
+            display_order=req.display_order,
+            requires_confirmation=req.requires_confirmation,
+            description=req.description,
+            fee_type=req.fee_type,
+            fee_value=req.fee_value,
+            discount_type=req.discount_type,
+            discount_value=req.discount_value,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
     return {"success": True, "method": method.to_dict()}
 
 
@@ -170,8 +173,12 @@ async def create_method(req: CreateMethodRequest, ctx: TenantContext = Depends(r
 async def update_method(method_id: str, req: UpdateMethodRequest, ctx: TenantContext = Depends(require_admin)):
     """Update a payment method (admin only)."""
     service = get_payment_service()
+    # model_dump() emite Decimal (Onda 2): sem perda via float.
     updates = {k: v for k, v in req.model_dump().items() if v is not None}
-    method = service.update_method(method_id, ctx.tenant_id, **updates)
+    try:
+        method = service.update_method(method_id, ctx.tenant_id, **updates)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
     if not method:
         raise HTTPException(404, "Payment method not found")
     return {"success": True, "method": method.to_dict()}
@@ -257,7 +264,7 @@ async def generate_pix_payload(req: GeneratePixPayloadRequest, ctx: TenantContex
     try:
         result = service.generate_pix_payload(
             tenant_id=ctx.tenant_id,
-            amount=float(req.amount),
+            amount=req.amount,
             description=req.description,
             order_codigo=req.order_codigo,
         )
@@ -368,14 +375,17 @@ async def create_payment(req: CreatePaymentRequest, ctx: TenantContext = Depends
         if p.method_code == req.method_code and p.status == PaymentStatus.PENDING:
             return {"success": True, "payment": p.to_dict(), "duplicate": True}
 
-    payment = service.create_payment(
-        tenant_id=ctx.tenant_id,
-        order_id=req.order_id,
-        order_codigo=req.order_codigo,
-        customer_codigo=req.customer_codigo,
-        amount=float(req.amount),
-        method_code=req.method_code,
-    )
+    try:
+        payment = service.create_payment(
+            tenant_id=ctx.tenant_id,
+            order_id=req.order_id,
+            order_codigo=req.order_codigo,
+            customer_codigo=req.customer_codigo,
+            amount=req.amount,
+            method_code=req.method_code,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
     # Realtime (Onda E/I4): pagamento criado entra como PENDING no painel.
     publish_payment_event(
         EventType.PAYMENT_PENDING,
