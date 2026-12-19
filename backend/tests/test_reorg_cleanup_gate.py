@@ -100,17 +100,34 @@ def test_reorg_marcador_ilegivel_aborta_sem_apagar(monkeypatch):
     assert not any("DELETE" in sql for sql in conn.statements)
 
 
+def _tenant_logger():
+    # Isolamento da suíte: outro teste pode ter desligado loggers do app
+    # (ex.: fileConfig do Alembic com disable_existing_loggers) ou cortado
+    # a propagação — o warning precisa ser observável aqui de qualquer forma.
+    logger = logging.getLogger("gasflow.tenant")
+    logger.disabled = False
+    logger.propagate = True
+    return logger
+
+
 def test_tenant_mixin_omissao_cai_no_default_com_warning(caplog):
+    _tenant_logger()
     with caplog.at_level(logging.WARNING, logger="gasflow.tenant"):
         repo = TenantMixin(db=object())  # type: ignore[arg-type]
 
     assert repo.tenant_id == "default"
-    assert any("tenant.default_fallback" in r.getMessage() for r in caplog.records)
+    assert any(
+        r.name == "gasflow.tenant" and "tenant.default_fallback" in r.getMessage()
+        for r in caplog.records
+    )
 
 
 def test_tenant_mixin_default_explicito_nao_gera_warning(caplog):
+    _tenant_logger()
     with caplog.at_level(logging.WARNING, logger="gasflow.tenant"):
         repo = TenantMixin(db=object(), tenant_id="default")  # type: ignore[arg-type]
 
     assert repo.tenant_id == "default"
-    assert caplog.records == []
+    # Só registros do logger do tenant contam: warning de outro módulo
+    # durante a construção não é regressão deste contrato.
+    assert [r for r in caplog.records if r.name == "gasflow.tenant"] == []

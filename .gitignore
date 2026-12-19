@@ -13,8 +13,7 @@ venv/
 # nasce ignorado; so os templates versionados sao excecao explicita.
 .env
 .env.*
-!.env.example
-!.env.production.example
+!.env*.example
 
 # Chaves/certificados privados e keystores: nunca versionar material
 # privado. Excecoes explicitas abaixo sao os unicos arquivos publicos/

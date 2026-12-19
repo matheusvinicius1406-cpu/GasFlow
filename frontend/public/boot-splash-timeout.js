@@ -1,3 +1,4 @@
+/* global window, document */
 // Rede de segurança do splash de entrada (index.html): se o bundle não
 // montar (falha de rede/JS), o splash não pode ficar preso parecendo
 // travamento. Se o React já montou, o nó foi removido e este timer não
