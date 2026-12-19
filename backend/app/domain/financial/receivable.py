@@ -7,10 +7,10 @@ Derived from Payment events. Immutable ledger entry.
 
 from datetime import datetime
 from decimal import Decimal
-
-from app.domain.money import money, quantize_money
 from enum import Enum
 from typing import Optional
+
+from app.domain.money import money, quantize_money
 
 
 class ReceivableStatus(str, Enum):

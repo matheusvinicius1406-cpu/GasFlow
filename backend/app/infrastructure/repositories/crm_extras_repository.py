@@ -11,9 +11,8 @@ estes métodos — ver `clients_extras.py`.
 """
 
 from datetime import datetime
-from typing import List, Optional, Sequence
-
 from decimal import Decimal
+from typing import List, Optional, Sequence
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session

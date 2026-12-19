@@ -4,8 +4,8 @@ Product Use Cases — Casos de uso do Produto.
 
 from datetime import datetime
 from typing import Optional, List
-from app.domain.product.entity import Product
 from app.domain.money import non_negative_money
+from app.domain.product.entity import Product
 from app.domain.product.repository import ProductRepository
 
 

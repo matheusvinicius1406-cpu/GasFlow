@@ -13,10 +13,10 @@ sem rastro e o próximo turno começa do valor conferido.
 
 from datetime import datetime
 from decimal import Decimal
-
-from app.domain.money import money as _domain_money
 from enum import Enum
 from typing import Optional
+
+from app.domain.money import money as _domain_money
 
 
 class CashSessionStatus(str, Enum):

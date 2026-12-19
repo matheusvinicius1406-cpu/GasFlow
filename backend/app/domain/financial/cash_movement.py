@@ -7,10 +7,10 @@ Balance is DERIVED, never sent by frontend.
 
 from datetime import datetime
 from decimal import Decimal
-
-from app.domain.money import money
 from enum import Enum
 from typing import Optional
+
+from app.domain.money import money
 
 
 class CashMovementType(str, Enum):

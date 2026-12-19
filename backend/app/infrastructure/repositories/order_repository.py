@@ -2,9 +2,10 @@
 Order Repository Implementation — Implementação SQLAlchemy do repositório de pedidos.
 """
 
-from typing import Optional, List
-from sqlalchemy.orm import Session
 from decimal import Decimal
+from typing import Optional, List
+
+from sqlalchemy.orm import Session
 
 from app.domain.money import money_to_json_number, quantize_money, sum_money
 from app.domain.order.entity import Order, OrderStatus, PaymentStatus, OrderSource

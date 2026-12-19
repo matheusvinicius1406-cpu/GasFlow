@@ -7,10 +7,10 @@ Decimal money model. Immutable after creation (except status transitions).
 
 from datetime import datetime
 from decimal import Decimal
-
-from app.domain.money import money
 from enum import Enum
 from typing import Optional
+
+from app.domain.money import money
 
 
 class PaymentStatus(str, Enum):

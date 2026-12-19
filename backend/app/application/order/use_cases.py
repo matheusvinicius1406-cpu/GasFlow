@@ -13,9 +13,9 @@ ENTREGA é finalizada (DELIVERED) — ver delivery_persistence_repository.
 
 from datetime import datetime
 from decimal import Decimal
+from typing import Optional, List
 
 from app.domain.money import ZERO, non_negative_money, quantize_money, sum_money
-from typing import Optional, List
 from app.domain.order.entity import Order, OrderStatus, PaymentStatus, OrderSource
 from app.domain.order.repository import OrderRepository
 from app.domain.order_item.entity import OrderItem

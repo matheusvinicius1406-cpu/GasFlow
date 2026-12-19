@@ -14,6 +14,7 @@ import logging
 import threading
 import time
 
+from app.domain.money import money_to_json_number, non_negative_money, rate, sum_money
 from app.domain.payment.models import (
     Payment,
     PaymentMethod,
@@ -22,7 +23,6 @@ from app.domain.payment.models import (
     PaymentType,
     PixKeyType,
 )
-from app.domain.money import money_to_json_number, non_negative_money, rate, sum_money
 from app.domain.payment.pix_service import (
     PixService,
     _sanitize_txid,

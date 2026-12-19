@@ -13,7 +13,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 
-from app.domain.money import ZERO, non_negative_money, quantize_money
+from app.domain.money import non_negative_money, quantize_money
 
 
 @dataclass

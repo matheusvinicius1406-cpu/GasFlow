@@ -7,10 +7,10 @@ NO UPDATE, NO DELETE. Corrections = new entry.
 
 from datetime import datetime
 from decimal import Decimal
-
-from app.domain.money import money
 from enum import Enum
 from typing import Optional
+
+from app.domain.money import money
 
 
 class LedgerEventType(str, Enum):
