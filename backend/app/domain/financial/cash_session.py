@@ -12,9 +12,11 @@ sem rastro e o próximo turno começa do valor conferido.
 """
 
 from datetime import datetime
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from enum import Enum
 from typing import Optional
+
+from app.domain.money import money as _domain_money
 
 
 class CashSessionStatus(str, Enum):
@@ -27,9 +29,8 @@ class CashSessionError(ValueError):
 
 
 def _money(value) -> Decimal:
-    if isinstance(value, float):
-        value = Decimal(str(value))
-    return Decimal(value).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    # Política única; difference negativa (falta no caixa) é legítima.
+    return _domain_money(value)
 
 
 class CashSession:

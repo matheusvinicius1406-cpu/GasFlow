@@ -11,10 +11,13 @@ estes métodos — ver `clients_extras.py`.
 """
 
 from datetime import datetime
+from decimal import Decimal
 from typing import List, Optional, Sequence
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
+
+from app.domain.money import non_negative_money
 
 from app.infrastructure.repositories.client_model import (
     ClientAddressModel,
@@ -380,7 +383,7 @@ class SQLAlchemySegmentPriceRepository:
     def normalize_segment(self, segmento: Optional[str]) -> str:
         return (segmento or "").strip().upper()
 
-    def price_for(self, product_codigo: str, segmento: Optional[str]) -> Optional[float]:
+    def price_for(self, product_codigo: str, segmento: Optional[str]) -> Optional[Decimal]:
         """Preço do produto para o segmento, ou `None` (usar o padrão).
 
         A busca é pelo par EXATO (produto, segmento): não há herança entre
@@ -398,7 +401,8 @@ class SQLAlchemySegmentPriceRepository:
             )
             .first()
         )
-        return float(row.preco) if row is not None else None
+        # Coluna legada pode ser Float: volta Decimal em centavos.
+        return non_negative_money(row.preco) if row is not None else None
 
     def list_prices(self, product_codigo: Optional[str] = None) -> List[ProductSegmentPriceModel]:
         query = self.db.query(ProductSegmentPriceModel).filter(ProductSegmentPriceModel.tenant_id == self.tenant_id)
@@ -409,12 +413,11 @@ class SQLAlchemySegmentPriceRepository:
             ProductSegmentPriceModel.segmento.asc(),
         ).all()
 
-    def upsert(self, product_codigo: str, segmento: str, preco: float) -> ProductSegmentPriceModel:
+    def upsert(self, product_codigo: str, segmento: str, preco) -> ProductSegmentPriceModel:
         normalized = self.normalize_segment(segmento)
         if not normalized:
             raise ValueError("segmento é obrigatório")
-        if preco is None or float(preco) < 0:
-            raise ValueError("preço não pode ser negativo")
+        preco = non_negative_money(preco)
         row = (
             self.db.query(ProductSegmentPriceModel)
             .filter(
@@ -429,11 +432,11 @@ class SQLAlchemySegmentPriceRepository:
                 tenant_id=self.tenant_id,
                 product_codigo=product_codigo,
                 segmento=normalized,
-                preco=float(preco),
+                preco=float(preco),  # escrita na coluna legada; leitura é Decimal
             )
             self.db.add(row)
         else:
-            row.preco = float(preco)
+            row.preco = float(preco)  # idem
             row.updated_at = datetime.utcnow()
         self.db.commit()
         self.db.refresh(row)

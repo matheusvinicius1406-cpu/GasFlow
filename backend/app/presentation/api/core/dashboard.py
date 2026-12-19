@@ -12,17 +12,24 @@ from app.presentation.dependencies import get_tenant_context
 from app.domain.security.models import TenantContext
 
 logger = logging.getLogger("gasflow.dashboard")
+from decimal import Decimal, localcontext
 from typing import Any
 from datetime import datetime, date
+
+from app.domain.money import ZERO, money_to_json_number, quantize_money, quantize_percentage, sum_money, to_decimal
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
 
-def _trend(current: float, previous: float) -> dict[str, Any]:
+def _trend(current, previous) -> dict[str, Any]:
+    # Percentual em Decimal (HALF_UP, 1 casa); float só no valor de saída.
+    current, previous = to_decimal(current), to_decimal(previous)
     if previous == 0:
         return {"value": 0, "positive": current >= 0}
-    pct = round(((current - previous) / previous) * 100, 1)
-    return {"value": abs(pct), "positive": pct >= 0}
+    with localcontext() as ctx:
+        ctx.prec = 50
+        pct = quantize_percentage(((current - previous) / previous) * 100)
+    return {"value": float(abs(pct)), "positive": pct >= 0}
 
 
 def _metricas_pedidos(all_orders: list, today: date) -> tuple[dict[str, Any], list]:
@@ -34,10 +41,11 @@ def _metricas_pedidos(all_orders: list, today: date) -> tuple[dict[str, Any], li
     delivered_orders = sum(1 for o in all_orders if o.status == "DELIVERED")
 
     today_orders = [o for o in all_orders if o.created_at and o.created_at.date() == today]
-    total_revenue = sum(float(o.total or 0) for o in all_orders if o.payment_status == "PAID")
-    today_revenue = sum(float(o.total or 0) for o in today_orders if o.payment_status == "PAID")
+    # Agregação em Decimal; conversão para número JSON só na montagem final.
+    total_revenue = sum_money(o.total or 0 for o in all_orders if o.payment_status == "PAID")
+    today_revenue = sum_money(o.total or 0 for o in today_orders if o.payment_status == "PAID")
     paid_orders = [o for o in all_orders if o.payment_status == "PAID"]
-    avg_ticket = total_revenue / len(paid_orders) if paid_orders else 0
+    avg_ticket = quantize_money(total_revenue / len(paid_orders)) if paid_orders else ZERO
 
     summary = {
         "total_orders": total_orders,
@@ -71,10 +79,10 @@ def _resumo_pagamentos(db: Any, tid: str, today: date) -> dict[str, Any]:
     from app.infrastructure.repositories.financial_models import PaymentModel
 
     all_payments = db.query(PaymentModel).filter(PaymentModel.tenant_id == tid).all()
-    total_received = sum(float(p.amount or 0) for p in all_payments if p.status == "PAID")
-    total_pending = sum(float(p.amount or 0) for p in all_payments if p.status == "PENDING")
-    today_received = sum(
-        float(p.amount or 0) for p in all_payments if p.status == "PAID" and p.paid_at and p.paid_at.date() == today
+    total_received = sum_money(p.amount or 0 for p in all_payments if p.status == "PAID")
+    total_pending = sum_money(p.amount or 0 for p in all_payments if p.status == "PENDING")
+    today_received = sum_money(
+        p.amount or 0 for p in all_payments if p.status == "PAID" and p.paid_at and p.paid_at.date() == today
     )
     return {"total_received": total_received, "total_pending": total_pending, "today_received": today_received}
 
@@ -84,15 +92,15 @@ def _resumo_despesas(db: Any, tid: str, today: date) -> dict[str, Any]:
 
     all_expenses = db.query(ExpenseModel).filter(ExpenseModel.tenant_id == tid).all()
     active_expenses = [e for e in all_expenses if e.status == "ACTIVE"]
-    total_expenses = sum(float(e.amount or 0) for e in active_expenses)
-    today_expenses = sum(float(e.amount or 0) for e in active_expenses if e.date and e.date == today)
+    total_expenses = sum_money(e.amount or 0 for e in active_expenses)
+    today_expenses = sum_money(e.amount or 0 for e in active_expenses if e.date and e.date == today)
     return {"total_expenses": total_expenses, "today_expenses": today_expenses}
 
 
-def _saldo_caixa(db: Any, tid: str) -> float:
+def _saldo_caixa(db: Any, tid: str) -> Decimal:
     from app.infrastructure.repositories.financial_models import CashMovementModel
 
-    cash_balance: float = 0
+    cash_balance: Decimal = ZERO
     try:
         last_cash = (
             db.query(CashMovementModel)
@@ -101,7 +109,7 @@ def _saldo_caixa(db: Any, tid: str) -> float:
             .first()
         )
         if last_cash:
-            cash_balance = float(last_cash.balance_after or 0)
+            cash_balance = quantize_money(last_cash.balance_after or 0)
     except Exception:
         # Métrica cosmética do dashboard — falha não pode derrubar a página.
         logger.debug("dashboard.cash_balance_failed", exc_info=True)
@@ -135,14 +143,14 @@ def _tendencias(
 
     yesterday = today - __import__("datetime").timedelta(days=1)
     yesterday_orders = [o for o in all_orders if o.created_at and o.created_at.date() == yesterday]
-    yesterday_revenue = sum(float(o.total or 0) for o in yesterday_orders if o.payment_status == "PAID")
+    yesterday_revenue = sum_money(o.total or 0 for o in yesterday_orders if o.payment_status == "PAID")
     _yesterday_delivered = sum(
         1 for o in all_orders if o.status == "DELIVERED" and o.updated_at and o.updated_at.date() == yesterday
     )
 
     yesterday_payments = db.query(PaymentModel).filter(PaymentModel.tenant_id == tid).all()
-    yesterday_received = sum(
-        float(p.amount or 0)
+    yesterday_received = sum_money(
+        p.amount or 0
         for p in yesterday_payments
         if p.status == "PAID" and p.paid_at and p.paid_at.date() == yesterday
     )
@@ -194,7 +202,7 @@ def _entregas_ativas(db: Any, tid: str, all_orders: list) -> list[dict[str, Any]
             {
                 "order_codigo": o.codigo,
                 "client_codigo": o.client_codigo,
-                "total": float(o.total or 0),
+                "total": money_to_json_number(o.total or 0),
                 "driver_codigo": o.delivery_driver_codigo,
                 "driver_name": driver_name,
                 "driver_phone": driver_phone,
@@ -331,7 +339,7 @@ def _pedidos_recentes(all_orders: list) -> list[dict[str, Any]]:
         {
             "codigo": o.codigo,
             "client_codigo": o.client_codigo,
-            "total": float(o.total or 0),
+            "total": money_to_json_number(o.total or 0),
             "status": o.status,
             "payment_status": o.payment_status,
             "created_at": o.created_at.isoformat() if o.created_at else None,
@@ -432,25 +440,31 @@ async def get_dashboard(ctx: TenantContext = Depends(get_tenant_context)) -> dic
         # ── Recent Orders ───────────────────────────────────
         recent_orders = _pedidos_recentes(all_orders)
 
-        # ── Result ──────────────────────────────────────────
-        result = pagamentos["total_received"] - despesas["total_expenses"]
+        # ── Result (Decimal; número JSON só na saída abaixo) ──
+        result = quantize_money(pagamentos["total_received"] - despesas["total_expenses"])
+        summary_out = {
+            **summary,
+            "total_revenue": money_to_json_number(summary["total_revenue"]),
+            "today_revenue": money_to_json_number(summary["today_revenue"]),
+            "avg_ticket": money_to_json_number(summary["avg_ticket"]),
+        }
 
         # ── Alerts ──────────────────────────────────────────
         alerts = _alertas(summary, low_stock, out_of_stock)
 
         return {
-            "summary": summary,
+            "summary": summary_out,
             "clients": {"total": counts["clients"]},
             "products": {"total": counts["products"]},
             "drivers": {"total": counts["drivers"]},
             "financial": {
-                "total_received": pagamentos["total_received"],
-                "today_received": pagamentos["today_received"],
-                "total_pending": pagamentos["total_pending"],
-                "total_expenses": despesas["total_expenses"],
-                "today_expenses": despesas["today_expenses"],
-                "cash_balance": caixa,
-                "result": result,
+                "total_received": money_to_json_number(pagamentos["total_received"]),
+                "today_received": money_to_json_number(pagamentos["today_received"]),
+                "total_pending": money_to_json_number(pagamentos["total_pending"]),
+                "total_expenses": money_to_json_number(despesas["total_expenses"]),
+                "today_expenses": money_to_json_number(despesas["today_expenses"]),
+                "cash_balance": money_to_json_number(caixa),
+                "result": money_to_json_number(result),
             },
             "inventory": inventory,
             "sales_today": vendas,

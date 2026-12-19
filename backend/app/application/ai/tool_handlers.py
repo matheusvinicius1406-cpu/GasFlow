@@ -29,9 +29,9 @@ def _enum(value: Any) -> Any:
     return value.value if hasattr(value, "value") else value
 
 
-def _optional_float(value: Optional[float]) -> Optional[float]:
+def _optional_float(value: Optional[object]) -> Optional[float]:
     """Converte para `float` preservando `None` (mypy não estreita `getattr`)."""
-    return None if value is None else float(value)
+    return None if value is None else float(str(value))
 
 
 def _client_payload(client) -> Dict[str, Any]:

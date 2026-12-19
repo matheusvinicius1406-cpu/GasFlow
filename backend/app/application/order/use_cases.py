@@ -14,6 +14,8 @@ ENTREGA é finalizada (DELIVERED) — ver delivery_persistence_repository.
 from datetime import datetime
 from decimal import Decimal
 from typing import Optional, List
+
+from app.domain.money import ZERO, non_negative_money, quantize_money, sum_money
 from app.domain.order.entity import Order, OrderStatus, PaymentStatus, OrderSource
 from app.domain.order.repository import OrderRepository
 from app.domain.order_item.entity import OrderItem
@@ -38,7 +40,7 @@ class CreateOrderUseCase:
         product_repo: ProductRepository,
         inventory_repo: Optional[InventoryRepository] = None,
         # P1 §9.4 — preço por segmento. Opcional e com interface mínima
-        # (`price_for(produto, segmento) -> float | None`), para que: (a) o
+        # (`price_for(produto, segmento) -> Decimal | None`), para que: (a) o
         # caso de uso continue testável sem banco configurado; (b) chamadores
         # antigos (importação, ferramentas de IA) não quebrem.
         pricing_repo=None,
@@ -50,7 +52,7 @@ class CreateOrderUseCase:
         self.inventory_repo = inventory_repo
         self.pricing_repo = pricing_repo
 
-    def _unit_price(self, product, segment: Optional[str]) -> float:
+    def _unit_price(self, product, segment: Optional[str]) -> Decimal:
         """Preço unitário do produto para o segmento do cliente.
 
         Regra: a tabela de preço por segmento guarda **exceções**. Sem linha
@@ -61,9 +63,10 @@ class CreateOrderUseCase:
         pedido já registrado.
         """
         if self.pricing_repo is None or not segment:
-            return product.preco
+            return non_negative_money(product.preco)
         override = self.pricing_repo.price_for(product.codigo, segment)
-        return float(override) if override is not None else product.preco
+        # Decimal ponta a ponta: nada de float(override) no meio do cálculo.
+        return non_negative_money(override) if override is not None else non_negative_money(product.preco)
 
     def _available_stock(self, product) -> float:
         """Estoque disponível: Inventory (FASE 7.1) com fallback a Product.estoque."""
@@ -83,7 +86,7 @@ class CreateOrderUseCase:
             raise ValueError(f"Produto {product.nome} está desativado")
 
         quantity = item_data.get("quantity", 1)
-        if quantity <= 0:
+        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
             raise ValueError(f"Quantidade inválida para {product.nome}")
 
         available = self._available_stock(product)
@@ -99,19 +102,18 @@ class CreateOrderUseCase:
             product_nome=product.nome,
             quantity=quantity,
             unit_price=unit_price,
-            subtotal=unit_price * quantity,
+            subtotal=quantize_money(unit_price * quantity),
         )
         return item, item.subtotal
 
     def _build_items(self, items_data: list, codigo: str, segment: Optional[str] = None) -> tuple:
         """Monta todos os itens do pedido e retorna (itens, subtotal)."""
         order_items = []
-        subtotal = 0.0
         for item_data in items_data:
-            item, item_subtotal = self._build_item(item_data, codigo, segment)
+            item, _item_subtotal = self._build_item(item_data, codigo, segment)
             order_items.append(item)
-            subtotal += item_subtotal
-        return order_items, subtotal
+        # Soma exata em Decimal (10 itens de 0.10 == 1.00, sem drift float).
+        return order_items, sum_money(item.subtotal for item in order_items)
 
     def _build_address_snapshot(self, client, data: dict) -> str:
         address = data.get("address_snapshot") or f"{client.rua}, {client.numero} - {client.bairro}"
@@ -121,19 +123,17 @@ class CreateOrderUseCase:
             address += f" - Ref: {client.referencia}"
         return address
 
-    def _build_totals(self, data: dict, subtotal: float) -> tuple:
-        delivery_fee = data.get("delivery_fee", 0.0)
-        if delivery_fee < 0:
-            delivery_fee = 0.0
-
-        discount = data.get("discount", 0.0)
-        if discount < 0:
-            discount = 0.0
+    def _build_totals(self, data: dict, subtotal: Decimal) -> tuple:
+        # Decimal em centavos; negativo/enorme/NaN falham limpo (antes o
+        # negativo era silenciosamente zerado, escondendo erro do cliente).
+        delivery_fee = non_negative_money(data.get("delivery_fee", ZERO))
+        discount = non_negative_money(data.get("discount", ZERO))
+        subtotal = non_negative_money(subtotal)
 
         if discount > subtotal:
             raise ValueError(f"Desconto (R$ {discount:.2f}) não pode exceder subtotal (R$ {subtotal:.2f})")
 
-        total = subtotal + delivery_fee - discount
+        total = non_negative_money(subtotal + delivery_fee - discount)
         if total < 0:
             raise ValueError(f"Total (R$ {total:.2f}) não pode ser negativo")
 
@@ -303,7 +303,7 @@ class UpdateOrderStatusUseCase:
         CreateReceivableUseCase(
             receivable_repo=self.receivable_repo,
             ledger_repo=self.ledger_repo,
-        ).execute(order.codigo, order.client_codigo, Decimal(str(order.total)))
+        ).execute(order.codigo, order.client_codigo, quantize_money(order.total))
 
     def _deduct_stock(self, order: Order):
         """Deprecated (Decisão B3a): débito movido para a entrega DELIVERED.

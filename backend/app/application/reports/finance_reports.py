@@ -17,12 +17,13 @@ Decisões de honestidade (Fase 2 §3):
 """
 
 from datetime import date, datetime, timedelta
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.domain.money import quantize_money, quantize_percentage
 from app.infrastructure.repositories.delivery_model import DeliveryDriverModel
 from app.infrastructure.repositories.financial_models import (
     CashMovementModel,
@@ -39,13 +40,13 @@ ZERO = Decimal("0.00")
 
 
 def _q(value) -> Decimal:
-    return Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return quantize_money(value)
 
 
 def _pct(part: Decimal, total: Decimal) -> Optional[float]:
     if total == 0:
         return None
-    return float((part / total * 100).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+    return float(quantize_percentage((part / total) * 100))
 
 
 def _period_meta(start: datetime, end: datetime) -> Dict[str, Any]:

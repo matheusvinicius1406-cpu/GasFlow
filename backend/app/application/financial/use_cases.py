@@ -10,7 +10,7 @@ Atomic transactions for all financial operations.
 """
 
 from datetime import datetime, timedelta
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from typing import Any, Dict, Optional
 
 from app.domain.financial.payment import Payment, PaymentStatus, PaymentMethod
@@ -27,6 +27,7 @@ from app.domain.financial.repository import (
     CashSessionRepository,
     FinancialLedgerRepository,
 )
+from app.domain.money import money, quantize_money, quantize_percentage
 from app.domain.order.entity import PaymentStatus as OrderPaymentStatus, OrderStatus
 from app.domain.order.repository import OrderRepository
 from app.infrastructure.database.cash_lock import cash_balance_lock
@@ -89,7 +90,7 @@ class RegisterPaymentUseCase:
     def _execute(self, data: dict, commit: bool = True) -> dict:
         db = _session_of(self.cash_repo)
         order_codigo = data["order_codigo"]
-        amount = Decimal(str(data["amount"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        amount = money(data["amount"])
         method = PaymentMethod(data.get("method", "CASH"))
         idempotency_key = data.get("idempotency_key")
         reference = data.get("reference")
@@ -128,7 +129,7 @@ class RegisterPaymentUseCase:
         # 5. Update receivable
         new_paid = receivable.paid_amount + amount
         new_status = ReceivableStatus.PAID if new_paid >= receivable.original_amount else ReceivableStatus.PARTIAL
-        receivable.paid_amount = new_paid.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        receivable.paid_amount = quantize_money(new_paid)
         receivable.status = new_status
         if new_status == ReceivableStatus.PAID:
             receivable.settled_at = now
@@ -146,7 +147,7 @@ class RegisterPaymentUseCase:
             description=f"Payment for Order #{order_codigo}",
             reference_type="PAYMENT",
             reference_id=str(payment.id),
-            balance_after=new_balance.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+            balance_after=quantize_money(new_balance),
             created_at=now,
         )
         cash_movement = self.cash_repo.create(cash_movement, commit=False)
@@ -276,7 +277,7 @@ class RegisterExpenseUseCase:
         return _execute_locked(db, self.cash_repo, self._execute, data, commit=commit)
 
     def _execute(self, data: dict, commit: bool = True) -> dict:
-        amount = Decimal(str(data["amount"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        amount = money(data["amount"])
         if amount <= 0:
             raise ValueError("Expense amount must be > 0")
 
@@ -303,7 +304,7 @@ class RegisterExpenseUseCase:
                 description=f"Expense: {expense.description}",
                 reference_type="EXPENSE",
                 reference_id=str(expense.id),
-                balance_after=new_balance.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+                balance_after=quantize_money(new_balance),
                 created_at=now,
             )
             cash_movement = self.cash_repo.create(cash_movement, commit=False)
@@ -364,7 +365,7 @@ class EditExpenseUseCase:
         old_amount = existing.amount
         new_amount = None
         if data.get("amount") is not None:
-            new_amount = Decimal(str(data["amount"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            new_amount = money(data["amount"])
             if new_amount <= 0:
                 raise ValueError("Expense amount must be > 0")
 
@@ -439,7 +440,7 @@ class EditExpenseUseCase:
         self, expense_id: int, old_amount: Decimal, new_amount: Decimal, description: str
     ) -> tuple[CashMovement, dict]:
         now = datetime.utcnow()
-        delta = (old_amount - new_amount).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        delta = quantize_money(old_amount - new_amount)
         direction = "redução" if delta > 0 else "aumento"
         current_balance = self.cash_repo.current_balance()
         movement = self.cash_repo.create(
@@ -452,7 +453,7 @@ class EditExpenseUseCase:
                 ),
                 reference_type="EXPENSE",
                 reference_id=str(expense_id),
-                balance_after=(current_balance + delta).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+                balance_after=quantize_money(current_balance + delta),
                 created_at=now,
             ),
             commit=False,
@@ -520,9 +521,7 @@ class CancelExpenseUseCase:
                 description=f"Estorno de despesa cancelada #{expense_id}: {existing.description}",
                 reference_type="EXPENSE",
                 reference_id=str(expense_id),
-                balance_after=(current_balance + existing.amount).quantize(
-                    Decimal("0.01"), rounding=ROUND_HALF_UP
-                ),
+                balance_after=quantize_money(current_balance + existing.amount),
                 created_at=now,
             )
             movement = self.cash_repo.create(movement, commit=False)
@@ -585,7 +584,7 @@ class RefundPaymentUseCase:
         receivable = self.receivable_repo.get_by_order(payment.order_codigo)
         if receivable:
             new_paid = max(Decimal("0.00"), receivable.paid_amount - payment.amount)
-            receivable.paid_amount = new_paid.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            receivable.paid_amount = quantize_money(new_paid)
             receivable.status = (
                 ReceivableStatus.PAID
                 if new_paid >= receivable.original_amount
@@ -604,7 +603,7 @@ class RefundPaymentUseCase:
             description=f"Refund for Order #{payment.order_codigo}",
             reference_type="REFUND",
             reference_id=str(payment.id),
-            balance_after=new_balance.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+            balance_after=quantize_money(new_balance),
         )
         cash_movement = self.cash_repo.create(cash_movement, commit=False)
 
@@ -630,7 +629,7 @@ def _pct_change(current: Decimal, previous: Decimal) -> Optional[float]:
     if previous == 0:
         return None
     change = ((current - previous) / abs(previous)) * 100
-    return float(change.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+    return float(quantize_percentage(change))
 
 
 def _pct_share(part: Decimal, total: Decimal) -> Optional[float]:
@@ -638,7 +637,7 @@ def _pct_share(part: Decimal, total: Decimal) -> Optional[float]:
     if total == 0:
         return None
     share = (part / total) * 100
-    return float(share.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+    return float(quantize_percentage(share))
 
 
 class OpenCashSessionUseCase:
@@ -694,7 +693,7 @@ class OpenCashSessionUseCase:
         if self.session_repo.get_open() is not None:
             raise CashSessionError("Já existe um caixa aberto para este tenant")
 
-        opening_balance = Decimal(str(opening_balance)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        opening_balance = money(opening_balance)
         if opening_balance < 0:
             raise CashSessionError("Fundo de abertura não pode ser negativo")
 
@@ -800,7 +799,7 @@ class CloseCashSessionUseCase:
         if session is None:
             raise CashSessionError("Nenhum caixa aberto para fechar")
 
-        counted_balance = Decimal(str(counted_balance)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        counted_balance = money(counted_balance)
         if counted_balance < 0:
             raise CashSessionError("Valor contado não pode ser negativo")
 
@@ -891,7 +890,7 @@ class FinancialReportsUseCase:
             "date": start.isoformat(),
             "total_receipts": total_receipts,
             "total_expenses": total_expenses,
-            "net_result": (total_receipts - total_expenses).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+            "net_result": quantize_money(total_receipts - total_expenses),
         }
 
     def period_summary(self, start: datetime, end: datetime) -> dict:
@@ -920,18 +919,18 @@ class FinancialReportsUseCase:
                     "date": day.isoformat(),
                     "receipts": day_receipts,
                     "expenses": day_expenses,
-                    "net_result": (day_receipts - day_expenses).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+                    "net_result": quantize_money(day_receipts - day_expenses),
                 }
             )
             cursor += timedelta(days=1)
 
         total_receipts = sum(receipts.values(), Decimal("0.00"))
         total_expenses = sum(expenses.values(), Decimal("0.00"))
-        net_result = (total_receipts - total_expenses).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        net_result = quantize_money(total_receipts - total_expenses)
 
         prev_receipts = self.cash_repo.total_by_type_and_period(CashMovementType.RECEIPT, prev_start, start)
         prev_expenses = self.expense_repo.total_by_period(prev_start, start)
-        prev_net = (prev_receipts - prev_expenses).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        prev_net = quantize_money(prev_receipts - prev_expenses)
 
         return {
             "from": start.date().isoformat(),
@@ -1043,14 +1042,14 @@ class FinancialReportsUseCase:
         return {
             "generated_at": now,
             "open_count": open_count,
-            "open_total": open_total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+            "open_total": quantize_money(open_total),
             "overdue_count": overdue_count,
-            "overdue_total": overdue_total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+            "overdue_total": quantize_money(overdue_total),
             "buckets": [
                 {
                     "bucket": name,
                     "count": int(b["count"]),
-                    "total": Decimal(b["total"]).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+                    "total": quantize_money(b["total"]),
                 }
                 for name, b in buckets.items()
             ],

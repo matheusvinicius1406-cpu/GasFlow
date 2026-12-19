@@ -7,9 +7,11 @@ adjustment. Corrections never rewrite history silently.
 """
 
 from datetime import datetime
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from enum import Enum
 from typing import Optional
+
+from app.domain.money import money
 
 
 class ExpenseCategory(str, Enum):
@@ -40,13 +42,12 @@ class Expense:
         status: ExpenseStatus = ExpenseStatus.ACTIVE,
         created_at: Optional[datetime] = None,
     ):
-        if isinstance(amount, float):
-            amount = Decimal(str(amount))
+        amount = money(amount)
         if amount <= 0:
             raise ValueError("Expense amount must be > 0")
         self.id = id
         self.description = description
-        self.amount = amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        self.amount = amount
         self.category = category
         self.date = date or datetime.utcnow()
         self.payment_method = payment_method

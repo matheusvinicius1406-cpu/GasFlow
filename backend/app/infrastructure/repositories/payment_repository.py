@@ -9,7 +9,20 @@ from typing import Optional, List, Dict
 from datetime import datetime
 from sqlalchemy.orm import Session
 
+from app.domain.money import money_to_json_number, quantize_money, sum_money
 from app.infrastructure.repositories.payment_model import PaymentMethodRecord, PixConfigRecord, PaymentServiceRecord
+
+
+def _legacy_float_columns(kwargs: dict, fields: tuple) -> dict:
+    """Colunas Float legadas (fee/discount/amount): Decimal só vira float
+    na escrita; a leitura volta por rate()/money() no domínio. Trocar a
+    coluna para Numeric é passo seguinte documentado, não migration aqui.
+    """
+    kwargs = dict(kwargs)
+    for field in fields:
+        if kwargs.get(field) is not None:
+            kwargs[field] = float(kwargs[field])
+    return kwargs
 
 
 class SQLAlchemyPaymentMethodRepository:
@@ -40,6 +53,7 @@ class SQLAlchemyPaymentMethodRepository:
     def create(self, **kwargs) -> PaymentMethodRecord:
         import uuid as _uuid
 
+        kwargs = _legacy_float_columns(kwargs, ("fee_value", "discount_value"))
         if "id" not in kwargs or not kwargs["id"]:
             kwargs["id"] = str(_uuid.uuid4())
         model = PaymentMethodRecord(**kwargs)
@@ -49,6 +63,7 @@ class SQLAlchemyPaymentMethodRepository:
         return model
 
     def update(self, method_id: str, **kwargs) -> Optional[PaymentMethodRecord]:
+        kwargs = _legacy_float_columns(kwargs, ("fee_value", "discount_value"))
         model = self.get_by_id(method_id)
         if not model:
             return None
@@ -164,6 +179,7 @@ class SQLAlchemyServicePaymentRepository:
     def create(self, **kwargs) -> PaymentServiceRecord:
         import uuid as _uuid
 
+        kwargs = _legacy_float_columns(kwargs, ("amount",))
         if "id" not in kwargs or not kwargs["id"]:
             kwargs["id"] = str(_uuid.uuid4())
         model = PaymentServiceRecord(**kwargs)
@@ -173,6 +189,7 @@ class SQLAlchemyServicePaymentRepository:
         return model
 
     def update(self, payment_id: str, **kwargs) -> Optional[PaymentServiceRecord]:
+        kwargs = _legacy_float_columns(kwargs, ("amount",))
         model = self.get_by_id(payment_id)
         if not model:
             return None
@@ -184,7 +201,7 @@ class SQLAlchemyServicePaymentRepository:
         self.db.refresh(model)
         return model
 
-    def sum_confirmed_by_order(self, order_id: str, tenant_id: str) -> float:
+    def sum_confirmed_by_order(self, order_id: str, tenant_id: str):
         from sqlalchemy import func
 
         result = (
@@ -196,7 +213,8 @@ class SQLAlchemyServicePaymentRepository:
             )
             .scalar()
         )
-        return float(result or 0.0)
+        # SUM sobre coluna Float legada: quantiza em centavos na leitura.
+        return quantize_money(result or 0)
 
     def summary_by_tenant(self, tenant_id: str) -> Dict:
         all_payments = self.db.query(PaymentServiceRecord).filter(PaymentServiceRecord.tenant_id == tenant_id).all()
@@ -204,20 +222,22 @@ class SQLAlchemyServicePaymentRepository:
         confirmed = [p for p in all_payments if p.status == "CONFIRMED"]
         pending = [p for p in all_payments if p.status == "PENDING"]
 
-        total_received = sum(p.amount for p in confirmed)
-        total_pending = sum(p.amount for p in pending)
+        total_received = sum_money(p.amount or 0 for p in confirmed)
+        total_pending = sum_money(p.amount or 0 for p in pending)
 
-        by_method: Dict[str, Dict[str, float]] = {}
+        by_method: Dict[str, Dict] = {}
         for p in confirmed:
             method = p.method_code or "UNKNOWN"
             if method not in by_method:
-                by_method[method] = {"count": 0, "total": 0.0}
+                by_method[method] = {"count": 0, "total": sum_money([])}
             by_method[method]["count"] += 1
-            by_method[method]["total"] += p.amount
+            by_method[method]["total"] = sum_money([by_method[method]["total"], p.amount or 0])
+        for entry in by_method.values():
+            entry["total"] = money_to_json_number(entry["total"])
 
         return {
-            "total_received": total_received,
-            "total_pending": total_pending,
+            "total_received": money_to_json_number(total_received),
+            "total_pending": money_to_json_number(total_pending),
             "total_payments": len(all_payments),
             "confirmed_count": len(confirmed),
             "pending_count": len(pending),

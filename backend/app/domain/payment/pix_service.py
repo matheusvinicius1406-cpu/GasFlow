@@ -27,6 +27,8 @@ from typing import Optional
 
 import qrcode
 
+from app.domain.money import money, money_to_json_number
+
 
 def _normalize(value: str) -> str:
     """Remove acentos e mantém apenas caracteres ASCII imprimíveis."""
@@ -81,7 +83,7 @@ def build_pix_copy_paste(
     key_type: str = "RANDOM",
     merchant_name: str = "GasFlow",
     merchant_city: str = "SAO PAULO",
-    amount: Optional[float] = None,
+    amount=None,
     description: str = "",
     txid: str = "***",
 ) -> str:
@@ -97,6 +99,12 @@ def build_pix_copy_paste(
     payload += _field("52", "0000")
     payload += _field("53", "986")
     if amount is not None:
+        # Quantiza HALF_UP antes de formatar: f"{Decimal('2.675'):.2f}"
+        # sozinho arredondaria half-even para 2.67 no BR Code. Valor <= 0
+        # não entra no BR Code ("-5,00" é payload inválido).
+        amount = money(amount)
+        if amount <= 0:
+            raise ValueError("Valor do PIX deve ser maior que zero")
         payload += _field("54", f"{amount:.2f}".replace(".", ","))
     payload += _field("58", "BR")
     payload += _field("59", _normalize(merchant_name)[:25])
@@ -130,7 +138,7 @@ class PixService:
 
     def generate_payload(
         self,
-        amount: float,
+        amount,
         description: str = "",
         key: Optional[str] = None,
         key_type: str = "RANDOM",
@@ -139,6 +147,7 @@ class PixService:
         txid: Optional[str] = None,
     ) -> dict:
         """Gera BR Code + QR para um valor. Lança ValueError se inválido."""
+        amount = money(amount)
         if amount <= 0:
             raise ValueError("Valor do PIX deve ser maior que zero")
         if not key:
@@ -157,7 +166,7 @@ class PixService:
             "br_code": br_code,
             "qr_code": _qr_code_base64(br_code),
             "txid": _sanitize_txid(txid) if txid else "***",
-            "amount": amount,
+            "amount": money_to_json_number(amount),
             "description": description,
             "key": key.strip(),
             "key_type": key_type.upper(),

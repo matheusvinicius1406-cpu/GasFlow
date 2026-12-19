@@ -36,6 +36,7 @@ from app.presentation.schemas.order import (
     OrderStatusUpdate,
     AssignDriverRequest,
 )
+from app.domain.money import money_to_json_number
 from app.presentation.dependencies import get_tenant_context
 from app.domain.security.models import TenantContext
 from app.domain.events.event_bus import (
@@ -111,7 +112,7 @@ def create_order(
             data={
                 "codigo": created.codigo,
                 "status": created.status.value,
-                "total": created.total,
+                "total": money_to_json_number(created.total),
                 "client_codigo": created.client_codigo,
                 "item_count": len(created.items) if created.items else 0,
             },
@@ -178,7 +179,7 @@ def update_order_status(
             data={
                 "codigo": order.codigo,
                 "status": order.status.value,
-                "total": order.total,
+                "total": money_to_json_number(order.total),
                 "client_codigo": order.client_codigo,
             },
         )

@@ -6,9 +6,11 @@ Balance is DERIVED, never sent by frontend.
 """
 
 from datetime import datetime
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from enum import Enum
 from typing import Optional
+
+from app.domain.money import money
 
 
 class CashMovementType(str, Enum):
@@ -30,20 +32,20 @@ class CashMovement:
         balance_after: Decimal = Decimal("0.00"),
         created_at: Optional[datetime] = None,
     ):
-        if isinstance(amount, float):
-            amount = Decimal(str(amount))
+        # amount é magnitude (>0); o sinal vem do type (REFUND/EXPENSE saem).
+        amount = money(amount)
         if amount <= 0:
             raise ValueError("CashMovement amount must be > 0")
-        if isinstance(balance_after, float):
-            balance_after = Decimal(str(balance_after))
+        # balance_after pode ser negativo (caixa descoberto): sinal livre.
+        balance_after = money(balance_after)
 
         self.id = id
         self.type = type
-        self.amount = amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        self.amount = amount
         self.description = description
         self.reference_type = reference_type
         self.reference_id = reference_id
-        self.balance_after = balance_after.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        self.balance_after = balance_after
         self.created_at = created_at or datetime.utcnow()
 
     def __repr__(self):

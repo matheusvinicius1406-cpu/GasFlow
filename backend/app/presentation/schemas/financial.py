@@ -6,9 +6,10 @@ Backend calculates all derived values.
 """
 
 from datetime import datetime
-from decimal import Decimal
 from typing import Optional, List
 from pydantic import BaseModel, ConfigDict, Field
+
+from app.presentation.schemas.money import Money, NonNegativeMoney, PositiveMoney
 
 
 # ── Payment ──────────────────────────────────────────
@@ -21,7 +22,7 @@ class PaymentCreate(BaseModel):
     not required in the body.
     """
 
-    amount: Decimal = Field(..., gt=0, description="Payment amount > 0")
+    amount: PositiveMoney = Field(..., description="Payment amount > 0")
     method: str = Field("CASH", description="CASH, PIX, CARD, TRANSFER, OTHER")
     reference: Optional[str] = None
     idempotency_key: Optional[str] = None
@@ -31,7 +32,7 @@ class PaymentCreate(BaseModel):
 class PaymentResponse(BaseModel):
     id: int
     order_codigo: str
-    amount: Decimal
+    amount: Money
     method: str
     status: str
     paid_at: Optional[datetime] = None
@@ -50,9 +51,9 @@ class ReceivableResponse(BaseModel):
     id: int
     customer_codigo: str
     order_codigo: str
-    original_amount: Decimal
-    paid_amount: Decimal
-    remaining_amount: Decimal = Field(description="Derived: original - paid")
+    original_amount: Money
+    paid_amount: Money
+    remaining_amount: Money = Field(description="Derived: original - paid")
     due_date: Optional[datetime] = None
     status: str
     created_at: datetime
@@ -66,7 +67,7 @@ class ReceivableResponse(BaseModel):
 
 class ExpenseCreate(BaseModel):
     description: str = Field(..., min_length=1)
-    amount: Decimal = Field(..., gt=0, description="Expense amount > 0")
+    amount: PositiveMoney = Field(..., description="Expense amount > 0")
     category: str = Field("OTHER")
     date: Optional[datetime] = None
     payment_method: Optional[str] = None
@@ -74,7 +75,7 @@ class ExpenseCreate(BaseModel):
 class ExpenseResponse(BaseModel):
     id: int
     description: str
-    amount: Decimal
+    amount: Money
     category: str
     date: datetime
     payment_method: Optional[str] = None
@@ -91,7 +92,7 @@ class ExpenseEdit(BaseModel):
     Only fields provided are updated; others remain unchanged.
     """
     description: Optional[str] = None
-    amount: Optional[Decimal] = Field(None, gt=0, description="Expense amount must be > 0")
+    amount: Optional[PositiveMoney] = Field(None, description="Expense amount must be > 0")
     category: Optional[str] = Field(None, description="ExpenseCategory value (e.g. FUEL, MAINTENANCE, SUPPLIES, UTILITIES, SALARY, TAX, OTHER)")
     notes: Optional[str] = None
 
@@ -104,11 +105,11 @@ class ExpenseEdit(BaseModel):
 class CashMovementResponse(BaseModel):
     id: int
     type: str
-    amount: Decimal
+    amount: Money
     description: str
     reference_type: Optional[str] = None
     reference_id: Optional[str] = None
-    balance_after: Decimal
+    balance_after: Money
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -120,10 +121,10 @@ class CashMovementResponse(BaseModel):
 class CashSessionResponse(BaseModel):
     id: int
     status: str
-    opening_balance: Decimal
-    expected_balance: Optional[Decimal] = None
-    counted_balance: Optional[Decimal] = None
-    difference: Optional[Decimal] = None
+    opening_balance: Money
+    expected_balance: Optional[Money] = None
+    counted_balance: Optional[Money] = None
+    difference: Optional[Money] = None
     opened_at: datetime
     closed_at: Optional[datetime] = None
     opened_by: Optional[str] = None
@@ -135,28 +136,28 @@ class CashSessionResponse(BaseModel):
 
 
 class CashSessionOpenRequest(BaseModel):
-    opening_balance: Decimal = Field(..., ge=0, description="Fundo de abertura (>= 0)")
+    opening_balance: NonNegativeMoney = Field(..., description="Fundo de abertura (>= 0)")
     opening_notes: Optional[str] = None
 
 
 class CashSessionCloseRequest(BaseModel):
-    counted_balance: Decimal = Field(..., ge=0, description="Valor contado na gaveta (conferência cega, >= 0)")
+    counted_balance: NonNegativeMoney = Field(..., description="Valor contado na gaveta (conferência cega, >= 0)")
     notes: Optional[str] = None
 
 
 class CashSessionOpenResponse(BaseModel):
     status: str
     session: CashSessionResponse
-    opening_balance: Decimal
+    opening_balance: Money
 
 
 class CashSessionCloseResponse(BaseModel):
     status: str
     session: CashSessionResponse
-    expected_balance: Decimal = Field(description="Saldo esperado pelo livro caixa no fechamento")
-    counted_balance: Decimal = Field(description="Valor contado pelo operador")
-    difference: Decimal = Field(description="counted_balance - expected_balance")
-    book_balance: Decimal = Field(description="Saldo bruto do livro caixa antes da conferência")
+    expected_balance: Money = Field(description="Saldo esperado pelo livro caixa no fechamento")
+    counted_balance: Money = Field(description="Valor contado pelo operador")
+    difference: Money = Field(description="counted_balance - expected_balance")
+    book_balance: Money = Field(description="Saldo bruto do livro caixa antes da conferência")
 
 
 class CashSessionListResponse(BaseModel):
@@ -172,24 +173,24 @@ class CashSessionListResponse(BaseModel):
 
 class DailySummaryResponse(BaseModel):
     date: str
-    total_receipts: Decimal
-    total_expenses: Decimal
-    net_result: Decimal
+    total_receipts: Money
+    total_expenses: Money
+    net_result: Money
 
 
 class PeriodDayResponse(BaseModel):
     date: str
-    receipts: Decimal
-    expenses: Decimal
-    net_result: Decimal
+    receipts: Money
+    expenses: Money
+    net_result: Money
 
 
 class PeriodTotalsResponse(BaseModel):
     from_date: str = Field(alias="from")
     to_date: str = Field(alias="to")
-    total_receipts: Decimal
-    total_expenses: Decimal
-    net_result: Decimal
+    total_receipts: Money
+    total_expenses: Money
+    net_result: Money
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -205,9 +206,9 @@ class PeriodSummaryResponse(BaseModel):
     from_date: str = Field(alias="from")
     to_date: str = Field(alias="to")
     days: int
-    total_receipts: Decimal
-    total_expenses: Decimal
-    net_result: Decimal
+    total_receipts: Money
+    total_expenses: Money
+    net_result: Money
     daily: list[PeriodDayResponse]
     previous: PeriodTotalsResponse
     comparison: PeriodComparisonResponse
@@ -217,7 +218,7 @@ class PeriodSummaryResponse(BaseModel):
 
 class CategoryBreakdownItem(BaseModel):
     category: str
-    total: Decimal
+    total: Money
     pct: Optional[float] = Field(None, description="% do total do período (None quando total = 0)")
 
 
@@ -225,7 +226,7 @@ class CategoryBreakdownResponse(BaseModel):
     from_date: str = Field(alias="from")
     to_date: str = Field(alias="to")
     days: int
-    total: Decimal
+    total: Money
     items: List[CategoryBreakdownItem]
 
     model_config = ConfigDict(populate_by_name=True)
@@ -233,7 +234,7 @@ class CategoryBreakdownResponse(BaseModel):
 
 class MethodBreakdownItem(BaseModel):
     method: str
-    total: Decimal
+    total: Money
     pct: Optional[float] = Field(None, description="% do total do período (None quando total = 0)")
 
 
@@ -241,7 +242,7 @@ class MethodBreakdownResponse(BaseModel):
     from_date: str = Field(alias="from")
     to_date: str = Field(alias="to")
     days: int
-    total: Decimal
+    total: Money
     items: List[MethodBreakdownItem]
 
     model_config = ConfigDict(populate_by_name=True)
@@ -250,15 +251,15 @@ class MethodBreakdownResponse(BaseModel):
 class AgingBucketResponse(BaseModel):
     bucket: str = Field(description="0-30 | 31-60 | 61-90 | 90+ (dias de atraso; não vencidos contam como 0)")
     count: int
-    total: Decimal = Field(description="Soma de remaining_amount no bucket")
+    total: Money = Field(description="Soma de remaining_amount no bucket")
 
 
 class ReceivablesSummaryResponse(BaseModel):
     generated_at: datetime
     open_count: int
-    open_total: Decimal = Field(description="Soma de remaining_amount em aberto")
+    open_total: Money = Field(description="Soma de remaining_amount em aberto")
     overdue_count: int
-    overdue_total: Decimal
+    overdue_total: Money
     buckets: List[AgingBucketResponse]
 
 
@@ -267,7 +268,7 @@ class ReceivablesSummaryResponse(BaseModel):
 
 class DreExpenseItem(BaseModel):
     category: str
-    total: Decimal
+    total: Money
     pct: Optional[float] = Field(None, description="% da despesa total do período (None quando total = 0)")
 
 
@@ -275,11 +276,11 @@ class DreResponse(BaseModel):
     from_date: str = Field(alias="from")
     to_date: str = Field(alias="to")
     days: int
-    revenue: Decimal = Field(description="Soma de subtotal dos itens vendidos no período")
-    cmv: Decimal = Field(description="CMV ponderado só dos produtos com nota CONFIRMED")
-    gross_profit: Decimal
-    expenses: Decimal
-    result: Decimal
+    revenue: Money = Field(description="Soma de subtotal dos itens vendidos no período")
+    cmv: Money = Field(description="CMV ponderado só dos produtos com nota CONFIRMED")
+    gross_profit: Money
+    expenses: Money
+    result: Money
     cmv_coverage: Optional[float] = Field(
         None, description="% da receita com custo conhecido (None quando receita = 0)"
     )
@@ -292,10 +293,10 @@ class ProductMarginItem(BaseModel):
     product_codigo: str
     product_nome: str
     quantity: int
-    revenue: Decimal
-    unit_cost: Optional[Decimal] = Field(None, description="Custo médio ponderado (None sem nota CONFIRMED)")
+    revenue: Money
+    unit_cost: Optional[Money] = Field(None, description="Custo médio ponderado (None sem nota CONFIRMED)")
     cost_known: bool
-    margin: Optional[Decimal] = Field(None, description="revenue − qty×unit_cost (None quando cost_known=false)")
+    margin: Optional[Money] = Field(None, description="revenue − qty×unit_cost (None quando cost_known=false)")
     margin_pct: Optional[float]
 
 
@@ -303,7 +304,7 @@ class ProductsResponse(BaseModel):
     from_date: str = Field(alias="from")
     to_date: str = Field(alias="to")
     days: int
-    revenue: Decimal
+    revenue: Money
     items: List[ProductMarginItem]
 
     model_config = ConfigDict(populate_by_name=True)
@@ -311,19 +312,19 @@ class ProductsResponse(BaseModel):
 
 class ProjectionDay(BaseModel):
     date: str
-    inflow: Decimal
-    outflow: Decimal
-    balance: Decimal
+    inflow: Money
+    outflow: Money
+    balance: Money
 
 
 class ProjectionResponse(BaseModel):
     generated_at: datetime
     horizon: int
-    current_balance: Decimal
-    expected_in: Decimal = Field(description="Recebíveis com vencimento até o fim do horizonte")
-    avg_daily_expenses: Decimal
-    expected_out: Decimal
-    projected_balance: Decimal
+    current_balance: Money
+    expected_in: Money = Field(description="Recebíveis com vencimento até o fim do horizonte")
+    avg_daily_expenses: Money
+    expected_out: Money
+    projected_balance: Money
     daily: List[ProjectionDay]
     model: str = Field(description="Rótulo honesto do modelo (sem ML)")
 
@@ -341,14 +342,14 @@ class TeamResponse(BaseModel):
     days: int
     generated_at: datetime
     by_driver: List[TeamDriverItem]
-    salary_total: Decimal
+    salary_total: Money
     note: str
 
 
 class HourlyBucket(BaseModel):
     hour: int = Field(ge=0, le=23)
     count: int
-    total: Decimal
+    total: Money
 
 
 class HourlyResponse(BaseModel):
@@ -356,7 +357,7 @@ class HourlyResponse(BaseModel):
     to_date: str = Field(alias="to")
     days: int
     buckets: List[HourlyBucket] = Field(description="24 buckets (00–23) por hora de paid_at")
-    total: Decimal
+    total: Money
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -364,12 +365,12 @@ class HourlyResponse(BaseModel):
 class ConciliationItem(BaseModel):
     payment_id: int
     order_codigo: str
-    amount: Decimal
+    amount: Money
     method: str
     status: str
     has_cash_movement: bool
     receivable_status: Optional[str] = None
-    receivable_delta: Optional[Decimal] = Field(None, description="paid_amount − soma de pagamentos (0 = ok)")
+    receivable_delta: Optional[Money] = Field(None, description="paid_amount − soma de pagamentos (0 = ok)")
     issues: List[str] = Field(
         description="Códigos 'a revisar': sem_movimento_de_caixa | sem_recebivel | recebivel_em_divergencia"
     )
@@ -428,7 +429,7 @@ class CashMovementListResponse(BaseModel):
 
 class BudgetItem(BaseModel):
     category: str = Field(..., min_length=1, max_length=100)
-    amount: Decimal = Field(..., ge=0, description="Meta do mês (>= 0)")
+    amount: NonNegativeMoney = Field(..., description="Meta do mês (>= 0)")
 
 
 class BudgetUpsertRequest(BaseModel):
@@ -443,7 +444,7 @@ class BudgetResponse(BaseModel):
     year: int
     month: int
     items: List[BudgetItem]
-    total: Decimal
+    total: Money
 
 
 class SavedReportCreate(BaseModel):

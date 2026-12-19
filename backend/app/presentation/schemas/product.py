@@ -15,19 +15,20 @@ class ProductCreate(BaseModel):
     preco: NonNegativeMoney
     estoque: int = 0
     cartao_habilitado: bool = False
-    preco_cartao_1x: Optional[Money] = None
-    preco_cartao_2x: Optional[Money] = None
+    preco_cartao_1x: Optional[NonNegativeMoney] = None
+    preco_cartao_2x: Optional[NonNegativeMoney] = None
 
 
 class ProductUpdate(BaseModel):
     nome: Optional[str] = None
     tipo: Optional[str] = None
-    preco: Optional[Money] = None
+    # Entrada que persiste: negativo/enorme é 422, não preço válido.
+    preco: Optional[NonNegativeMoney] = None
     estoque: Optional[int] = None
     ativo: Optional[bool] = None
     cartao_habilitado: Optional[bool] = None
-    preco_cartao_1x: Optional[Money] = None
-    preco_cartao_2x: Optional[Money] = None
+    preco_cartao_1x: Optional[NonNegativeMoney] = None
+    preco_cartao_2x: Optional[NonNegativeMoney] = None
 
 
 class ProductResponse(BaseModel):

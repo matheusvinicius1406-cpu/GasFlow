@@ -10,7 +10,10 @@ Regras de Negócio:
 
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Optional
+
+from app.domain.money import non_negative_money
 
 
 @dataclass
@@ -21,10 +24,10 @@ class OrderItem:
     product_codigo: str
     product_nome: str
     quantity: int
-    unit_price: float
+    unit_price: Decimal
 
     id: Optional[int] = None
-    subtotal: Optional[float] = None
+    subtotal: Optional[Decimal] = None
     created_at: Optional[datetime] = None
 
     def __post_init__(self):
@@ -35,16 +38,29 @@ class OrderItem:
             raise ValueError("Código do produto é obrigatório")
         if not self.product_nome:
             raise ValueError("Nome do produto é obrigatório")
+        # bool é subclasse de int e float/str quebrariam com TypeError (500
+        # fora da borda): quantidade é int > 0, sem coerção silenciosa.
+        if isinstance(self.quantity, bool) or not isinstance(self.quantity, int):
+            raise ValueError("Quantidade deve ser um inteiro maior que 0")
         if self.quantity <= 0:
             raise ValueError("Quantidade deve ser maior que 0")
-        if self.unit_price < 0:
-            raise ValueError("Preço unitário não pode ser negativo")
+        # Decimal em centavos (float legado entra via str, nunca binário);
+        # preço negativo/enorme/NaN falha limpo aqui, não no banco.
+        self.unit_price = non_negative_money(self.unit_price)
 
-        # Calcula subtotal se não fornecido
+        # Subtotal sempre derivado em Decimal — valor vindo de fora (coluna
+        # legada) é requantizado, não confiado como float.
         if self.subtotal is None:
-            self.subtotal = self.quantity * self.unit_price
+            # non_negative_money: subtotal derivado também respeita o teto
+            # Numeric(10,2) — qty x preço acima dele falha aqui (ValueError
+            # limpo), não como overflow no INSERT.
+            self.subtotal = non_negative_money(self.quantity * self.unit_price)
+        else:
+            # Subtotal vindo de fora (coluna) é requantizado E validado:
+            # negativo ou acima do teto é corrupção, não histórico válido.
+            self.subtotal = non_negative_money(self.subtotal)
 
     @property
-    def valor_total(self) -> float:
-        """Retorna o valor total do item."""
-        return self.quantity * self.unit_price
+    def valor_total(self) -> Decimal:
+        """Retorna o valor total do item (Decimal em centavos)."""
+        return non_negative_money(self.quantity * self.unit_price)

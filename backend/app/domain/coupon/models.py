@@ -16,13 +16,16 @@ Regras de negócio (prompt Fase 2):
 
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal, localcontext
 from typing import List, Optional
+
+from app.domain.money import money as _domain_money
+from app.domain.money import quantize_money, rate, to_decimal
 
 
 def money(v) -> Decimal:
-    """Arredonda para centavos (padrão financeiro)."""
-    return Decimal(str(v)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    """Arredonda para centavos (política única em app.domain.money)."""
+    return quantize_money(v)
 
 
 class CouponType:
@@ -63,13 +66,32 @@ class CouponSnapshot:
 
     @classmethod
     def from_model(cls, m) -> "CouponSnapshot":
+        # Coluna legada pode guardar NaN/Infinity/negativo: sanitiza pela
+        # política única e falha como cupom inválido, nunca InvalidOperation
+        # numa comparação mais adiante (500).
+        try:
+            value = rate(m.value) if m.value is not None else None
+            min_order_value = _domain_money(m.min_order_value or 0)
+            max_discount = (
+                _domain_money(m.max_discount) if m.max_discount is not None else None
+            )
+        except ValueError as exc:
+            raise CouponValidationError(
+                "INVALID_VALUE", "Cupom com valor monetário inválido."
+            ) from exc
+        if (value is not None and value < 0) or min_order_value < 0 or (
+            max_discount is not None and max_discount < 0
+        ):
+            raise CouponValidationError(
+                "INVALID_VALUE", "Cupom com valor monetário inválido."
+            )
         return cls(
             id=m.id,
             code=m.code,
             type=m.type,
-            value=Decimal(str(m.value)) if m.value is not None else None,
-            min_order_value=Decimal(str(m.min_order_value or 0)),
-            max_discount=Decimal(str(m.max_discount)) if m.max_discount is not None else None,
+            value=value,
+            min_order_value=min_order_value,
+            max_discount=max_discount,
             applicable_products=list(m.applicable_products or []),
             applicable_customers=list(m.applicable_customers or []),
             start_date=m.start_date,
@@ -94,7 +116,9 @@ class OrderContext:
 
     @property
     def total(self) -> Decimal:
-        return money(self.subtotal + self.delivery_fee)
+        with localcontext() as ctx:
+            ctx.prec = 50
+            return money(to_decimal(self.subtotal) + to_decimal(self.delivery_fee))
 
 
 @dataclass
@@ -111,8 +135,41 @@ class CouponApplication:
     new_total: Decimal
 
 
+def _sanitize_coupon_amounts(
+    coupon: CouponSnapshot, ctx: OrderContext
+) -> tuple[Decimal, Decimal, Decimal]:
+    """Sanitiza valores do snapshot/contexto; negativo/NaN levanta erro de negócio."""
+    try:
+        subtotal = to_decimal(ctx.subtotal)
+        delivery_fee = to_decimal(ctx.delivery_fee)
+        min_order_value = to_decimal(coupon.min_order_value)
+        value = to_decimal(coupon.value) if coupon.value is not None else None
+        max_discount = (
+            to_decimal(coupon.max_discount) if coupon.max_discount is not None else None
+        )
+    except ValueError as exc:
+        raise CouponValidationError(
+            "INVALID_VALUE", "Valor monetário inválido para o cupom."
+        ) from exc
+    if (
+        subtotal < 0
+        or delivery_fee < 0
+        or min_order_value < 0
+        or (value is not None and value < 0)
+        or (max_discount is not None and max_discount < 0)
+    ):
+        raise CouponValidationError(
+            "INVALID_VALUE", "Valor monetário inválido para o cupom."
+        )
+    return subtotal, delivery_fee, min_order_value
+
+
 def validate_coupon(coupon: CouponSnapshot, ctx: OrderContext) -> None:
     """Valida o cupom contra o contexto. Levanta CouponValidationError se inválido."""
+    # Snapshot/contexto montados à mão (prévia, legado) também passam pela
+    # política: NaN/negativo aqui viraria desconto negativo (total MAIOR
+    # que o pedido) ou InvalidOperation na comparação.
+    subtotal, _delivery_fee, min_order_value = _sanitize_coupon_amounts(coupon, ctx)
     now = ctx.now or datetime.utcnow()
 
     if not coupon.is_active:
@@ -136,40 +193,52 @@ def validate_coupon(coupon: CouponSnapshot, ctx: OrderContext) -> None:
     if coupon.applicable_customers and ctx.client_codigo not in coupon.applicable_customers:
         raise CouponValidationError("CUSTOMER_NOT_ALLOWED", "Cupom não aplicável a este cliente.")
 
-    if ctx.subtotal < coupon.min_order_value:
+    if subtotal < min_order_value:
         raise CouponValidationError(
             "MIN_ORDER_VALUE",
-            f"Pedido mínimo de R$ {coupon.min_order_value} para este cupom.",
+            f"Pedido mínimo de R$ {min_order_value} para este cupom.",
         )
 
 
 def calculate_discount(coupon: CouponSnapshot, ctx: OrderContext) -> CouponApplication:
     """Valida e calcula o desconto. Levanta CouponValidationError se inválido."""
     validate_coupon(coupon, ctx)
+    # Calcula sobre os valores SANITIZADOS, não os crus do snapshot/contexto:
+    # validate_coupon aceita float legado via to_decimal, mas float * Decimal
+    # aqui embaixo seria TypeError (500). localcontext: percentual não herda
+    # prec baixa do contexto global de quem chama.
+    subtotal = to_decimal(ctx.subtotal)
+    delivery_fee = to_decimal(ctx.delivery_fee)
+    value = to_decimal(coupon.value) if coupon.value is not None else Decimal("0")
+    max_discount = (
+        to_decimal(coupon.max_discount) if coupon.max_discount is not None else None
+    )
 
-    if coupon.type == CouponType.PERCENTAGE:
-        raw = ctx.subtotal * (coupon.value or Decimal("0")) / Decimal("100")
-        if coupon.max_discount is not None:
-            raw = min(raw, coupon.max_discount)
-        discount = money(min(raw, ctx.subtotal))
-        new_fee = ctx.delivery_fee
-        fee_saved = Decimal("0.00")
+    with localcontext() as lctx:
+        lctx.prec = 50
+        if coupon.type == CouponType.PERCENTAGE:
+            raw = subtotal * value / Decimal("100")
+            if max_discount is not None:
+                raw = min(raw, max_discount)
+            discount = money(min(raw, subtotal))
+            new_fee = delivery_fee
+            fee_saved = Decimal("0.00")
 
-    elif coupon.type == CouponType.FIXED:
-        discount = money(min(coupon.value or Decimal("0"), ctx.subtotal + ctx.delivery_fee))
-        new_fee = ctx.delivery_fee
-        fee_saved = Decimal("0.00")
+        elif coupon.type == CouponType.FIXED:
+            discount = money(min(value, subtotal + delivery_fee))
+            new_fee = delivery_fee
+            fee_saved = Decimal("0.00")
 
-    elif coupon.type == CouponType.FREE_SHIPPING:
-        # O frete é zerado; NÃO entra na coluna discount (evita descontar 2x).
-        discount = Decimal("0.00")
-        fee_saved = money(ctx.delivery_fee)
-        new_fee = Decimal("0.00")
+        elif coupon.type == CouponType.FREE_SHIPPING:
+            # O frete é zerado; NÃO entra na coluna discount (evita descontar 2x).
+            discount = Decimal("0.00")
+            fee_saved = money(delivery_fee)
+            new_fee = Decimal("0.00")
 
-    else:
-        raise CouponValidationError("INVALID_TYPE", "Tipo de cupom desconhecido.")
+        else:
+            raise CouponValidationError("INVALID_TYPE", "Tipo de cupom desconhecido.")
 
-    new_total = money(ctx.subtotal + new_fee - discount)
+        new_total = money(subtotal + new_fee - discount)
     return CouponApplication(
         discount_amount=discount, fee_saved=fee_saved, new_delivery_fee=new_fee, new_total=new_total
     )

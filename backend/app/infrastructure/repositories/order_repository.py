@@ -2,8 +2,12 @@
 Order Repository Implementation — Implementação SQLAlchemy do repositório de pedidos.
 """
 
+from decimal import Decimal
 from typing import Optional, List
+
 from sqlalchemy.orm import Session
+
+from app.domain.money import money_to_json_number, quantize_money, sum_money
 from app.domain.order.entity import Order, OrderStatus, PaymentStatus, OrderSource
 from app.domain.order.repository import OrderRepository
 from app.infrastructure.repositories.order_model import OrderModel
@@ -23,10 +27,11 @@ class SQLAlchemyOrderRepository(TenantMixin, OrderRepository):
             client_codigo=model.client_codigo or "",
             address_snapshot=model.address_snapshot or "",
             status=OrderStatus(model.status),
-            subtotal=model.subtotal or 0.0,
-            delivery_fee=model.delivery_fee or 0.0,
-            discount=model.discount or 0.0,
-            total=model.total or 0.0,
+            # Numeric(10,2) já volta Decimal; Order quantiza/valida.
+            subtotal=model.subtotal or Decimal("0.00"),
+            delivery_fee=model.delivery_fee or Decimal("0.00"),
+            discount=model.discount or Decimal("0.00"),
+            total=model.total or Decimal("0.00"),
             payment_method=model.payment_method,
             payment_status=PaymentStatus(model.payment_status or "PENDING"),
             delivery_driver_codigo=model.delivery_driver_codigo,
@@ -147,8 +152,10 @@ class SQLAlchemyOrderRepository(TenantMixin, OrderRepository):
             }
 
         total_orders = len(models)
-        total_spent = sum(float(m.total or 0) for m in models)
-        average_ticket = total_spent / total_orders if total_orders > 0 else 0.0
+        total_spent = sum_money(m.total or 0 for m in models)
+        average_ticket = (
+            quantize_money(total_spent / total_orders) if total_orders > 0 else Decimal("0.00")
+        )
         first_order_at = models[0].created_at
         last_order_at = models[-1].created_at
 
@@ -176,8 +183,8 @@ class SQLAlchemyOrderRepository(TenantMixin, OrderRepository):
 
         return {
             "total_orders": total_orders,
-            "total_spent": round(total_spent, 2),
-            "average_ticket": round(average_ticket, 2),
+            "total_spent": money_to_json_number(total_spent),
+            "average_ticket": money_to_json_number(average_ticket),
             "first_order_at": first_order_at,
             "last_order_at": last_order_at,
             "days_since_last_order": days_since_last_order,
