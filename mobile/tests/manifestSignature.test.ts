@@ -317,3 +317,78 @@ test("replay de manifesto assinado antigo não substitui cache mais novo", async
   assert.equal(second.manifest?.version_code, 9);
   assert.equal(second.source, "cache");
 });
+
+test("mesmo manifesto repetido (mesmo version_code e payload) é idempotente", async () => {
+  const storage = memoryStorage();
+  const manifest = signedManifest({ version_code: 9, version_name: "1.3.0" });
+  const first = await checkForAppUpdate(CURRENT, {
+    fetchFn: fetchOf(manifest),
+    storage,
+    verifyManifestSignature: nodeVerifier,
+    manifestSignatureConfig: CONFIG,
+  });
+  assert.equal(first.source, "network");
+  assert.equal(first.manifest?.version_code, 9);
+
+  const second = await checkForAppUpdate(CURRENT, {
+    fetchFn: fetchOf(manifest),
+    storage,
+    verifyManifestSignature: nodeVerifier,
+    manifestSignatureConfig: CONFIG,
+  });
+  assert.equal(second.source, "network");
+  assert.equal(second.manifest?.version_code, 9);
+  assert.equal(second.signatureStatus, "verified");
+});
+
+test("mesmo version_code com conteúdo diferente é recusado (não sobrescreve cache)", async () => {
+  const storage = memoryStorage();
+  const accepted = signedManifest({ version_code: 9, version_name: "1.3.0" });
+  const first = await checkForAppUpdate(CURRENT, {
+    fetchFn: fetchOf(accepted),
+    storage,
+    verifyManifestSignature: nodeVerifier,
+    manifestSignatureConfig: CONFIG,
+  });
+  assert.equal(first.manifest?.apk_sha256, "a".repeat(64));
+
+  // Assinado válido, mas mesmo version_code com outro APK (artefato diferente).
+  const divergent = signedManifest({
+    version_code: 9,
+    version_name: "1.3.0",
+    apk_sha256: "b".repeat(64),
+  });
+  const second = await checkForAppUpdate(CURRENT, {
+    fetchFn: fetchOf(divergent),
+    storage,
+    verifyManifestSignature: nodeVerifier,
+    manifestSignatureConfig: CONFIG,
+  });
+  assert.equal(second.source, "cache");
+  assert.equal(second.manifest?.apk_sha256, "a".repeat(64));
+  assert.match(second.error ?? "", /mesmo version_code com conteúdo diferente/);
+});
+
+test("mesmo version_code não pode perder a assinatura de manifesto antes assinado", async () => {
+  const storage = memoryStorage();
+  const signed = signedManifest({ version_code: 9, version_name: "1.3.0" });
+  await checkForAppUpdate(CURRENT, {
+    fetchFn: fetchOf(signed),
+    storage,
+    verifyManifestSignature: nodeVerifier,
+    manifestSignatureConfig: CONFIG,
+  });
+
+  // Mesmos campos de decisão, porém manifesto não-assinado (downgrade de
+  // autenticidade) no mesmo version_code: recusado.
+  const unsigned = { ...BASE, version_code: 9, version_name: "1.3.0" };
+  const second = await checkForAppUpdate(CURRENT, {
+    fetchFn: fetchOf(unsigned),
+    storage,
+    verifyManifestSignature: nodeVerifier,
+    manifestSignatureConfig: CONFIG,
+  });
+  assert.equal(second.source, "cache");
+  assert.equal(second.manifest?.version_code, 9);
+  assert.match(second.error ?? "", /mesmo version_code com conteúdo diferente/);
+});

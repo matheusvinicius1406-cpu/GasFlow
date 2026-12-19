@@ -23,6 +23,24 @@ Política de transição (parque instalado não quebra):
 Anti-downgrade continua valendo igual: assinatura válida não autoriza
 `version_code` menor ou igual ao instalado.
 
+### Política anti-replay (por canal, contra o último manifesto aceito em cache)
+
+| Situação | Resultado |
+|---|---|
+| `version_code` maior que o do cache | aceito (upgrade) |
+| `version_code` menor que o do cache | **recusado** (`older`); cai para o cache |
+| mesmo `version_code`, payload canônico idêntico | aceito (repetição idempotente do mesmo manifesto/artefato) |
+| mesmo `version_code`, payload diferente | **recusado** (`divergent`) — corrija subindo `version_code` |
+| mesmo `version_code`, manifesto que era assinado perde a assinatura | **recusado** (`divergent`) |
+| reinstalação da mesma versão instalada | bloqueada pelo anti-downgrade (`version_code > instalado`) |
+| retomada de instalação interrompida | `resumeInstall` reverifica assinatura, SHA-256/tamanho e signer do APK antes de instalar |
+
+O payload comparado é o `canonicalManifestPayload` (campos de decisão; a
+assinatura em si pode ser reemitida por ser aleatória). Sem cache válido
+(primeiro boot ou dados apagados) não há referência de replay; o instalado
+a ainda bloqueia downgrade por `version_code` e HTTPS/pinagem + assinatura
+protegem o caminho.
+
 ### Passo do dono para ativar (na ordem)
 
 1. **Gerar o par fora do repositório** (o script recusa gerar dentro dele):

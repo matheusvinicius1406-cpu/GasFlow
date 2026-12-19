@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -179,6 +179,44 @@ test("sign-manifest recusa chave privada dentro do repo (antes de ler a chave)",
     join(MOBILE_ROOT, "chaves"),
   ]);
   assert.match(genOutput, /dentro do repositório/);
+});
+
+test("sign-manifest recusa caminho relativo com .. que resolve dentro do repo", () => {
+  const { dir, manifest } = fixture();
+  writeFileSync(manifest, "{}");
+  const output = runFails("sign-manifest.mjs", [
+    manifest,
+    "--key",
+    join("..", "backend", "chave-que-nao-deve-existir.pem"),
+    "--key-id",
+    "ota-teste",
+    "--out",
+    join(dir, "signed.json"),
+  ]);
+  assert.match(output, /dentro do repositório/);
+});
+
+test("sign-manifest recusa symlink de fora apontando para dentro do repo", (t) => {
+  const { dir, manifest } = fixture();
+  writeFileSync(manifest, "{}");
+  const link = join(dir, "link-para-dentro.pem");
+  try {
+    symlinkSync(join(MOBILE_ROOT, "package.json"), link, "file");
+  } catch {
+    // Windows sem privilégio de symlink: não há como exercitar aqui.
+    t.skip("symlink não suportado neste ambiente");
+    return;
+  }
+  const output = runFails("sign-manifest.mjs", [
+    manifest,
+    "--key",
+    link,
+    "--key-id",
+    "ota-teste",
+    "--out",
+    join(dir, "signed.json"),
+  ]);
+  assert.match(output, /dentro do repositório/);
 });
 
 test("validate recusa --key-id sem --public-key (não ignora em silêncio)", () => {

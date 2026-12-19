@@ -20,6 +20,7 @@ import {
 } from "./updateManifest.ts";
 import type { ManifestStorage } from "./updateCache.ts";
 import {
+  canonicalManifestPayload,
   evaluateManifestSignature,
   type ManifestSignatureConfig,
   type ManifestSignatureStatus,
@@ -28,6 +29,7 @@ import {
 import { readCachedManifest, writeCachedManifest } from "./updateCache.ts";
 
 export type UpdateCheckStatus = "update" | "none" | "offline" | "error";
+type ManifestReplayDecision = "accept" | "older" | "divergent";
 export type UpdateCheckSource = "network" | "cache" | null;
 
 export interface UpdateCheckOutcome {
@@ -105,6 +107,7 @@ export async function checkForAppUpdate(
 
   let networkError: string | null = null;
   let invalidManifest = false;
+  let replay: ManifestReplayDecision = "accept";
 
   try {
     const raw = await fetchJson(url, deps.fetchFn, timeoutMs);
@@ -123,14 +126,17 @@ export async function checkForAppUpdate(
       if (!sig.ok) {
         invalidManifest = true;
         networkError = `manifesto recusado: ${sig.status}`;
-      } else if (await isReplayOfOlderManifest(deps, current, parsed.manifest)) {
+      } else if ((replay = await evaluateManifestReplay(deps, current, parsed.manifest)) !== "accept") {
         // Anti-replay: manifesto válido (mesmo assinado) com version_code
-        // MENOR que o maior já visto/cacheado neste canal não substitui o
-        // cache nem é oferecido — replay de manifesto antigo (ex.: versão
-        // vulnerável com mandatory) cai para o cache mais novo abaixo.
-        // Rollback legítimo do dono = publicar version_code MAIOR.
+        // MENOR que o maior já aceito neste canal, ou MESMO version_code com
+        // conteúdo diferente (ou perda de assinatura), é recusado — não
+        // substitui o cache nem é oferecido. Republicar correção = subir
+        // version_code; o mesmo manifesto repetido é idempotente.
         invalidManifest = true;
-        networkError = "manifesto recusado: replay de versão anterior à já vista";
+        networkError =
+          replay === "older"
+            ? "manifesto recusado: replay de versão anterior à já vista"
+            : "manifesto recusado: mesmo version_code com conteúdo diferente do já aceito";
       } else {
         await writeCachedManifest(deps.storage, parsed.manifest);
         const evaluation = evaluateUpdate(parsed.manifest, current, deps.androidSdk ?? 0);
@@ -191,30 +197,50 @@ export async function checkForAppUpdate(
 }
 
 /**
- * O manifesto da rede é replay de uma versão anterior à maior já aceita
- * neste canal? Compara com o cache revalidado (parse + assinatura) do
- * canal atual. Sem cache válido não há referência — primeira instalação
- * continua dependendo de HTTPS/assinatura (risco residual documentado).
+ * Política anti-replay do manifesto por canal, comparada ao cache revalidado
+ * (parse + assinatura) do canal atual:
+ *
+ * - version_code MAIOR que o do cache: aceito (upgrade);
+ * - version_code MENOR: `older` — replay de versão anterior;
+ * - version_code IGUAL: aceito só se o payload canônico for idêntico
+ *   (repetição idempotente do mesmo manifesto/artefato). Conteúdo diferente
+ *   (`divergent`) ou perda de assinatura de um manifesto que era assinado
+ *   são recusados — corrigir a mesma versão exige subir version_code;
+ * - sem cache válido não há referência: a primeira instalação depende de
+ *   HTTPS/pinagem + (quando assinado) da assinatura verificada antes.
+ *
+ * Reinstalação da mesma versão instalada e retomada de instalação
+ * interrompida continuam bloqueadas/tratadas por `evaluateUpdate`,
+ * `verifyDownloadedApk` e pelo estado do `useAppUpdate` (resume reverifica
+ * assinatura, hash, tamanho e signer do APK antes de instalar).
  */
-async function isReplayOfOlderManifest(
+async function evaluateManifestReplay(
   deps: UpdateServiceDeps,
   current: CurrentAppInfo,
   networkManifest: UpdateManifest,
-): Promise<boolean> {
+): Promise<ManifestReplayDecision> {
   const cachedRaw = await readCachedManifest(deps.storage, current.channel);
-  if (cachedRaw === null) return false;
+  if (cachedRaw === null) return "accept";
   const cached = parseUpdateManifest(cachedRaw, {
     expectedApplicationId: currentApplicationId(),
   });
-  if (!cached.ok || !cached.manifest) return false;
-  if (cached.manifest.channel !== networkManifest.channel) return false;
-  if (networkManifest.version_code >= cached.manifest.version_code) return false;
+  if (!cached.ok || !cached.manifest) return "accept";
+  if (cached.manifest.channel !== networkManifest.channel) return "accept";
   const sig = await evaluateManifestSignature(
     cached.manifest,
     deps.verifyManifestSignature,
     deps.manifestSignatureConfig,
   );
-  return sig.ok;
+  if (!sig.ok) return "accept";
+  if (networkManifest.version_code < cached.manifest.version_code) return "older";
+  if (networkManifest.version_code === cached.manifest.version_code) {
+    const sameFields =
+      canonicalManifestPayload(networkManifest) === canonicalManifestPayload(cached.manifest);
+    const signatureDowngrade =
+      Boolean(cached.manifest.manifest_signature) && !networkManifest.manifest_signature;
+    if (!sameFields || signatureDowngrade) return "divergent";
+  }
+  return "accept";
 }
 
 /** Nome de arquivo estável para o APK baixado (sem path do usuário). */
