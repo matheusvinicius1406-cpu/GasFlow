@@ -642,6 +642,22 @@ def _revert_premature_stock_debits() -> None:
         )
 
 
+def _reorg_cleanup_enabled() -> bool:
+    """Opt-in explícito da reorg v4 destrutiva. Desligado por padrão.
+
+    A limpeza é one-shot de 15/09/2026 e já rodou nas bases reais (marcador
+    `reorg_cleanup_v4`). Mantê-la armada no boot significa que um banco
+    SQLite restaurado/clonado SEM o marcador perde clientes, conversas,
+    cupons e catálogo no primeiro boot, sem confirmação. Por isso ela só
+    executa com `GASFLOW_REORG_CLEANUP_V4=1` (ou true/yes/on) no ambiente
+    do processo — decisão deliberada de quem opera, nunca efeito colateral
+    de subir o app. A função continua chamável manualmente com a flag ligada.
+    """
+    import os
+
+    return os.getenv("GASFLOW_REORG_CLEANUP_V4", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def _reorg_cleanup() -> None:
     """v4 — Limpeza TOTAL do banco + catálogo real (docs/reorg-plan.md §2).
 
@@ -654,6 +670,9 @@ def _reorg_cleanup() -> None:
     coupons/coupon_redemptions, purchase_notes* (se existirem com dados).
     Re-seeda: catálogo com 2 produtos reais informados pelo dono.
     NUNCA toca: auth_*, permissions, role_permissions, system_settings.
+
+    Gate: sem `GASFLOW_REORG_CLEANUP_V4=1` é no-op (ver
+    `_reorg_cleanup_enabled`) — o boot nunca apaga dados por conta própria.
     """
     import logging
     from sqlalchemy import text
@@ -661,12 +680,19 @@ def _reorg_cleanup() -> None:
     MARKER = "reorg_cleanup_v4"
     logger = logging.getLogger("gasflow.init_db")
 
+    if not _reorg_cleanup_enabled():
+        logger.debug("reorg.v4.skipped reason=flag_off")
+        return
+
     with engine.begin() as conn:
         try:
             row = conn.execute(text("SELECT value FROM system_settings WHERE id = :k"), {"k": MARKER}).fetchone()
         except Exception:
-            logger.debug("reorg.marker_unreadable", exc_info=True)
-            row = None  # tabela ainda não existe — segue e cria via INSERT
+            # Fail-closed: marcador ilegível NÃO é "nunca rodou". Antes, este
+            # caminho seguia para os DELETEs — um erro transitório de leitura
+            # (ou tabela ausente num restore parcial) disparava a limpeza.
+            logger.error("reorg.marker_unreadable — limpeza abortada sem apagar nada", exc_info=True)
+            return
         if row:
             return  # já executada
 
