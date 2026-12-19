@@ -71,7 +71,7 @@ import type { QueueOwner } from "../logic/offlineQueue";
 import { refreshConnection } from "../logic/connectionManager";
 import { withFetchTimeout } from "../logic/async";
 import { useConnectionStore } from "../logic/connectionStore";
-import { chooseRelayCredential } from "../logic/relayCredential";
+import { chooseRelayCredential, getRelayTokenStorage } from "../logic/relayCredential";
 import { nextStatusAfter, type DeliveryFlowAction } from "../logic/deliveryFlow";
 import {
   type DriverAvailability,
@@ -326,6 +326,12 @@ const backgroundTracking = createBackgroundTracking({
   },
 });
 
+/** Relay recusou a credencial assinada: limpa estado + Keystore. */
+function clearSignedRelayCredential(): void {
+  useSessionStore.setState({ relayDriverToken: null });
+  void getRelayTokenStorage().clear().catch(() => undefined);
+}
+
 let trackingController: TrackingController | null = null;
 
 /** Controller singleton do rastreamento (gate B2 + cadência + roteamento). */
@@ -345,6 +351,7 @@ export function getTrackingController(): TrackingController {
       token: useSessionStore.getState().accessToken ?? "",
       relayToken: trackingRuntime.relayToken,
       relayDriverToken: useSessionStore.getState().relayDriverToken,
+      onSignedRelayRejected: clearSignedRelayCredential,
       driverId: trackingRuntime.driverId || useSessionStore.getState().driverId || "",
       tenantId: trackingRuntime.tenantId,
       connection: useConnectionStore.getState().connection,
@@ -474,28 +481,49 @@ export function makeTransport() {
     const token = accessToken ?? "";
 
     if (item.kind === "location") {
+      // driver_id da sessão só existe no QR; no login/boot quem resolve é
+      // o /driver/me (trackingRuntime) — sem isto a fila nunca usava a
+      // credencial assinada após login comum.
+      const effectiveDriverId = trackingRuntime.driverId || driverId || "";
       // Relay: assinado do entregador preferido; legado só no dual-accept.
       const relayCredential = chooseRelayCredential({
         signedToken: relayDriverToken,
         legacyToken: relayToken,
-        driverId: driverId ?? "",
+        driverId: effectiveDriverId,
       });
-      if (connection.mode === "cloud" && connection.baseUrl && relayCredential.token && driverId) {
-        await postDriverLocationRelay(authorizedFetch, connection.baseUrl, relayCredential.token, {
-          driverId,
-          tenantId: "default",
-          positions: [
-            {
-              lat: Number(item.payload.latitude),
-              lng: Number(item.payload.longitude),
-              speed: (item.payload.speed as number) ?? null,
-              heading: (item.payload.bearing as number) ?? null,
-              accuracy: (item.payload.accuracy as number) ?? null,
-              recorded_at: (item.payload.recorded_at as string) ?? null,
-            },
-          ],
-        });
-        return;
+      if (connection.mode === "cloud" && connection.baseUrl && relayCredential.token && effectiveDriverId) {
+        const positions = [
+          {
+            lat: Number(item.payload.latitude),
+            lng: Number(item.payload.longitude),
+            speed: (item.payload.speed as number) ?? null,
+            heading: (item.payload.bearing as number) ?? null,
+            accuracy: (item.payload.accuracy as number) ?? null,
+            recorded_at: (item.payload.recorded_at as string) ?? null,
+          },
+        ];
+        try {
+          await postDriverLocationRelay(authorizedFetch, connection.baseUrl, relayCredential.token, {
+            driverId: effectiveDriverId,
+            tenantId: "default",
+            positions,
+          });
+          return;
+        } catch (error) {
+          const status = (error as { status?: number })?.status;
+          if (relayCredential.kind !== "signed" || (status !== 401 && status !== 403)) throw error;
+          // Revogação/rotação: limpa a credencial morta e tenta o legado;
+          // sem legado, cai para o direto com JWT abaixo.
+          clearSignedRelayCredential();
+          if (relayToken && relayToken !== relayCredential.token) {
+            await postDriverLocationRelay(authorizedFetch, connection.baseUrl, relayToken, {
+              driverId: effectiveDriverId,
+              tenantId: "default",
+              positions,
+            });
+            return;
+          }
+        }
       }
       // Home Server direto: LAN ou endpoint público (JWT do entregador).
       if (connection.baseUrl && token) {

@@ -34,7 +34,7 @@
 // tsconfig: allowImportingTsExtensions=true, então o tsc aceita.
 import { isWithinWorkHours, type WorkWindow } from "./workHours.ts";
 import type { ResolvedConnection } from "./connection.ts";
-import { postDriverLocation, postDriverLocationRelay } from "./api.ts";
+import { HttpError, postDriverLocation, postDriverLocationRelay } from "./api.ts";
 import { chooseRelayCredential } from "./relayCredential.ts";
 import type { OfflineQueue } from "./offlineQueue.ts";
 
@@ -110,6 +110,12 @@ export interface SendContext {
   relayDriverToken?: string | null;
   driverId: string;
   tenantId: string;
+  /**
+   * Relay recusou a credencial assinada (401/403 — revogação/rotação de
+   * segredo): chamador limpa a credencial guardada para não reapresentá-la
+   * até o exp. O envio em si cai para legado/direto na mesma tentativa.
+   */
+  onSignedRelayRejected?: () => void;
 }
 
 export type SendVia = "lan" | "cloud" | "queued";
@@ -131,22 +137,42 @@ export async function sendPosition(
     legacyToken: ctx.relayToken,
     driverId: ctx.driverId,
   });
+  const relayPositions = [
+    {
+      lat: pos.latitude,
+      lng: pos.longitude,
+      speed: pos.speed ?? null,
+      heading: pos.bearing ?? null,
+      accuracy: pos.accuracy ?? null,
+      recorded_at: new Date(pos.timestamp ?? Date.now()).toISOString(),
+    },
+  ];
   if (connection.mode === "cloud" && connection.baseUrl && relayCredential.token) {
-    await postDriverLocationRelay(fetchFn, connection.baseUrl, relayCredential.token, {
-      driverId: ctx.driverId,
-      tenantId: ctx.tenantId,
-      positions: [
-        {
-          lat: pos.latitude,
-          lng: pos.longitude,
-          speed: pos.speed ?? null,
-          heading: pos.bearing ?? null,
-          accuracy: pos.accuracy ?? null,
-          recorded_at: new Date(pos.timestamp ?? Date.now()).toISOString(),
-        },
-      ],
-    });
-    return "cloud";
+    try {
+      await postDriverLocationRelay(fetchFn, connection.baseUrl, relayCredential.token, {
+        driverId: ctx.driverId,
+        tenantId: ctx.tenantId,
+        positions: relayPositions,
+      });
+      return "cloud";
+    } catch (error) {
+      const authRejected =
+        error instanceof HttpError && (error.status === 401 || error.status === 403);
+      if (!authRejected || relayCredential.kind !== "signed") throw error;
+      // Credencial assinada revogada/rotacionada: limpa e tenta o legado
+      // (dual-accept) ou o direto com JWT — sem isto o aparelho
+      // reapresentaria o token morto até o exp e toda posição iria p/ fila.
+      ctx.onSignedRelayRejected?.();
+      if (ctx.relayToken && ctx.relayToken !== relayCredential.token) {
+        await postDriverLocationRelay(fetchFn, connection.baseUrl, ctx.relayToken, {
+          driverId: ctx.driverId,
+          tenantId: ctx.tenantId,
+          positions: relayPositions,
+        });
+        return "cloud";
+      }
+      // Sem legado: cai para o envio direto com JWT abaixo.
+    }
   }
   // Home Server direto (LAN ou endpoint público com JWT do entregador).
   if (connection.baseUrl && ctx.token) {
@@ -174,6 +200,7 @@ export interface TrackingSnapshot {
   driverId: string;
   tenantId: string;
   connection: ResolvedConnection;
+  onSignedRelayRejected?: () => void;
 }
 
 export interface TrackingDeps {
@@ -314,6 +341,7 @@ export class TrackingController {
         token: snap.token,
         relayToken: snap.relayToken,
         relayDriverToken: snap.relayDriverToken ?? null,
+        onSignedRelayRejected: snap.onSignedRelayRejected,
         driverId: snap.driverId,
         tenantId: snap.tenantId,
       }, pos);

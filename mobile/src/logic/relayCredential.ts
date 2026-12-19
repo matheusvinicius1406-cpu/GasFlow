@@ -25,6 +25,15 @@ export const RELAY_TOKEN_VERSION = "v1";
 export const RELAY_TOKEN_SCOPE = "driver.location";
 /** Margem antes do `exp` para não enviar token prestes a vencer. */
 export const RELAY_TOKEN_EXPIRY_SKEW_SECONDS = 60;
+/**
+ * Teto de sanidade do `exp`: o backend emite TTL de 24 h; token com
+ * expiração absurda (anos) não é credencial legítima deste protocolo e
+ * não pode ser preferido ao legado — se o TTL do backend mudar para
+ * além disto, este teto precisa mudar junto.
+ */
+export const RELAY_TOKEN_MAX_TTL_SECONDS = 30 * 24 * 60 * 60;
+/** HMAC-SHA256 = 32 bytes = 43 chars base64url (padding opcional). */
+const RELAY_SIGNATURE_SHAPE = /^[A-Za-z0-9_-]{43}=?$/;
 
 export interface RelayDriverTokenPayload {
   driver_id: string;
@@ -61,10 +70,12 @@ function base64UrlDecode(value: string): string | null {
 
 /** Lê o payload do token v1 (NÃO verifica assinatura — sem segredo aqui). */
 export function parseRelayDriverToken(token: string | null | undefined): RelayDriverTokenPayload | null {
-  if (!token || typeof token !== "string") return null;
+  if (!token || typeof token !== "string" || token.length > 1024) return null;
   const parts = token.split(".");
   if (parts.length !== 3 || parts[0] !== RELAY_TOKEN_VERSION) return null;
-  if (!parts[1] || !parts[2]) return null;
+  // Assinatura com forma errada = relay vai recusar (401): não preferir
+  // este token ao legado/direto e perder a posição no caminho.
+  if (!parts[1] || !RELAY_SIGNATURE_SHAPE.test(parts[2])) return null;
   const json = base64UrlDecode(parts[1]);
   if (!json) return null;
   try {
@@ -113,7 +124,8 @@ export function chooseRelayCredential(args: {
     payload &&
     args.signedToken &&
     payload.driver_id === args.driverId &&
-    payload.exp > now + RELAY_TOKEN_EXPIRY_SKEW_SECONDS
+    payload.exp > now + RELAY_TOKEN_EXPIRY_SKEW_SECONDS &&
+    payload.exp <= now + RELAY_TOKEN_MAX_TTL_SECONDS
   ) {
     return { kind: "signed", token: args.signedToken };
   }

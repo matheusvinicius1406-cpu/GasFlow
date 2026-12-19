@@ -179,3 +179,91 @@ test("storage em memória e keychain (serviço próprio)", async () => {
     assert.equal(opts.service, "gasflow.driver.relay");
   }
 });
+
+// ── Revisão adversarial (Fase 4) ─────────────────────────────
+
+test("assinatura com forma errada ou exp absurdo não vence o legado", () => {
+  const garbageSig = mintReference("driver-123", VECTOR_NOW + 3600).replace(/\.[^.]+$/, ".AAAA");
+  assert.equal(parseRelayDriverToken(garbageSig), null);
+  assert.deepEqual(
+    chooseRelayCredential({
+      signedToken: garbageSig,
+      legacyToken: "legado",
+      driverId: "driver-123",
+      nowSeconds: VECTOR_NOW,
+    }),
+    { kind: "legacy", token: "legado" },
+  );
+  const absurdExp = mintReference("driver-123", 9_999_999_999);
+  assert.equal(
+    chooseRelayCredential({
+      signedToken: absurdExp,
+      legacyToken: "legado",
+      driverId: "driver-123",
+      nowSeconds: VECTOR_NOW,
+    }).kind,
+    "legacy",
+  );
+});
+
+test("sendPosition: relay recusa credencial assinada (401) → legado na mesma tentativa", async () => {
+  const seenTokens: string[] = [];
+  let rejected = 0;
+  const fetchFn = (async (_url: string, init: RequestInit) => {
+    const token = (init.headers as Record<string, string>)["X-Relay-Token"];
+    seenTokens.push(token);
+    if (token.startsWith("v1.")) {
+      return { ok: false, status: 401, json: async () => ({ error: "invalid relay token" }) };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  }) as unknown as typeof fetch;
+  const via = await sendPosition(
+    fetchFn,
+    {
+      connection: { mode: "cloud", baseUrl: "https://relay.example.test" },
+      token: "jwt",
+      relayToken: "legado",
+      relayDriverToken: mintReference("driver-123", Math.floor(Date.now() / 1000) + 3600),
+      driverId: "driver-123",
+      tenantId: "default",
+      onSignedRelayRejected: () => {
+        rejected += 1;
+      },
+    },
+    { latitude: -1.4, longitude: -48.5, timestamp: Date.now() },
+  );
+  assert.equal(via, "cloud");
+  assert.equal(rejected, 1);
+  assert.equal(seenTokens.length, 2);
+  assert.match(seenTokens[0], /^v1\./);
+  assert.equal(seenTokens[1], "legado");
+});
+
+test("sendPosition: 401 sem legado cai para direto com JWT; 5xx não mascara", async () => {
+  const headersSeen: Record<string, string>[] = [];
+  const fetch401 = (async (_url: string, init: RequestInit) => {
+    const headers = init.headers as Record<string, string>;
+    headersSeen.push(headers);
+    if (headers["X-Relay-Token"]) {
+      return { ok: false, status: 403, json: async () => ({}) };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  }) as unknown as typeof fetch;
+  const ctx = {
+    connection: { mode: "cloud" as const, baseUrl: "https://relay.example.test" },
+    token: "jwt",
+    relayToken: "",
+    relayDriverToken: mintReference("driver-123", Math.floor(Date.now() / 1000) + 3600),
+    driverId: "driver-123",
+    tenantId: "default",
+  };
+  assert.equal(await sendPosition(fetch401, ctx, { latitude: 0, longitude: 0 }), "cloud");
+  assert.equal(headersSeen[1].Authorization, "Bearer jwt");
+
+  const fetch500 = (async () => ({
+    ok: false,
+    status: 500,
+    json: async () => ({}),
+  })) as unknown as typeof fetch;
+  await assert.rejects(() => sendPosition(fetch500, ctx, { latitude: 0, longitude: 0 }));
+});

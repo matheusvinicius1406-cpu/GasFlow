@@ -150,12 +150,25 @@ export function toCoordinatePair(
   return { latitude: lat, longitude: lng };
 }
 
+/** Erro HTTP com status preservado (mensagem idêntica à histórica). */
+export class HttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "HttpError";
+    this.status = status;
+  }
+}
+
 async function requestJson<T>(fetchFn: typeof fetch, url: string, init: RequestInit): Promise<T> {
   const res = await fetchFn(url, init);
   if (!res.ok) {
     const detail = await res.json().catch(() => ({}));
     if (passwordChangeRequired(res, detail)) throw new PasswordChangeRequiredError();
-    throw new Error((detail as { error?: string; detail?: string }).error ?? `HTTP ${res.status}`);
+    throw new HttpError(
+      res.status,
+      (detail as { error?: string; detail?: string }).error ?? `HTTP ${res.status}`,
+    );
   }
   return (await res.json()) as T;
 }
