@@ -29,3 +29,68 @@ export const SESSION_REFRESHED_EVENT = 'gasflow:session-refreshed'
  * levanta o gate — sem isso um reset em pleno uso viraria um 403 mudo.
  */
 export const PASSWORD_CHANGE_REQUIRED_EVENT = 'gasflow:password-change-required'
+
+/**
+ * Modo cookie (Onda 1, frente C) — access só em memória, refresh em cookie
+ * httpOnly do backend. DESLIGADO por padrão (`VITE_SESSION_COOKIE_MODE=1`
+ * liga no build) porque exige o contrato de backend abaixo; com a flag
+ * desligada o comportamento é exatamente o de hoje (localStorage), então
+ * este patch pode entrar antes do backend sem quebrar a sessão de ninguém.
+ *
+ * Contrato exigido do backend para ligar a flag (frente B):
+ * 1. `POST /auth/login` e `POST /auth/refresh` emitem
+ *    `Set-Cookie: gasflow_refresh=<opaco>; HttpOnly; Secure;
+ *    SameSite=Lax; Path=/api/auth; Max-Age=<ttl do refresh>`
+ *    (Path no caminho VISÍVEL ao navegador: a API é chamada como
+ *    `/api/auth/*`; se o deploy mudar o prefixo, o Path muda junto).
+ *    Rotação + detecção de reuso atuais preservadas no servidor.
+ * 2. `POST /auth/refresh` aceita corpo VAZIO e lê o refresh do cookie
+ *    (durante a transição, também aceita `{refresh_token}` legado uma vez
+ *    e responde já com o cookie — é o que migra sessões existentes sem
+ *    deslogar todo mundo; o frontend apaga as chaves legadas em seguida).
+ * 3. Resposta de login/refresh não precisa mais trazer `refresh_token`
+ *    no corpo (se trouxer, o frontend em modo cookie descarta).
+ * 4. `POST /auth/logout` revoga e limpa o cookie (`Max-Age=0`, mesmo Path).
+ * 5. CSRF: refresh/logout são os únicos endpoints autenticados por cookie;
+ *    SameSite=Lax + checagem de Origin/Referer no backend (ou double-submit)
+ *    — o restante da API continua Bearer, imune a CSRF clássico.
+ * 6. Se o painel for cross-origin (Vercel -> API em outro domínio):
+ *    CORS com `Access-Control-Allow-Credentials: true` e origem exata
+ *    (nunca `*`), cookie `SameSite=None; Secure`. Same-origin dispensa.
+ *
+ * Dependências fora do backend antes de ligar:
+ * - realtime (`lib/realtime.ts` recebe token por query) precisa ler o
+ *   access da memória/contexto, não do localStorage;
+ * - desktop/Electron: o gate IPC já recebe o token via
+ *   `reportSessionToken`, mas qualquer leitura direta de `gasflow_token`
+ *   do localStorage no main/preload precisa sair.
+ */
+export function resolveSessionCookieMode(value: unknown): boolean {
+  return value === '1' || value === 'true'
+}
+
+export const SESSION_COOKIE_MODE: boolean = resolveSessionCookieMode(
+  import.meta.env?.VITE_SESSION_COOKIE_MODE,
+)
+
+/** Access token em memória (nunca persistido em modo cookie). */
+let accessTokenInMemory: string | null = null
+
+export function getAccessToken(): string | null {
+  return accessTokenInMemory
+}
+
+export function setAccessToken(token: string | null): void {
+  accessTokenInMemory = token
+}
+
+/** Apaga memória + chaves legadas. Seguro chamar em qualquer modo. */
+export function clearSessionTokens(): void {
+  accessTokenInMemory = null
+  try {
+    localStorage.removeItem(ACCESS_TOKEN_KEY)
+    localStorage.removeItem(REFRESH_TOKEN_KEY)
+  } catch {
+    // Ambiente sem localStorage (teste/SSR) — memória já foi limpa.
+  }
+}

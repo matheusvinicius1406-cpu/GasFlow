@@ -1,13 +1,17 @@
-import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react'
+import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from 'react'
 import { Navigate } from 'react-router-dom'
-import { api } from '@/lib/api/client'
+import { api, restoreSessionFromCookie } from '@/lib/api/client'
 // Chaves de sessão vêm de `lib/api/session`: o client é mockado inteiro em
 // testes, e constantes usadas por este provider não devem depender do mock.
 import {
   ACCESS_TOKEN_KEY,
   PASSWORD_CHANGE_REQUIRED_EVENT,
   REFRESH_TOKEN_KEY,
+  SESSION_COOKIE_MODE,
   SESSION_REFRESHED_EVENT,
+  clearSessionTokens,
+  getAccessToken,
+  setAccessToken,
 } from '@/lib/api/session'
 import type { User } from '@/types'
 import { PermissionDenied } from '@/components/ui/PermissionDenied'
@@ -49,10 +53,23 @@ const AuthContext = createContext<AuthContextType | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
-  const [token, setToken] = useState<string | null>(localStorage.getItem(ACCESS_TOKEN_KEY))
+  // Modo cookie: access nasce só na memória (restaurado via cookie no boot).
+  // Legado: como antes, do localStorage.
+  const [token, setToken] = useState<string | null>(
+    SESSION_COOKIE_MODE ? getAccessToken() : localStorage.getItem(ACCESS_TOKEN_KEY),
+  )
   const [permissions, setPermissions] = useState<string[]>([])
   const [mustChangePassword, setMustChangePassword] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
+  // Restore de cookie acontece UMA vez por montagem do provider. Sem isso:
+  // restore ok -> setToken -> fetchMe falha -> setToken(null) -> restore de
+  // novo -> loop refresh + /auth/me. A promise fica no ref (StrictMode
+  // remonta o efeito e reaproveita a mesma chamada) e `consumed` marca que
+  // o resultado já foi aplicado; depois disso, token null = sem sessão.
+  const cookieRestoreRef = useRef<{
+    promise: Promise<string | null>
+    consumed: boolean
+  } | null>(null)
 
   const fetchMe = useCallback(async () => {
     try {
@@ -66,13 +83,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       })
       setPermissions(Array.isArray(data.permissions) ? data.permissions : [])
       setMustChangePassword(Boolean(data.must_change_password))
-      // Sessão restaurada do localStorage → repassa o token ao gate IPC.
-      const stored = localStorage.getItem(ACCESS_TOKEN_KEY)
+      // Sessão restaurada → repassa o token ao gate IPC.
+      const stored = SESSION_COOKIE_MODE
+        ? getAccessToken()
+        : localStorage.getItem(ACCESS_TOKEN_KEY)
       if (stored) void electronSessionBridge()?.reportSessionToken?.(stored)
     } catch {
       // Access e refresh inválidos — a sessão morreu de vez.
-      localStorage.removeItem(ACCESS_TOKEN_KEY)
-      localStorage.removeItem(REFRESH_TOKEN_KEY)
+      clearSessionTokens()
       setToken(null)
       setUser(null)
       setPermissions([])
@@ -83,6 +101,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (token) {
       fetchMe().finally(() => setIsLoading(false))
+    } else if (SESSION_COOKIE_MODE) {
+      // Sem access em memória (reload): tenta o cookie httpOnly uma vez.
+      // Falha = sem sessão, cai no login normalmente.
+      if (!cookieRestoreRef.current) {
+        cookieRestoreRef.current = {
+          promise: restoreSessionFromCookie().catch(() => null),
+          consumed: false,
+        }
+      }
+      const restore = cookieRestoreRef.current
+      if (restore.consumed) {
+        // Restore já aplicado e a sessão caiu depois (fetchMe falhou ou
+        // logout): não tentar de novo, senão vira loop refresh+/auth/me.
+        setIsLoading(false)
+        return
+      }
+      let cancelled = false
+      restore.promise.then((access) => {
+        if (cancelled) return
+        restore.consumed = true
+        if (access) setToken(access)
+        else setIsLoading(false)
+      })
+      return () => {
+        cancelled = true
+      }
     } else {
       setIsLoading(false)
     }
@@ -107,8 +151,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // antigo — a leitura de rotas e o bridge de realtime esperam um token
     // válido em `gasflow_token` dos dois jeitos.
     const access = data.access_token || data.token
-    localStorage.setItem(ACCESS_TOKEN_KEY, access)
-    if (data.refresh_token) localStorage.setItem(REFRESH_TOKEN_KEY, data.refresh_token)
+    setAccessToken(access)
+    if (SESSION_COOKIE_MODE) {
+      // Refresh fica no cookie httpOnly; qualquer refresh_token no corpo
+      // é descartado e chaves legadas são apagadas.
+      localStorage.removeItem(ACCESS_TOKEN_KEY)
+      localStorage.removeItem(REFRESH_TOKEN_KEY)
+    } else {
+      localStorage.setItem(ACCESS_TOKEN_KEY, access)
+      if (data.refresh_token) localStorage.setItem(REFRESH_TOKEN_KEY, data.refresh_token)
+    }
     setToken(access)
     setUser({
       id: data.user?.id || '',
@@ -134,7 +186,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onRefreshed = (event: Event) => {
       const detail = (event as CustomEvent<string>).detail
-      const current = detail || localStorage.getItem(ACCESS_TOKEN_KEY)
+      const current =
+        detail ||
+        (SESSION_COOKIE_MODE ? getAccessToken() : localStorage.getItem(ACCESS_TOKEN_KEY))
+      if (current) setToken(current)
       if (current) void electronSessionBridge()?.reportSessionToken?.(current)
     }
     window.addEventListener(SESSION_REFRESHED_EVENT, onRefreshed)
@@ -157,8 +212,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     // B5: sai dos dois. Deixar o refresh para trás permitiria reabrir a sessão
     // depois do logout (a rotação aceitaria o refresh até ele expirar).
-    localStorage.removeItem(ACCESS_TOKEN_KEY)
-    localStorage.removeItem(REFRESH_TOKEN_KEY)
+    clearSessionTokens()
     setToken(null)
     setUser(null)
     setPermissions([])

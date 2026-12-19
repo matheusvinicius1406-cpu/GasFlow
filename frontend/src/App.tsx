@@ -1,40 +1,160 @@
-import { Routes, Route, Navigate } from 'react-router-dom'
+import { Component, Suspense, lazy, type ComponentType, type ReactElement, type ReactNode } from 'react'
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { DashboardLayout } from '@/components/layout/DashboardLayout'
 import { UpdateScreen } from '@/components/UpdateScreen'
 import { UpdateNotifier } from '@/components/UpdateNotifier'
-import { ProtectedRoute } from '@/features/auth'
-import { DashboardPage } from '@/features/dashboard'
-import { OrdersPage, OrderDetailPage, OrderFormPage } from '@/features/orders'
-import { CustomersPage, CustomerDetailPage, CustomerFormPage } from '@/features/customers'
-import {
-  ContactsCrmPage,
-  ContactsOrganizerPage,
-  ContactsRenamerPage,
-  ListsPage,
-  WhatsAppCustomersPage,
-  CampaignWizardPage,
-  CampaignResultsPage,
-  CampaignHistoryPage,
-  AutomationsPage,
-  WhatsAppAccountsPage,
-  WhatsAppModulePage,
-} from '@/features/whatsapp'
-import { DeliveriesPage } from '@/features/deliveries'
-import { DispatchPage } from '@/features/dispatch'
-import { DriversPage, DriverFormPage } from '@/features/drivers'
-import { ProductsPage, ProductDetailPage, ProductFormPage } from '@/features/products'
-import { InventoryPage, InventoryDetailPage } from '@/features/inventory'
-import { CentralFinanceiraPage } from '@/features/finance'
-import { SettingsPage, AISettingsPage, IntegrationsPage } from '@/features/settings'
-import { WorkflowsPage } from '@/features/automation'
-import { CouponsPage } from '@/features/promotions'
-import { PurchaseNotesPage } from '@/features/purchase'
-import { SegmentsPage, ReorderPage } from '@/features/segments'
-import { LoginPage, PermissionRoute } from '@/features/auth'
-import { InviteSignupPage } from '@/features/public-signup'
-import { DriverLoginPage, DriverHomePage } from '@/features/driver'
-import { UsersPage, AuditPage, BackupPage } from '@/features/admin'
-import { PublicTracking } from '@/features/tracking'
+import { LoginPage } from '@/features/auth/LoginPage'
+import { PermissionRoute, ProtectedRoute } from '@/features/auth/AuthProvider'
+
+/**
+ * Code-splitting por rota (Onda 1, frente C).
+ *
+ * Antes: ~40 páginas importadas estaticamente aqui (barrels de feature),
+ * então o chunk inicial do painel carregava WhatsApp inteiro (11 páginas),
+ * Central Financeira (+ Recharts), Dispatch, Driver (+ mapas), Admin etc.
+ * mesmo para quem só abre o login/dashboard.
+ *
+ * Agora: cada página de rota é `React.lazy` com import DIRETO do arquivo
+ * (não do barrel `index.ts`, que puxaria as páginas irmãs). O Vite/Rollup
+ * emite um chunk por página; dependências pesadas usadas só numa rota
+ * (ex.: Recharts na Central Financeira) saem do chunk inicial.
+ * Eager de propósito: LoginPage (primeira tela), guards, DashboardLayout
+ * e os componentes de auto-update do Electron.
+ *
+ * Sem biblioteca nova: só `React.lazy`/`Suspense` + dynamic import do Vite.
+ * O fallback usa o mesmo spinner dos guards; o Suspense fica DENTRO do
+ * elemento da rota, então o DashboardLayout (sidebar/header) não some
+ * durante o carregamento do chunk — sem regressão visual de layout.
+ */
+function lazyPage<K extends string>(
+  loader: () => Promise<Record<K, ComponentType>>,
+  name: K,
+) {
+  return lazy(async () => ({ default: (await loader())[name] }))
+}
+
+const routeFallback = (
+  <div className="flex min-h-[60vh] items-center justify-center">
+    <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+  </div>
+)
+
+const CHUNK_RELOAD_KEY = 'gf-chunk-reload'
+
+/**
+ * Error boundary por rota: chunk velho após deploy novo (o HTML em cache
+ * pede um chunk que não existe mais) não pode virar tela branca.
+ * Primeiro erro na sessão: reload único automático (busca HTML/chunks
+ * novos). Se já houve esse reload, mostra botão manual em vez de entrar
+ * em loop de reload — a flag em sessionStorage é o anti-loop.
+ */
+class RouteErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean }
+> {
+  state = { hasError: false }
+
+  static getDerivedStateFromError() {
+    return { hasError: true }
+  }
+
+  componentDidCatch() {
+    try {
+      if (!sessionStorage.getItem(CHUNK_RELOAD_KEY)) {
+        sessionStorage.setItem(CHUNK_RELOAD_KEY, '1')
+        window.location.reload()
+      }
+    } catch {
+      // sessionStorage indisponível: sem reload automático, fica o botão.
+    }
+  }
+
+  private handleReload = () => {
+    try {
+      sessionStorage.removeItem(CHUNK_RELOAD_KEY)
+    } catch {
+      // idem: recarregar manualmente continua possível.
+    }
+    window.location.reload()
+  }
+
+  render() {
+    if (!this.state.hasError) return this.props.children
+    return (
+      <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4">
+        <p className="text-sm text-muted-foreground">
+          Não foi possível carregar esta página.
+        </p>
+        <button
+          type="button"
+          onClick={this.handleReload}
+          className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+        >
+          Recarregar
+        </button>
+      </div>
+    )
+  }
+}
+
+function RouteShell({ Page }: { Page: ComponentType }): ReactElement {
+  // key por pathname: sem isso o estado de erro de uma rota vazaria para a
+  // próxima ao navegar pela sidebar (mesma posição na árvore).
+  const { pathname } = useLocation()
+  return (
+    <RouteErrorBoundary key={pathname}>
+      <Suspense fallback={routeFallback}>{<Page />}</Suspense>
+    </RouteErrorBoundary>
+  )
+}
+
+function route(Page: ComponentType): ReactElement {
+  return <RouteShell Page={Page} />
+}
+
+const DashboardPage = lazyPage(() => import('@/features/dashboard/DashboardPage'), 'DashboardPage')
+const OrdersPage = lazyPage(() => import('@/features/orders/OrdersPage'), 'OrdersPage')
+const OrderDetailPage = lazyPage(() => import('@/features/orders/OrderDetailPage'), 'OrderDetailPage')
+const OrderFormPage = lazyPage(() => import('@/features/orders/OrderFormPage'), 'OrderFormPage')
+const CustomersPage = lazyPage(() => import('@/features/customers/CustomersPage'), 'CustomersPage')
+const CustomerDetailPage = lazyPage(() => import('@/features/customers/CustomerDetailPage'), 'CustomerDetailPage')
+const CustomerFormPage = lazyPage(() => import('@/features/customers/CustomerFormPage'), 'CustomerFormPage')
+const ContactsCrmPage = lazyPage(() => import('@/features/whatsapp/ContactsCrmPage'), 'ContactsCrmPage')
+const ContactsOrganizerPage = lazyPage(() => import('@/features/whatsapp/ContactsOrganizerPage'), 'ContactsOrganizerPage')
+const ContactsRenamerPage = lazyPage(() => import('@/features/whatsapp/ContactsRenamerPage'), 'ContactsRenamerPage')
+const ListsPage = lazyPage(() => import('@/features/whatsapp/ListsPage'), 'ListsPage')
+const WhatsAppCustomersPage = lazyPage(() => import('@/features/whatsapp/WhatsAppCustomersPage'), 'WhatsAppCustomersPage')
+const CampaignWizardPage = lazyPage(() => import('@/features/whatsapp/CampaignWizardPage'), 'CampaignWizardPage')
+const CampaignResultsPage = lazyPage(() => import('@/features/whatsapp/CampaignResultsPage'), 'CampaignResultsPage')
+const CampaignHistoryPage = lazyPage(() => import('@/features/whatsapp/CampaignHistoryPage'), 'CampaignHistoryPage')
+const AutomationsPage = lazyPage(() => import('@/features/whatsapp/AutomationsPage'), 'AutomationsPage')
+const WhatsAppAccountsPage = lazyPage(() => import('@/features/whatsapp/WhatsAppPage'), 'WhatsAppAccountsPage')
+const WhatsAppModulePage = lazyPage(() => import('@/features/whatsapp/WhatsAppPage'), 'WhatsAppModulePage')
+const DeliveriesPage = lazyPage(() => import('@/features/deliveries/DeliveriesPage'), 'DeliveriesPage')
+const DispatchPage = lazyPage(() => import('@/features/dispatch/DispatchPage'), 'DispatchPage')
+const DriversPage = lazyPage(() => import('@/features/drivers/DriversPage'), 'DriversPage')
+const DriverFormPage = lazyPage(() => import('@/features/drivers/DriverFormPage'), 'DriverFormPage')
+const ProductsPage = lazyPage(() => import('@/features/products/ProductsPage'), 'ProductsPage')
+const ProductDetailPage = lazyPage(() => import('@/features/products/ProductDetailPage'), 'ProductDetailPage')
+const ProductFormPage = lazyPage(() => import('@/features/products/ProductFormPage'), 'ProductFormPage')
+const InventoryPage = lazyPage(() => import('@/features/inventory/InventoryPage'), 'InventoryPage')
+const InventoryDetailPage = lazyPage(() => import('@/features/inventory/InventoryDetailPage'), 'InventoryDetailPage')
+const CentralFinanceiraPage = lazyPage(() => import('@/features/finance/CentralFinanceiraPage'), 'CentralFinanceiraPage')
+const SettingsPage = lazyPage(() => import('@/features/settings/SettingsPage'), 'SettingsPage')
+const AISettingsPage = lazyPage(() => import('@/features/settings/AISettings'), 'AISettingsPage')
+const IntegrationsPage = lazyPage(() => import('@/features/settings/IntegrationsPage'), 'IntegrationsPage')
+const WorkflowsPage = lazyPage(() => import('@/features/automation/WorkflowsPage'), 'WorkflowsPage')
+const CouponsPage = lazyPage(() => import('@/features/promotions/CouponsPage'), 'CouponsPage')
+const PurchaseNotesPage = lazyPage(() => import('@/features/purchase/PurchaseNotesPage'), 'PurchaseNotesPage')
+const SegmentsPage = lazyPage(() => import('@/features/segments/SegmentsPage'), 'SegmentsPage')
+const ReorderPage = lazyPage(() => import('@/features/segments/ReorderPage'), 'ReorderPage')
+const InviteSignupPage = lazyPage(() => import('@/features/public-signup/InviteSignupPage'), 'InviteSignupPage')
+const DriverLoginPage = lazyPage(() => import('@/features/driver/DriverLoginPage'), 'DriverLoginPage')
+const DriverHomePage = lazyPage(() => import('@/features/driver/DriverHomePage'), 'DriverHomePage')
+const UsersPage = lazyPage(() => import('@/features/admin/UsersPage'), 'UsersPage')
+const AuditPage = lazyPage(() => import('@/features/admin/AuditPage'), 'AuditPage')
+const BackupPage = lazyPage(() => import('@/features/admin/BackupPage'), 'BackupPage')
+const PublicTracking = lazyPage(() => import('@/features/tracking/PublicTracking'), 'PublicTracking')
 
 export function App() {
   return (
@@ -42,11 +162,11 @@ export function App() {
       <Routes>
       <Route path="/login" element={<LoginPage />} />
       {/* F10.2: página pública de auto-cadastro por convite (hospedada na Vercel; token GF-INV- via query) */}
-      <Route path="/cadastro" element={<InviteSignupPage />} />
-      <Route path="/driver/login" element={<DriverLoginPage />} />
-      <Route path="/driver" element={<DriverHomePage />} />
+      <Route path="/cadastro" element={route(InviteSignupPage)} />
+      <Route path="/driver/login" element={route(DriverLoginPage)} />
+      <Route path="/driver" element={route(DriverHomePage)} />
       {/* Fase 7.2: link público de rastreio — sem login e sem menu */}
-      <Route path="/track/:token" element={<PublicTracking />} />
+      <Route path="/track/:token" element={route(PublicTracking)} />
       <Route
         path="/"
         element={
@@ -55,89 +175,89 @@ export function App() {
           </ProtectedRoute>
         }
       >
-        <Route index element={<DashboardPage />} />
+        <Route index element={route(DashboardPage)} />
 
         {/* Orders */}
-        <Route path="orders" element={<OrdersPage />} />
-        <Route path="orders/new" element={<OrderFormPage />} />
-        <Route path="orders/:codigo" element={<OrderDetailPage />} />
+        <Route path="orders" element={route(OrdersPage)} />
+        <Route path="orders/new" element={route(OrderFormPage)} />
+        <Route path="orders/:codigo" element={route(OrderDetailPage)} />
 
         {/* Customers */}
-        <Route path="customers" element={<CustomersPage />} />
-        <Route path="customers/new" element={<CustomerFormPage />} />
-        <Route path="customers/:codigo" element={<CustomerDetailPage />} />
-        <Route path="customers/:codigo/edit" element={<CustomerFormPage />} />
+        <Route path="customers" element={route(CustomersPage)} />
+        <Route path="customers/new" element={route(CustomerFormPage)} />
+        <Route path="customers/:codigo" element={route(CustomerDetailPage)} />
+        <Route path="customers/:codigo/edit" element={route(CustomerFormPage)} />
 
         {/* Products */}
-        <Route path="products" element={<ProductsPage />} />
-        <Route path="products/new" element={<ProductFormPage />} />
-        <Route path="products/:codigo" element={<ProductDetailPage />} />
-        <Route path="products/:codigo/edit" element={<ProductFormPage />} />
+        <Route path="products" element={route(ProductsPage)} />
+        <Route path="products/new" element={route(ProductFormPage)} />
+        <Route path="products/:codigo" element={route(ProductDetailPage)} />
+        <Route path="products/:codigo/edit" element={route(ProductFormPage)} />
 
         {/* WhatsApp — módulo único (reorg F2): conversas na home, contatos/campanhas/automações como sub-rotas.
             WhatsApp Web vira seção de Contas & Conexão (reorg F3), sem rota própria. */}
-        <Route path="whatsapp" element={<WhatsAppModulePage />} />
-        <Route path="whatsapp/contacts" element={<ContactsCrmPage />} />
-        <Route path="whatsapp/contacts/organizer" element={<ContactsOrganizerPage />} />
+        <Route path="whatsapp" element={route(WhatsAppModulePage)} />
+        <Route path="whatsapp/contacts" element={route(ContactsCrmPage)} />
+        <Route path="whatsapp/contacts/organizer" element={route(ContactsOrganizerPage)} />
         {/* Renomeador .vcf (Fase 2 §9): prévia paginada + job + triagem + export. */}
-        <Route path="whatsapp/contacts/renomeador" element={<ContactsRenamerPage />} />
+        <Route path="whatsapp/contacts/renomeador" element={route(ContactsRenamerPage)} />
         {/* Listas de disparo: membros (contatos), sync CRM e seed de teste.
             Não confundir com os segmentos comerciais em /segments (features/segments). */}
-        <Route path="whatsapp/lists" element={<ListsPage />} />
+        <Route path="whatsapp/lists" element={route(ListsPage)} />
         {/* Base WhatsApp: status de marketing, opt-in/out e promote para contato. */}
-        <Route path="whatsapp/customers" element={<WhatsAppCustomersPage />} />
-        <Route path="whatsapp/campaigns" element={<CampaignHistoryPage />} />
-        <Route path="whatsapp/campaigns/new" element={<CampaignWizardPage />} />
-        <Route path="whatsapp/campaigns/:id" element={<CampaignResultsPage />} />
-        <Route path="whatsapp/automations" element={<AutomationsPage />} />
+        <Route path="whatsapp/customers" element={route(WhatsAppCustomersPage)} />
+        <Route path="whatsapp/campaigns" element={route(CampaignHistoryPage)} />
+        <Route path="whatsapp/campaigns/new" element={route(CampaignWizardPage)} />
+        <Route path="whatsapp/campaigns/:id" element={route(CampaignResultsPage)} />
+        <Route path="whatsapp/automations" element={route(AutomationsPage)} />
         <Route
           path="whatsapp/accounts"
           element={
             <PermissionRoute permissions={['whatsapp.read']}>
-              <WhatsAppAccountsPage />
+              {route(WhatsAppAccountsPage)}
             </PermissionRoute>
           }
         />
-        <Route path="dispatch" element={<DispatchPage />} />
-        <Route path="deliveries" element={<DeliveriesPage />} />
-        <Route path="drivers" element={<DriversPage />} />
-        <Route path="drivers/new" element={<DriverFormPage />} />
-        <Route path="drivers/:codigo/edit" element={<DriverFormPage />} />
-        <Route path="inventory" element={<InventoryPage />} />
-        <Route path="inventory/:productCodigo" element={<InventoryDetailPage />} />
+        <Route path="dispatch" element={route(DispatchPage)} />
+        <Route path="deliveries" element={route(DeliveriesPage)} />
+        <Route path="drivers" element={route(DriversPage)} />
+        <Route path="drivers/new" element={route(DriverFormPage)} />
+        <Route path="drivers/:codigo/edit" element={route(DriverFormPage)} />
+        <Route path="inventory" element={route(InventoryPage)} />
+        <Route path="inventory/:productCodigo" element={route(InventoryDetailPage)} />
         {/* Central Financeira — rota final /finance (P11), com guard finance.read. */}
         <Route
           path="finance"
           element={
             <PermissionRoute permissions={['finance.read']}>
-              <CentralFinanceiraPage />
+              {route(CentralFinanceiraPage)}
             </PermissionRoute>
           }
         />
         {/* URLs antigas viram redirect: relatórios e mapa de calor agora vivem na Central. */}
         <Route path="reports" element={<Navigate to="/finance" replace />} />
         <Route path="reports/heatmap" element={<Navigate to="/finance?secao=mapa-de-calor" replace />} />
-        <Route path="segments" element={<SegmentsPage />} />
-        <Route path="reorder" element={<ReorderPage />} />
-        <Route path="promotions" element={<CouponsPage />} />
+        <Route path="segments" element={route(SegmentsPage)} />
+        <Route path="reorder" element={route(ReorderPage)} />
+        <Route path="promotions" element={route(CouponsPage)} />
 
         {/* Notas de compra (Item 2) — guard por permissão efetiva do backend */}
         <Route
           path="purchase-notes"
           element={
             <PermissionRoute permissions={['purchase.read']}>
-              <PurchaseNotesPage />
+              {route(PurchaseNotesPage)}
             </PermissionRoute>
           }
         />
-        <Route path="settings" element={<SettingsPage />} />
+        <Route path="settings" element={route(SettingsPage)} />
 
         {/* Integrações (revendas) — guard integration.read do backend */}
         <Route
           path="settings/integrations"
           element={
             <PermissionRoute permissions={['integration.read']}>
-              <IntegrationsPage />
+              {route(IntegrationsPage)}
             </PermissionRoute>
           }
         />
@@ -148,14 +268,14 @@ export function App() {
           (`/whatsapp/automations`, item do menu do WhatsApp). Sem guard porque
           o backend também não exige permissão nesses endpoints.
         */}
-        <Route path="automation" element={<WorkflowsPage />} />
+        <Route path="automation" element={route(WorkflowsPage)} />
 
         {/* Inteligência — config da IA (Item 3) — guard ai.configure */}
         <Route
           path="settings/ai"
           element={
             <PermissionRoute permissions={['ai.configure']}>
-              <AISettingsPage />
+              {route(AISettingsPage)}
             </PermissionRoute>
           }
         />
@@ -165,7 +285,7 @@ export function App() {
           path="admin/users"
           element={
             <PermissionRoute permissions={['user.read']}>
-              <UsersPage />
+              {route(UsersPage)}
             </PermissionRoute>
           }
         />
@@ -173,7 +293,7 @@ export function App() {
           path="admin/audit"
           element={
             <PermissionRoute permissions={['audit.view']}>
-              <AuditPage />
+              {route(AuditPage)}
             </PermissionRoute>
           }
         />
@@ -182,7 +302,7 @@ export function App() {
           path="admin/backup"
           element={
             <PermissionRoute permissions={['admin.*']}>
-              <BackupPage />
+              {route(BackupPage)}
             </PermissionRoute>
           }
         />

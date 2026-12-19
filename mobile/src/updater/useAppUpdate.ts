@@ -177,6 +177,17 @@ export function useAppUpdate(): UseAppUpdate {
     const manifest = state.manifest;
     if (!manifest) return;
 
+    // Anti-downgrade também na hora de baixar (o manifesto em estado pode
+    // ter ficado velho entre a checagem e o toque): igual/menor nunca baixa.
+    if (manifest.version_code <= APP_VERSION.versionCode) {
+      setState((prev) => ({
+        ...prev,
+        phase: "error",
+        error: "Esta versão não é mais nova que a instalada.",
+      }));
+      return;
+    }
+
     if (!isApkUpdaterAvailable()) {
       setState((prev) => ({
         ...prev,
@@ -216,8 +227,10 @@ export function useAppUpdate(): UseAppUpdate {
 
       const inspection = await verifyApkFile(path);
       const installedSigner = await getInstalledSignerSha256();
-      const verification = verifyDownloadedApk(manifest, inspection, installedSigner);
+      const verification = verifyDownloadedApk(manifest, inspection, installedSigner, APP_VERSION.versionCode);
       if (!verification.ok) {
+        // Arquivo reprovado nunca é retomado pelo resumeInstall.
+        lastPathRef.current = null;
         setState((prev) => ({
           ...prev,
           phase: "error",
@@ -283,7 +296,8 @@ export function useAppUpdate(): UseAppUpdate {
 
   const resumeInstall = useCallback(async () => {
     const path = lastPathRef.current;
-    if (!path) {
+    const manifest = state.manifest;
+    if (!path || !manifest) {
       await start();
       return;
     }
@@ -293,6 +307,29 @@ export function useAppUpdate(): UseAppUpdate {
       return;
     }
     try {
+      // Reverifica DEPOIS do desvio para as configurações do Android: entre
+      // a verificação original e agora o arquivo pode ter sido truncado,
+      // substituído ou corrompido. Hash/tamanho/assinatura/downgrade de
+      // novo — instalar direto do lastPath era o furo.
+      const inspection = await verifyApkFile(path);
+      const installedSigner = await getInstalledSignerSha256();
+      const verification = verifyDownloadedApk(
+        manifest,
+        inspection,
+        installedSigner,
+        APP_VERSION.versionCode,
+      );
+      if (!verification.ok) {
+        lastPathRef.current = null;
+        if (mounted.current) {
+          setState((prev) => ({
+            ...prev,
+            phase: "error",
+            error: describeApkError(verification.errors[0]),
+          }));
+        }
+        return;
+      }
       const outcome = await installApk(path);
       if (mounted.current) {
         setState((prev) => ({
@@ -304,7 +341,7 @@ export function useAppUpdate(): UseAppUpdate {
       const message = error instanceof Error ? error.message : "Falha ao instalar.";
       if (mounted.current) setState((prev) => ({ ...prev, phase: "error", error: message }));
     }
-  }, [start]);
+  }, [start, state.manifest]);
 
   return { state, start, cancel, retry, dismiss, openSettings, resumeInstall };
 }
