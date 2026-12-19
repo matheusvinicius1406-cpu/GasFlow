@@ -17,12 +17,15 @@ import { create } from "zustand";
 
 import { getTokenStorage } from "./tokenStorage.ts";
 import { getRefreshTokenStorage } from "./refreshStorage.ts";
+import { getRelayTokenStorage } from "./relayCredential.ts";
 
 export const CONSENT_VERSION = "1.0"; // bump quando o termo mudar → pede de novo
 
 export interface SessionState {
   accessToken: string | null;
   refreshToken: string | null;
+  /** Credencial assinada do relay (Onda 2) — null no legado/sem segredo no backend. */
+  relayDriverToken: string | null;
   driverId: string | null;
   /** Nome de login exibido no gate de senha. */
   username: string | null;
@@ -39,14 +42,19 @@ export interface SessionState {
   consentVersion: string | null;
   consentLoaded: boolean;
 
-  setSession(tokens: { access_token: string; refresh_token: string; driver_id: string }): void;
+  setSession(tokens: {
+    access_token: string;
+    refresh_token: string;
+    driver_id: string;
+    relay_driver_token?: string | null;
+  }): void;
   /** Restaura a sessão persistida (Keystore) no boot — não passa por login. */
   restoreToken(token: string): void;
   /**
    * Par renovado pelo `/auth/refresh`: atualiza o store e o Keystore
    * (access + refresh) sem passar pelo login.
    */
-  applyRefreshedTokens(accessToken: string, refreshToken: string): void;
+  applyRefreshedTokens(accessToken: string, refreshToken: string, relayDriverToken?: string | null): void;
   setMustChangePassword(value: boolean): void;
   clearSession(): void;
   acceptConsent(now?: Date): void;
@@ -147,6 +155,7 @@ export function getConsentStorage(): ConsentStorage {
 export const useSessionStore = create<SessionState>((set, get) => ({
   accessToken: null,
   refreshToken: null,
+  relayDriverToken: null,
   driverId: null,
   username: null,
   mustChangePassword: false,
@@ -155,8 +164,20 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   consentVersion: null,
   consentLoaded: false,
 
-  setSession: ({ access_token, refresh_token, driver_id }) => {
-    set({ accessToken: access_token, refreshToken: refresh_token, driverId: driver_id });
+  setSession: ({ access_token, refresh_token, driver_id, relay_driver_token }) => {
+    set({
+      accessToken: access_token,
+      refreshToken: refresh_token,
+      driverId: driver_id,
+      relayDriverToken: relay_driver_token ?? null,
+    });
+    if (relay_driver_token) {
+      void getRelayTokenStorage().set(relay_driver_token).catch(() => undefined);
+    } else {
+      // Login sem credencial (backend sem segredo): não manter token de
+      // uma sessão/entregador anterior neste aparelho.
+      void getRelayTokenStorage().clear().catch(() => undefined);
+    }
     // Custódia dos tokens: Keystore (produção) — nunca AsyncStorage em texto puro.
     void getTokenStorage().set(access_token).catch(() => {
       /* falha de persistência não derruba a sessão em memória */
@@ -168,18 +189,34 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   restoreToken: (token) => set({ accessToken: token }),
 
-  applyRefreshedTokens: (accessToken, refreshToken) => {
-    set({ accessToken, refreshToken });
+  applyRefreshedTokens: (accessToken, refreshToken, relayDriverToken) => {
+    set({
+      accessToken,
+      refreshToken,
+      // Só troca a credencial do relay se o refresh trouxer uma nova;
+      // ausência mantém a atual (expiração é tratada no envio).
+      ...(relayDriverToken ? { relayDriverToken } : {}),
+    });
     void getTokenStorage().set(accessToken).catch(() => undefined);
     void getRefreshTokenStorage().set(refreshToken).catch(() => undefined);
+    if (relayDriverToken) {
+      void getRelayTokenStorage().set(relayDriverToken).catch(() => undefined);
+    }
   },
 
   setMustChangePassword: (value) => set({ mustChangePassword: value }),
 
   clearSession: () => {
-    set({ accessToken: null, refreshToken: null, driverId: null, mustChangePassword: false });
+    set({
+      accessToken: null,
+      refreshToken: null,
+      relayDriverToken: null,
+      driverId: null,
+      mustChangePassword: false,
+    });
     void getTokenStorage().clear().catch(() => undefined);
     void getRefreshTokenStorage().clear().catch(() => undefined);
+    void getRelayTokenStorage().clear().catch(() => undefined);
   },
 
   acceptConsent: (now = new Date()) => {
@@ -249,6 +286,8 @@ export async function restorePersistedSession(): Promise<boolean> {
       // até o access expirar (comportamento antigo, nunca pior).
       const refreshToken = await getRefreshTokenStorage().get().catch(() => null);
       if (refreshToken) useSessionStore.setState({ refreshToken });
+      const relayDriverToken = await getRelayTokenStorage().get().catch(() => null);
+      if (relayDriverToken) useSessionStore.setState({ relayDriverToken });
       return true;
     }
   } catch {

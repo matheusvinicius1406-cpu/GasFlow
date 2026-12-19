@@ -34,6 +34,11 @@ interface ApkUpdaterNative {
   verify(path: string): Promise<ApkInspection>;
   install(path: string): Promise<InstallOutcome>;
   getInstalledSignerSha256(): Promise<string>;
+  verifyManifestSignature(
+    canonicalPayload: string,
+    signatureBase64: string,
+    publicKeySpkiBase64: string,
+  ): Promise<boolean>;
   canRequestPackageInstalls(): Promise<boolean>;
   openInstallPermissionSettings(): Promise<boolean>;
   addListener(eventName: string): void;
@@ -94,6 +99,31 @@ export async function installApk(path: string): Promise<InstallOutcome> {
 
 export async function getInstalledSignerSha256(): Promise<string> {
   return requireModule().getInstalledSignerSha256();
+}
+
+/**
+ * Verifica a assinatura ECDSA P-256 do manifesto OTA no módulo nativo
+ * (`java.security` — Hermes não garante WebCrypto). Sem módulo nativo
+ * devolve false: manifesto assinado sem verificador é recusado pela
+ * política em `manifestSignature.ts` (fail-closed), nunca aceito.
+ */
+export async function verifyManifestSignatureNative(
+  canonicalPayload: string,
+  signatureBase64: string,
+  publicKeySpkiBase64: string,
+): Promise<boolean> {
+  if (!nativeModule || typeof nativeModule.verifyManifestSignature !== "function") {
+    return false;
+  }
+  try {
+    return await nativeModule.verifyManifestSignature(
+      canonicalPayload,
+      signatureBase64,
+      publicKeySpkiBase64,
+    );
+  } catch {
+    return false;
+  }
 }
 
 export async function canRequestPackageInstalls(): Promise<boolean> {

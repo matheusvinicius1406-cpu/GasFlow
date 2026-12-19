@@ -21,7 +21,11 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.KeyFactory
 import java.security.MessageDigest
+import java.security.Signature
+import java.security.spec.X509EncodedKeySpec
+import android.util.Base64
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -238,6 +242,33 @@ class ApkUpdaterModule(private val reactContext: ReactApplicationContext) :
         } catch (error: Exception) {
             promise.reject("E_SIGNER", error.message ?: "Falha ao ler a assinatura.", error)
         }
+    }
+
+    /**
+     * Verifica a assinatura ECDSA P-256/SHA-256 do manifesto OTA (Onda 2).
+     * A chave pública (SPKI DER base64) vem da constante embutida no JS
+     * (`manifestSignature.ts`); a privada nunca sai da máquina do dono.
+     * Qualquer entrada malformada resolve `false` — nunca lança para o JS.
+     */
+    @ReactMethod
+    fun verifyManifestSignature(
+        canonicalPayload: String,
+        signatureBase64: String,
+        publicKeySpkiBase64: String,
+        promise: Promise,
+    ) {
+        val valid = try {
+            val keyBytes = Base64.decode(publicKeySpkiBase64, Base64.DEFAULT)
+            val publicKey = KeyFactory.getInstance("EC")
+                .generatePublic(X509EncodedKeySpec(keyBytes))
+            val verifier = Signature.getInstance("SHA256withECDSA")
+            verifier.initVerify(publicKey)
+            verifier.update(canonicalPayload.toByteArray(Charsets.UTF_8))
+            verifier.verify(Base64.decode(signatureBase64, Base64.DEFAULT))
+        } catch (e: Exception) {
+            false
+        }
+        promise.resolve(valid)
     }
 
     @ReactMethod

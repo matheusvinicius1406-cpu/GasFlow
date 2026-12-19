@@ -28,6 +28,8 @@ import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parseUpdateManifest, UPDATER_APPLICATION_ID } from "../src/logic/updateManifest.ts";
+import { canonicalManifestPayload, MANIFEST_SIGNATURE_ALG } from "../src/logic/manifestSignature.ts";
+import { createPrivateKey, sign } from "node:crypto";
 import { renderMirror } from "./updateContract.mjs";
 
 const MOBILE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -145,7 +147,31 @@ for (const mirrorPath of args.mirrors ?? []) {
   console.log(`[manifest] espelho atualizado — ${mirrorPath}`);
 }
 
-const output = `${JSON.stringify(validation.manifest, null, 2)}\n`;
+// Assinatura opcional (Onda 2): --sign-key <private.pem fora do repo>
+// --key-id <id>. Sem isso o manifesto sai legado (sem assinatura), como hoje.
+let finalManifest = validation.manifest;
+if (args["sign-key"]) {
+  if (!args["key-id"]) fail("--sign-key exige --key-id <identificador da chave>");
+  const keyPath = String(args["sign-key"]).replace(/^~(?=\/)/, process.env.HOME ?? "~");
+  let privateKey;
+  try {
+    privateKey = createPrivateKey(readFileSync(keyPath, "utf8"));
+  } catch (error) {
+    fail(`chave privada ilegível: ${error.message}`);
+  }
+  if (privateKey.asymmetricKeyType !== "ec") fail("a chave de assinatura precisa ser EC P-256");
+  const signature = sign(
+    "sha256",
+    Buffer.from(canonicalManifestPayload(finalManifest), "utf8"),
+    { key: privateKey, dsaEncoding: "der" },
+  ).toString("base64");
+  finalManifest = {
+    ...finalManifest,
+    manifest_signature: { alg: MANIFEST_SIGNATURE_ALG, key_id: args["key-id"], signature },
+  };
+}
+
+const output = `${JSON.stringify(finalManifest, null, 2)}\n`;
 if (args.out && args.out !== "-") {
   const outPath = isAbsolute(args.out) ? args.out : join(MOBILE_ROOT, args.out);
   mkdirSync(dirname(outPath), { recursive: true });

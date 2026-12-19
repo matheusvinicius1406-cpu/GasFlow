@@ -71,6 +71,7 @@ import type { QueueOwner } from "../logic/offlineQueue";
 import { refreshConnection } from "../logic/connectionManager";
 import { withFetchTimeout } from "../logic/async";
 import { useConnectionStore } from "../logic/connectionStore";
+import { chooseRelayCredential } from "../logic/relayCredential";
 import { nextStatusAfter, type DeliveryFlowAction } from "../logic/deliveryFlow";
 import {
   type DriverAvailability,
@@ -130,8 +131,8 @@ const sessionFetch = createSessionFetch({
     const session = useSessionStore.getState();
     return { accessToken: session.accessToken, refreshToken: session.refreshToken };
   },
-  saveTokens: ({ accessToken, refreshToken }) =>
-    useSessionStore.getState().applyRefreshedTokens(accessToken, refreshToken),
+  saveTokens: ({ accessToken, refreshToken, relayDriverToken }) =>
+    useSessionStore.getState().applyRefreshedTokens(accessToken, refreshToken, relayDriverToken),
   onExpired: () => {
     // Refresh inválido/expirado/reusado: o servidor já revogou a família.
     onSessionClosed();
@@ -343,6 +344,7 @@ export function getTrackingController(): TrackingController {
       intervalSeconds: trackingRuntime.intervalSeconds,
       token: useSessionStore.getState().accessToken ?? "",
       relayToken: trackingRuntime.relayToken,
+      relayDriverToken: useSessionStore.getState().relayDriverToken,
       driverId: trackingRuntime.driverId || useSessionStore.getState().driverId || "",
       tenantId: trackingRuntime.tenantId,
       connection: useConnectionStore.getState().connection,
@@ -468,13 +470,18 @@ function toDetail(d: DeliveryDTO): DeliveryDetail {
 export function makeTransport() {
   return async (item: QueueItem) => {
     const { connection, relayToken } = useConnectionStore.getState();
-    const { accessToken, driverId } = useSessionStore.getState();
+    const { accessToken, driverId, relayDriverToken } = useSessionStore.getState();
     const token = accessToken ?? "";
 
     if (item.kind === "location") {
-      // Relay legado: só quando o build configura X-Relay-Token.
-      if (connection.mode === "cloud" && connection.baseUrl && relayToken && driverId) {
-        await postDriverLocationRelay(authorizedFetch, connection.baseUrl, relayToken, {
+      // Relay: assinado do entregador preferido; legado só no dual-accept.
+      const relayCredential = chooseRelayCredential({
+        signedToken: relayDriverToken,
+        legacyToken: relayToken,
+        driverId: driverId ?? "",
+      });
+      if (connection.mode === "cloud" && connection.baseUrl && relayCredential.token && driverId) {
+        await postDriverLocationRelay(authorizedFetch, connection.baseUrl, relayCredential.token, {
           driverId,
           tenantId: "default",
           positions: [
@@ -572,7 +579,12 @@ export function LoginScreenWired() {
 
       const access = result.access_token || result.token || "";
       // driver_id é resolvido pelo /driver/me; aqui só a sessão.
-      setSession({ access_token: access, refresh_token: result.refresh_token, driver_id: "" });
+      setSession({
+        access_token: access,
+        refresh_token: result.refresh_token,
+        driver_id: "",
+        relay_driver_token: result.relay_driver_token ?? null,
+      });
       useSessionStore.setState({
         username,
         mustChangePassword: Boolean(result.user?.must_change_password),
@@ -608,7 +620,12 @@ export function LoginScreenWired() {
 
       const access = session.access_token || session.token || "";
       const driverId = session.user?.driver_id ?? "";
-      setSession({ access_token: access, refresh_token: session.refresh_token, driver_id: driverId });
+      setSession({
+        access_token: access,
+        refresh_token: session.refresh_token,
+        driver_id: driverId,
+        relay_driver_token: session.relay_driver_token ?? null,
+      });
       useSessionStore.setState({
         username: session.user?.username ?? null,
         mustChangePassword: Boolean(session.user?.must_change_password),

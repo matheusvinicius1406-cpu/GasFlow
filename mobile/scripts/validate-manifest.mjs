@@ -18,6 +18,8 @@ import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parseUpdateManifest, UPDATER_APPLICATION_ID } from "../src/logic/updateManifest.ts";
+import { canonicalManifestPayload } from "../src/logic/manifestSignature.ts";
+import { createPublicKey, verify } from "node:crypto";
 
 const MOBILE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_VERSION_FILE = join(MOBILE_ROOT, "version.json");
@@ -30,6 +32,7 @@ function fail(message) {
 const argv = process.argv.slice(2);
 const positional = [];
 let currentVersionCode = null;
+let publicKeyPath = null;
 let versionFile = DEFAULT_VERSION_FILE;
 
 for (let index = 0; index < argv.length; index += 1) {
@@ -38,6 +41,9 @@ for (let index = 0; index < argv.length; index += 1) {
     const value = Number.parseInt(argv[index + 1] ?? "", 10);
     if (!Number.isInteger(value)) fail("--current-version-code exige um inteiro");
     currentVersionCode = value;
+    index += 1;
+  } else if (token === "--public-key") {
+    publicKeyPath = argv[index + 1] ?? null;
     index += 1;
   } else if (token === "--version-json") {
     const value = argv[index + 1] ?? "";
@@ -110,7 +116,32 @@ if (errors.length > 0) {
   fail(`manifesto inconsistente:\n  ${errors.join("\n  ")}`);
 }
 
+// Assinatura (Onda 2): assinado + --public-key <spki.b64> verifica de fato;
+// assinado sem chave para conferir é aviso forte, não OK silencioso.
+let signatureNote = "sem assinatura (legado)";
+if (manifest.manifest_signature) {
+  if (!publicKeyPath) {
+    signatureNote = `assinado (key_id ${manifest.manifest_signature.key_id}) — NÃO verificado: passe --public-key`;
+  } else {
+    try {
+      const spki = Buffer.from(readFileSync(publicKeyPath, "utf8").trim(), "base64");
+      const publicKey = createPublicKey({ key: spki, format: "der", type: "spki" });
+      const valid = verify(
+        "sha256",
+        Buffer.from(canonicalManifestPayload(manifest), "utf8"),
+        { key: publicKey, dsaEncoding: "der" },
+        Buffer.from(manifest.manifest_signature.signature, "base64"),
+      );
+      if (!valid) fail("assinatura do manifesto NÃO confere com a chave pública");
+      signatureNote = `assinatura verificada (key_id ${manifest.manifest_signature.key_id})`;
+    } catch (error) {
+      if (String(error.message).includes("NÃO confere")) throw error;
+      fail(`falha ao verificar assinatura: ${error.message}`);
+    }
+  }
+}
+
 console.log(
   `[manifest] OK — ${manifest.version_name} (${manifest.version_code}), canal ${manifest.channel}, ` +
-    `${manifest.apk_size_bytes} bytes, sha256 ${manifest.apk_sha256.slice(0, 12)}…`,
+    `${manifest.apk_size_bytes} bytes, sha256 ${manifest.apk_sha256.slice(0, 12)}…, ${signatureNote}`,
 );

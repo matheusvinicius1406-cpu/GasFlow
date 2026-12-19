@@ -34,6 +34,8 @@ export interface PairingSession {
   role: string;
   tenant_id: string;
   expires_at?: string | null;
+  /** Credencial assinada do relay (Onda 2) — aditiva, pode vir ausente. */
+  relay_driver_token?: string;
   user: {
     id: string;
     username: string;

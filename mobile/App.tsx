@@ -30,6 +30,7 @@ import {
 } from "./src/logic/session";
 import { setTokenStorage, createKeychainTokenStorage, type KeychainLike } from "./src/logic/tokenStorage";
 import { setRefreshTokenStorage, createKeychainRefreshStorage, createMemoryRefreshStorage } from "./src/logic/refreshStorage";
+import { setRelayTokenStorage, createKeychainRelayStorage, createMemoryRelayStorage } from "./src/logic/relayCredential";
 import {
   createAsyncStorageInstallationStorage,
   createMemoryInstallationStorage,
@@ -90,6 +91,16 @@ try {
   setRefreshTokenStorage(createKeychainRefreshStorage(Keychain as unknown as KeychainLike));
 } catch {
   setRefreshTokenStorage(createMemoryRefreshStorage());
+}
+
+/**
+ * Credencial assinada do relay (Onda 2) no Keystore, serviço próprio.
+ * Sem ela o rastreio segue no legado/direto — nunca em AsyncStorage.
+ */
+try {
+  setRelayTokenStorage(createKeychainRelayStorage(Keychain as unknown as KeychainLike));
+} catch {
+  setRelayTokenStorage(createMemoryRelayStorage());
 }
 
 /**

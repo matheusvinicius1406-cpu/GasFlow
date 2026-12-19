@@ -19,12 +19,20 @@ import {
   evaluateUpdate,
 } from "./updateManifest.ts";
 import type { ManifestStorage } from "./updateCache.ts";
+import {
+  evaluateManifestSignature,
+  type ManifestSignatureConfig,
+  type ManifestSignatureStatus,
+  type ManifestSignatureVerifier,
+} from "./manifestSignature.ts";
 import { readCachedManifest, writeCachedManifest } from "./updateCache.ts";
 
 export type UpdateCheckStatus = "update" | "none" | "offline" | "error";
 export type UpdateCheckSource = "network" | "cache" | null;
 
 export interface UpdateCheckOutcome {
+  /** Resultado da política de assinatura do manifesto aceito (ou do recusado). */
+  signatureStatus?: ManifestSignatureStatus | null;
   status: UpdateCheckStatus;
   manifest: UpdateManifest | null;
   evaluation: UpdateEvaluation | null;
@@ -40,6 +48,10 @@ export interface UpdateServiceDeps {
   urlForChannel?: (channel: CurrentAppInfo["channel"]) => string;
   timeoutMs?: number;
   androidSdk?: number;
+  /** Verificador ECDSA (nativo no app; Node crypto nos testes). */
+  verifyManifestSignature?: ManifestSignatureVerifier | null;
+  /** Override de config p/ testes; produção usa a constante embutida. */
+  manifestSignatureConfig?: ManifestSignatureConfig;
 }
 
 const DEFAULT_TIMEOUT_MS = 8_000;
@@ -71,8 +83,9 @@ function buildOutcome(
   source: UpdateCheckSource,
   error: string | null,
   checkedAt: number,
+  signatureStatus: ManifestSignatureStatus | null = null,
 ): UpdateCheckOutcome {
-  return { status, manifest, evaluation, source, error, checkedAt };
+  return { status, manifest, evaluation, source, error, checkedAt, signatureStatus };
 }
 
 /**
@@ -99,19 +112,34 @@ export async function checkForAppUpdate(
       expectedApplicationId: currentApplicationId(),
     });
     if (parsed.ok && parsed.manifest) {
-      await writeCachedManifest(deps.storage, parsed.manifest);
-      const evaluation = evaluateUpdate(parsed.manifest, current, deps.androidSdk ?? 0);
-      return buildOutcome(
-        evaluation.available ? "update" : "none",
+      // Assinatura (Onda 2): assinado inválido/não verificável é recusado
+      // ANTES de cachear/avaliar — nunca vira "legado". Sem assinatura
+      // segue o legado enquanto REQUIRE_MANIFEST_SIGNATURE for false.
+      const sig = await evaluateManifestSignature(
         parsed.manifest,
-        evaluation,
-        "network",
-        null,
-        checkedAt,
+        deps.verifyManifestSignature,
+        deps.manifestSignatureConfig,
       );
+      if (!sig.ok) {
+        invalidManifest = true;
+        networkError = `manifesto recusado: ${sig.status}`;
+      } else {
+        await writeCachedManifest(deps.storage, parsed.manifest);
+        const evaluation = evaluateUpdate(parsed.manifest, current, deps.androidSdk ?? 0);
+        return buildOutcome(
+          evaluation.available ? "update" : "none",
+          parsed.manifest,
+          evaluation,
+          "network",
+          null,
+          checkedAt,
+          sig.status,
+        );
+      }
+    } else {
+      invalidManifest = true;
+      networkError = `manifesto inválido: ${parsed.errors.join(", ")}`;
     }
-    invalidManifest = true;
-    networkError = `manifesto inválido: ${parsed.errors.join(", ")}`;
   } catch (error) {
     networkError = error instanceof Error ? error.message : "falha de rede";
   }
@@ -122,15 +150,25 @@ export async function checkForAppUpdate(
       expectedApplicationId: currentApplicationId(),
     });
     if (cached.ok && cached.manifest) {
-      const evaluation = evaluateUpdate(cached.manifest, current, deps.androidSdk ?? 0);
-      return buildOutcome(
-        evaluation.available ? "update" : "offline",
+      // Cache também reverifica a assinatura: storage local não é confiança.
+      const sig = await evaluateManifestSignature(
         cached.manifest,
-        evaluation,
-        "cache",
-        networkError,
-        checkedAt,
+        deps.verifyManifestSignature,
+        deps.manifestSignatureConfig,
       );
+      if (sig.ok) {
+        const evaluation = evaluateUpdate(cached.manifest, current, deps.androidSdk ?? 0);
+        return buildOutcome(
+          evaluation.available ? "update" : "offline",
+          cached.manifest,
+          evaluation,
+          "cache",
+          networkError,
+          checkedAt,
+          sig.status,
+        );
+      }
+      networkError = `manifesto em cache recusado: ${sig.status}`;
     }
   }
 

@@ -39,6 +39,16 @@ export const MAX_APK_BYTES = 300 * 1024 * 1024; // 300 MiB — teto de sanidade
 
 export type UpdateChannel = "stable" | "beta";
 
+/**
+ * Assinatura do manifesto (Onda 2) — forma validada aqui, criptografia e
+ * política em `manifestSignature.ts`. Ausente = manifesto legado.
+ */
+export interface ManifestSignatureField {
+  alg: "ECDSA-P256-SHA256";
+  key_id: string;
+  signature: string;
+}
+
 export interface UpdateManifest {
   schema_version: number;
   application_id: string;
@@ -54,6 +64,7 @@ export interface UpdateManifest {
   changelog: string[];
   mandatory: boolean;
   minimum_supported_android?: number;
+  manifest_signature?: ManifestSignatureField;
 }
 
 export interface CurrentAppInfo {
@@ -219,6 +230,29 @@ export function parseUpdateManifest(
   const mandatory = get("mandatory");
   if (typeof mandatory !== "boolean") errors.push("mandatory_invalid");
 
+  // Assinatura é aditiva: ausente mantém o legado; presente com forma
+  // inválida invalida o manifesto inteiro (nunca "ignora e segue").
+  const rawSignature = get("manifest_signature");
+  let signature: ManifestSignatureField | undefined;
+  if (rawSignature !== undefined) {
+    const sig = rawSignature as Record<string, unknown> | null;
+    if (
+      typeof sig !== "object" || sig === null || Array.isArray(sig) ||
+      sig.alg !== "ECDSA-P256-SHA256" ||
+      typeof sig.key_id !== "string" || sig.key_id.length === 0 || sig.key_id.length > 64 ||
+      typeof sig.signature !== "string" || sig.signature.length < 40 ||
+      sig.signature.length > 512 || !/^[A-Za-z0-9+/]+={0,2}$/.test(sig.signature)
+    ) {
+      errors.push("manifest_signature_invalid");
+    } else {
+      signature = {
+        alg: "ECDSA-P256-SHA256",
+        key_id: sig.key_id as string,
+        signature: sig.signature as string,
+      };
+    }
+  }
+
   const minAndroid = get("minimum_supported_android");
   if (minAndroid !== undefined) {
     if (!isInt(minAndroid) || minAndroid < 21 || minAndroid > 50) {
@@ -245,6 +279,7 @@ export function parseUpdateManifest(
     changelog: (changelog as string[]).map((item) => item.trim()),
     mandatory: mandatory as boolean,
     ...(minAndroid !== undefined ? { minimum_supported_android: minAndroid as number } : {}),
+    ...(signature !== undefined ? { manifest_signature: signature } : {}),
   };
 
   return { ok: true, manifest, errors: [] };

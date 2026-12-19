@@ -35,6 +35,7 @@
 import { isWithinWorkHours, type WorkWindow } from "./workHours.ts";
 import type { ResolvedConnection } from "./connection.ts";
 import { postDriverLocation, postDriverLocationRelay } from "./api.ts";
+import { chooseRelayCredential } from "./relayCredential.ts";
 import type { OfflineQueue } from "./offlineQueue.ts";
 
 // ── Gate (decisão B2) ───────────────────────────────────────
@@ -104,7 +105,9 @@ export interface GpsPosition {
 export interface SendContext {
   connection: ResolvedConnection;
   token: string; // JWT do entregador (LAN)
-  relayToken: string; // X-Relay-Token (nuvem)
+  relayToken: string; // X-Relay-Token legado compartilhado (nuvem)
+  /** Credencial assinada por entregador (Onda 2) — preferida quando válida. */
+  relayDriverToken?: string | null;
   driverId: string;
   tenantId: string;
 }
@@ -121,9 +124,15 @@ export async function sendPosition(
   pos: GpsPosition,
 ): Promise<SendVia> {
   const { connection } = ctx;
-  // Relay legado: só quando existe X-Relay-Token configurado.
-  if (connection.mode === "cloud" && connection.baseUrl && ctx.relayToken) {
-    await postDriverLocationRelay(fetchFn, connection.baseUrl, ctx.relayToken, {
+  // Relay: credencial assinada do entregador quando válida; legado
+  // compartilhado só como fallback de transição (dual-accept no relay).
+  const relayCredential = chooseRelayCredential({
+    signedToken: ctx.relayDriverToken,
+    legacyToken: ctx.relayToken,
+    driverId: ctx.driverId,
+  });
+  if (connection.mode === "cloud" && connection.baseUrl && relayCredential.token) {
+    await postDriverLocationRelay(fetchFn, connection.baseUrl, relayCredential.token, {
       driverId: ctx.driverId,
       tenantId: ctx.tenantId,
       positions: [
@@ -161,6 +170,7 @@ export interface TrackingSnapshot {
   intervalSeconds: number;
   token: string;
   relayToken: string;
+  relayDriverToken?: string | null;
   driverId: string;
   tenantId: string;
   connection: ResolvedConnection;
@@ -303,6 +313,7 @@ export class TrackingController {
         connection: snap.connection,
         token: snap.token,
         relayToken: snap.relayToken,
+        relayDriverToken: snap.relayDriverToken ?? null,
         driverId: snap.driverId,
         tenantId: snap.tenantId,
       }, pos);
