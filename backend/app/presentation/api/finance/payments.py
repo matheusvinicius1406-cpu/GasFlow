@@ -34,7 +34,7 @@ from typing import Optional
 from pydantic import BaseModel
 
 from app.core.config import settings
-from app.presentation.schemas.money import DecimalRate, NonNegativeMoney
+from app.presentation.schemas.money import DecimalRate, PositiveMoney
 from app.domain.payment.service import get_payment_service
 from app.domain.payment.models import PaymentStatus
 from app.infrastructure.payment.psp_gateway import verify_webhook_signature
@@ -121,7 +121,7 @@ class CreatePaymentRequest(BaseModel):
     order_id: str
     order_codigo: str = ""
     customer_codigo: str = ""
-    amount: NonNegativeMoney
+    amount: PositiveMoney
     method_code: str
 
 
@@ -130,7 +130,7 @@ class ConfirmPaymentRequest(BaseModel):
 
 
 class GeneratePixPayloadRequest(BaseModel):
-    amount: NonNegativeMoney
+    amount: PositiveMoney
     description: str = ""
     order_codigo: str = ""
 

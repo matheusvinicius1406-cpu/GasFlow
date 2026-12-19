@@ -12,7 +12,7 @@ from app.presentation.dependencies import get_tenant_context
 from app.domain.security.models import TenantContext
 
 logger = logging.getLogger("gasflow.dashboard")
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP, localcontext
 from typing import Any
 from datetime import datetime, date
 
@@ -26,9 +26,11 @@ def _trend(current, previous) -> dict[str, Any]:
     current, previous = to_decimal(current), to_decimal(previous)
     if previous == 0:
         return {"value": 0, "positive": current >= 0}
-    pct = (((current - previous) / previous) * 100).quantize(
-        Decimal("0.1"), rounding=ROUND_HALF_UP
-    )
+    with localcontext() as ctx:
+        ctx.prec = 50
+        pct = (((current - previous) / previous) * 100).quantize(
+            Decimal("0.1"), rounding=ROUND_HALF_UP
+        )
     return {"value": float(abs(pct)), "positive": pct >= 0}
 
 
