@@ -224,19 +224,7 @@
       </div>
     </div>
 
-    <script>
-      // Rede de seguranÃ§a: se o bundle nÃ£o montar (falha de rede/JS), o splash
-      // nÃ£o pode ficar preso parecendo travamento. Se o React jÃ¡ montou, o nÃ³
-      // foi removido e este timer nÃ£o faz nada.
-      window.setTimeout(function () {
-        var el = document.getElementById('gasflow-boot-splash')
-        if (!el) return
-        el.classList.add('gf-boot--leave')
-        window.setTimeout(function () {
-          el.remove()
-        }, 400)
-      }, 12000)
-    </script>
+    <script src="/boot-splash-timeout.js"></script>
 
     <script type="module" src="/src/main.tsx"></script>
   </body>
