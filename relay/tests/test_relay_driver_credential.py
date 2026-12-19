@@ -26,13 +26,13 @@ from app.driver_token import verify_driver_token  # noqa: E402
 
 LEGACY = "legacy-shared-token-00000001"
 DESKTOP = "desktop-only-token-000000001"
-SECRET = "test-signing-secret"
+SECRET = "test-signing-secret-0123456789abcdef"  # >= 32 chars (minimo fail-closed)
 
 # Vetor comum backend<->relay: mint_driver_relay_token("drv-1",
-# secret="test-secret", device_id="dev-1", ttl=3600, now=1700000000).
+# secret=SECRET, device_id="dev-1", ttl=3600, now=1700000000).
 VECTOR_TOKEN = (
     "v1.eyJkZXZpY2VfaWQiOiJkZXYtMSIsImRyaXZlcl9pZCI6ImRydi0xIiwiZXhwIjoxNzAwMDAzNjAw"
-    "LCJzY29wZSI6ImRyaXZlci5sb2NhdGlvbiJ9.U3o6et-h-fzPW_9ALOt3XI8m-9Uy7Byep45jfha0Eyc"
+    "LCJzY29wZSI6ImRyaXZlci5sb2NhdGlvbiJ9.cTqKn-O7-j54oK50pAupk6gFavtigsOTacE613Aw0Xg"
 )
 
 
@@ -64,10 +64,12 @@ def client(monkeypatch):
 
 
 def test_vetor_comum_backend_relay():
-    payload = verify_driver_token(VECTOR_TOKEN, secret="test-secret", now=1700000100)
+    payload = verify_driver_token(VECTOR_TOKEN, secret=SECRET, now=1700000100)
+    # Segredo curto desliga o caminho assinado (fail-closed):
+    assert verify_driver_token(_mint(secret="curto"), secret="curto") is None
     assert payload["driver_id"] == "drv-1"
     assert verify_driver_token(VECTOR_TOKEN, secret="errado", now=1700000100) is None
-    assert verify_driver_token(VECTOR_TOKEN, secret="test-secret", now=1700003601) is None
+    assert verify_driver_token(VECTOR_TOKEN, secret=SECRET, now=1700003601) is None
 
 
 def test_assinado_do_proprio_entregador_aceito(client):

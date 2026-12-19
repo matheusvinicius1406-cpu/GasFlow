@@ -98,6 +98,10 @@ class LoginResponse(BaseModel):
     tenant_id: Optional[str] = None
     role: Optional[str] = None
     expires_at: Optional[str] = None
+    # Credencial assinada do relay (só entregador da empresa, quando o
+    # segredo está configurado). Sem o campo aqui o pydantic descartava
+    # o que o AuthService emitia e o cliente nunca recebia.
+    relay_driver_token: Optional[str] = None
     error: Optional[str] = None
 
 
@@ -115,6 +119,7 @@ class RefreshResponse(BaseModel):
     expires_in: Optional[int] = None
     tenant_id: Optional[str] = None
     role: Optional[str] = None
+    relay_driver_token: Optional[str] = None
     error: Optional[str] = None
 
 
@@ -499,6 +504,7 @@ async def consume_challenge(
         "tenant_id": result["tenant_id"],
         "role": result["role"],
         "expires_at": result["expires_at"],
+        "relay_driver_token": result.get("relay_driver_token"),
     }
 
 

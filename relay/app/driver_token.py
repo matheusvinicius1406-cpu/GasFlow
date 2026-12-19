@@ -20,6 +20,10 @@ from typing import Any, Dict, Optional
 
 TOKEN_VERSION = "v1"
 SCOPE_DRIVER_LOCATION = "driver.location"
+# Espelho do backend: segredo com menos disto desliga o caminho assinado
+# (fail-closed). Rotacionar para >= 32 chars antes do deploy se o env
+# atual for menor — token assinado com segredo curto não é aceito.
+MIN_SECRET_LENGTH = 32
 
 
 def _b64url_decode(value: str) -> bytes:
@@ -34,7 +38,7 @@ def verify_driver_token(
     now: Optional[int] = None,
 ) -> Optional[Dict[str, Any]]:
     """Devolve o payload se assinatura, escopo e expiração conferem."""
-    if not token or not secret:
+    if not token or not secret or len(secret) < MIN_SECRET_LENGTH:
         return None
     parts = token.split(".")
     if len(parts) != 3 or parts[0] != TOKEN_VERSION:

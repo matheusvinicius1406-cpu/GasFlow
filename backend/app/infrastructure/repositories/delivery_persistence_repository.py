@@ -1212,6 +1212,10 @@ class SQLAlchemyDriverSessionRepository:
                 DriverSessionRecord.token == token,
                 DriverSessionRecord.status == "ACTIVE",
             )
+            # populate_existing: o banco é a fonte da verdade — sem isto o
+            # identity map pode devolver a linha com o token antigo
+            # (hash) e a linha legada em claro nunca é reconhecida.
+            .populate_existing()
             .first()
         )
         if legacy is None or is_hashed_session_token(legacy.token):
@@ -1231,7 +1235,12 @@ class SQLAlchemyDriverSessionRepository:
             .first()
         )
         if record is None:
-            record = self.db.query(DriverSessionRecord).filter(DriverSessionRecord.token == token).first()
+            record = (
+                self.db.query(DriverSessionRecord)
+                .filter(DriverSessionRecord.token == token)
+                .populate_existing()
+                .first()
+            )
             if record is not None and is_hashed_session_token(record.token):
                 record = None
         if record is not None and not verify_session_token(token, record.token):

@@ -25,12 +25,20 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import time
 from typing import Optional
 
+logger = logging.getLogger("gasflow.relay_driver_token")
+
 TOKEN_VERSION = "v1"
 SCOPE_DRIVER_LOCATION = "driver.location"
+# Segredo curto é força-bruta offline contra qualquer token capturado:
+# abaixo disto o recurso fica DESLIGADO (fail-closed) nos dois lados.
+# Se o env atual tiver menos, rotacionar para >= 32 chars ANTES do
+# deploy, senão backend não emite e relay não aceita o assinado.
+MIN_SECRET_LENGTH = 32
 DEFAULT_TTL_SECONDS = 24 * 60 * 60
 _SECRET_ENV = "GASFLOW_RELAY_DRIVER_SIGNING_SECRET"
 
@@ -49,12 +57,20 @@ def mint_driver_relay_token(
 ) -> Optional[str]:
     """Emite o token do entregador, ou None sem segredo configurado.
 
-    Sem segredo = recurso desligado (o mobile segue no caminho legado até
-    o dono configurar backend+relay e atualizar o app) — nunca assina com
-    segredo fraco/default.
+    Sem segredo (ou com menos de MIN_SECRET_LENGTH chars) = recurso
+    desligado (o mobile segue no caminho legado até o dono configurar
+    backend+relay e atualizar o app) — nunca assina com segredo fraco.
     """
     secret = secret if secret is not None else os.getenv(_SECRET_ENV, "")
-    if not secret or not driver_id:
+    if not driver_id:
+        return None
+    if not secret or len(secret) < MIN_SECRET_LENGTH:
+        if secret:
+            logger.warning(
+                "relay_driver_token.secret_too_short len=%d min=%d — "
+                "credencial não emitida; rotacione o segredo.",
+                len(secret), MIN_SECRET_LENGTH,
+            )
         return None
     issued = int(time.time()) if now is None else int(now)
     payload = {

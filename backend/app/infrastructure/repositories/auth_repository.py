@@ -124,6 +124,7 @@ class SQLAlchemySessionRepository:
                 AuthSessionModel.token == token,
                 AuthSessionModel.status == "ACTIVE",
             )
+            .populate_existing()
             .first()
         )
         if legacy is None or is_hashed_session_token(legacy.token):
@@ -187,7 +188,12 @@ class SQLAlchemySessionRepository:
         )
         if model is None:
             # Linha legada em claro (pré-hash): revogar também funciona.
-            model = self.db.query(AuthSessionModel).filter(AuthSessionModel.token == token).first()
+            model = (
+                self.db.query(AuthSessionModel)
+                .filter(AuthSessionModel.token == token)
+                .populate_existing()
+                .first()
+            )
             if model is not None and is_hashed_session_token(model.token):
                 model = None
         if model is not None and not verify_session_token(token, model.token):
@@ -376,10 +382,22 @@ class SQLAlchemyMembershipRepository:
         )
 
     def get_first_for_user(self, user_id: str) -> Optional[AuthMembershipModel]:
+        """Primeira membership em ordem DETERMINÍSTICA.
+
+        Sem ORDER BY, o "primeiro" é o que o banco devolver — o login
+        podia cair em tenant/papel diferentes entre execuções. A
+        preferência pela empresa é do AuthService; aqui só a ordem é
+        estável: (tenant_id, created_at, id).
+        """
         return (
             self.db.query(AuthMembershipModel)
             .filter(
                 AuthMembershipModel.user_id == user_id,
+            )
+            .order_by(
+                AuthMembershipModel.tenant_id,
+                AuthMembershipModel.created_at,
+                AuthMembershipModel.id,
             )
             .first()
         )

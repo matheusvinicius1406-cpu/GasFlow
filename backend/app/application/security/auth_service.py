@@ -281,14 +281,23 @@ class AuthService:
         return SQLAlchemyAuditRepository(self._db)
 
     def _db_user_to_domain(self, model) -> User:
-        """Convert AuthUserModel to domain User."""
+        """Convert AuthUserModel to domain User.
+
+        Status fora do enum no banco vira DISABLED (recusa limpa no
+        login/validate), nunca ValueError/500 na conversão.
+        """
+        try:
+            status = UserStatus(model.status)
+        except ValueError:
+            logger.warning("auth.user.invalid_status user_id=%s status=%r", model.id, model.status)
+            status = UserStatus.DISABLED
         return User(
             id=model.id,
             username=model.username,
             email=model.email,
             display_name=model.display_name,
             password_hash=model.password_hash,
-            status=UserStatus(model.status),
+            status=status,
             created_at=model.created_at,
             updated_at=model.updated_at,
             failed_login_attempts=model.failed_login_attempts,
@@ -313,12 +322,25 @@ class AuthService:
             user_agent=model.user_agent,
         )
 
-    def _db_role_to_domain(self, model) -> Role:
-        """Convert AuthRoleModel to domain Role."""
+    def _db_role_to_domain(self, model) -> Optional[Role]:
+        """Convert AuthRoleModel to domain Role.
+
+        Papel fora do enum no banco (linha legada/corrompida) devolve
+        None: quem chama recusa fail-closed com audit, em vez de o
+        ValueError do enum virar 500 no login/validate.
+        """
+        try:
+            system_role = SystemRole(model.system_role)
+        except ValueError:
+            logger.warning(
+                "auth.role.invalid role_id=%s system_role=%r — papel recusado.",
+                model.id, model.system_role,
+            )
+            return None
         return Role(
             id=model.id,
             name=model.name,
-            system_role=SystemRole(model.system_role),
+            system_role=system_role,
             permissions=model.permissions or [],
             created_at=model.created_at,
         )
@@ -348,6 +370,25 @@ class AuthService:
             role_model = self._get_role_repo().get_by_id(role_id)
             return self._db_role_to_domain(role_model) if role_model else None
         return self._roles.get(role_id)
+
+    @staticmethod
+    def _session_system_role(role: Optional[Role]) -> Optional[SystemRole]:
+        """Papel utilizável numa sessão de usuário, ou None (fail-closed).
+
+        None cobre papel ausente/inválido no banco E `SERVICE`: SERVICE é
+        identidade interna máquina-máquina (gateway WhatsApp), nunca
+        sessão de login — uma linha legada em `auth_roles` com SERVICE
+        não pode virar contexto autenticado.
+        """
+        if role is None:
+            return None
+        try:
+            system_role = SystemRole(role.system_role)
+        except ValueError:
+            return None
+        if system_role is SystemRole.SERVICE:
+            return None
+        return system_role
 
     # ── Authentication ───────────────────────────────────
 
@@ -419,17 +460,21 @@ class AuthService:
         # enumeração para quem não conhece a senha.
         membership = self._get_membership(user.id)
         role = self._get_role(membership.role_id) if membership else None
-        if membership is None or role is None:
+        system_role = self._session_system_role(role)
+        if membership is None or system_role is None:
+            # Sem membership, papel inválido no banco ou SERVICE: recusa
+            # limpa (nunca 500, nunca contexto inventado) + audit.
+            result_code = "NO_MEMBERSHIP" if membership is None else "INVALID_ROLE"
             logger.warning(
-                "auth.login.no_membership user_id=%s — login recusado: "
+                "auth.login.refused user_id=%s reason=%s — login recusado: "
                 "sem membership/papel válido na empresa.",
-                user.id,
+                user.id, result_code,
             )
             self._audit(
                 user.id,
-                COMPANY_TENANT_ID,
+                membership.tenant_id if membership else COMPANY_TENANT_ID,
                 AuditAction.AUTH_FAILURE.value,
-                result="NO_MEMBERSHIP",
+                result=result_code,
                 ip=ip_address,
             )
             return {
@@ -437,7 +482,6 @@ class AuthService:
                 "error": "User has no company membership. Contact the administrator.",
             }
         tenant_id = membership.tenant_id
-        system_role = role.system_role
 
         # Create session
         token = generate_token(user.id, tenant_id)
@@ -486,7 +530,7 @@ class AuthService:
                 # P0: cliente usa para forçar a troca de senha no próximo acesso
                 "must_change_password": bool(user.must_change_password),
             },
-            **self._relay_driver_credential(user),
+            **self._relay_driver_credential(user, system_role, tenant_id),
             "tenant_id": tenant_id,
             "role": system_role.value,
             # `expires_at` é Optional no domínio (sessão sem TTL); sem o guard o
@@ -651,20 +695,28 @@ class AuthService:
                 "must_change_password": bool(user.must_change_password),
                 "driver_id": user.driver_id,
             },
-            **self._relay_driver_credential(user),
+            **self._relay_driver_credential(user, role.system_role, tenant_id),
             "tenant_id": tenant_id,
             "role": role.system_role.value,
             "session_id": session.id,
             "expires_at": session.expires_at.isoformat() if session.expires_at else None,
         }
 
-    def _relay_driver_credential(self, user: User) -> Dict[str, Any]:
+    def _relay_driver_credential(
+        self, user: User, system_role: SystemRole, tenant_id: str
+    ) -> Dict[str, Any]:
         """Credencial assinada do relay p/ entregador (aditiva na resposta).
 
-        Só existe com `GASFLOW_RELAY_DRIVER_SIGNING_SECRET` configurado e
-        usuário vinculado a entregador; sem isso, resposta inalterada e o
-        mobile segue no caminho legado do relay durante a transição.
+        Só para papel DRIVER no tenant canônico da empresa — o relay
+        recusa tenant fora do canônico, então emitir para outro papel/
+        tenant só entregaria credencial inútil (e, pior, um OPERATOR com
+        `driver_id` preenchido ganharia credencial de localização).
+        Só existe com `GASFLOW_RELAY_DRIVER_SIGNING_SECRET` (>= 32 chars)
+        configurado; sem isso, resposta inalterada e o mobile segue no
+        caminho legado do relay durante a transição.
         """
+        if system_role is not SystemRole.DRIVER or tenant_id != COMPANY_TENANT_ID:
+            return {}
         driver_id = getattr(user, "driver_id", None)
         if not driver_id:
             return {}
@@ -728,15 +780,22 @@ class AuthService:
 
         membership = self._get_membership(user.id, session_model.tenant_id)
         role = self._get_role(membership.role_id) if membership else None
-        if membership is None or role is None:
-            # Membership removida depois do login: refresh não ressuscita
-            # contexto como OPERATOR — a sessão morre no próximo acesso.
+        system_role = self._session_system_role(role)
+        if membership is None or system_role is None:
+            # Membership removida / papel inválido / SERVICE depois do
+            # login: refresh não ressuscita contexto — recusa + audit.
             logger.warning(
-                "auth.refresh.no_membership user_id=%s — refresh recusado.",
+                "auth.refresh.refused user_id=%s — refresh recusado.",
                 user.id,
             )
+            self._audit(
+                user.id,
+                session_model.tenant_id,
+                AuditAction.AUTH_FAILURE.value,
+                result="NO_MEMBERSHIP" if membership is None else "INVALID_ROLE",
+                ip=ip_address,
+            )
             return None
-        system_role = role.system_role
 
         new_refresh = operator_token.generate_refresh_token()
         repo.rotate_refresh(
@@ -769,6 +828,9 @@ class AuthService:
             "refresh_token": new_refresh,
             "token_type": "Bearer",
             "expires_in": operator_token.ACCESS_TTL_MINUTES * 60,
+            # Entregador renova também a credencial do relay (TTL curto):
+            # sem isto ela só existia no login e expirava em uso.
+            **self._relay_driver_credential(user, system_role, session_model.tenant_id),
             "tenant_id": session_model.tenant_id,
             "role": system_role.value,
         }
@@ -839,14 +901,20 @@ class AuthService:
         # seguir como OPERATOR sem permissões no contexto canônico.
         membership = self._get_membership(user.id, session_model.tenant_id)
         role = self._get_role(membership.role_id) if membership else None
-        if membership is None or role is None:
+        system_role = self._session_system_role(role)
+        if membership is None or system_role is None:
             logger.warning(
-                "auth.validate.no_membership user_id=%s tenant=%s — sessão recusada.",
+                "auth.validate.refused user_id=%s tenant=%s — sessão recusada.",
                 user.id,
                 session_model.tenant_id,
             )
+            self._audit(
+                user.id,
+                session_model.tenant_id,
+                AuditAction.AUTH_FAILURE.value,
+                result="NO_MEMBERSHIP" if membership is None else "INVALID_ROLE",
+            )
             return None
-        system_role = role.system_role
         # P0 3.2: permissões do DB (catálogo + matriz + overrides) com
         # fallback para o JSON/dict legado quando o DB não tem catálogo.
         # SEC-01B: sem membership no tenant da sessão não há papel — e não há
@@ -887,9 +955,15 @@ class AuthService:
             return None
         membership = self._get_membership(user.id, session.tenant_id)
         role = self._get_role(membership.role_id) if membership else None
-        if membership is None or role is None:
+        system_role = self._session_system_role(role)
+        if membership is None or system_role is None:
+            self._audit(
+                user.id,
+                session.tenant_id,
+                AuditAction.AUTH_FAILURE.value,
+                result="NO_MEMBERSHIP" if membership is None else "INVALID_ROLE",
+            )
             return None
-        system_role = role.system_role
         permissions = set(role.permissions)
         session.last_seen_at = datetime.utcnow()
         return TenantContext(
@@ -1054,14 +1128,15 @@ class AuthService:
             return None
         membership = self._get_membership(user_id, tenant_id)
         role = self._get_role(membership.role_id) if membership else None
-        if membership is None or role is None:
+        system_role = self._session_system_role(role)
+        if membership is None or system_role is None:
             return None
         return TenantContext(
             user_id=user.id,
             tenant_id=tenant_id,
-            role=role.system_role,
+            role=system_role,
             permissions=set(role.permissions),
-            is_platform_admin=_is_platform_role(role.system_role, tenant_id),
+            is_platform_admin=_is_platform_role(system_role, tenant_id),
         )
 
     # ── Audit ────────────────────────────────────────────
@@ -1129,12 +1204,22 @@ class AuthService:
     # ── Helpers ──────────────────────────────────────────
 
     def _get_membership(self, user_id: str, tenant_id: Optional[str] = None) -> Optional[TenantMembership]:
+        """Membership do usuário; sem tenant, a da EMPRESA tem preferência.
+
+        Login sem tenant explícito não pode cair numa membership legada
+        de outro tenant por ordem arbitrária do banco: primeiro procura
+        `COMPANY_TENANT_ID`; só sem ela usa a primeira em ordem
+        determinística (tenant_id, created_at, id) — mesmo resultado a
+        cada login, nunca "a que o banco devolver".
+        """
         if self._use_db:
             membership_repo = self._get_membership_repo()
             if tenant_id:
                 model = membership_repo.get(user_id, tenant_id)
             else:
-                model = membership_repo.get_first_for_user(user_id)
+                model = membership_repo.get(user_id, COMPANY_TENANT_ID)
+                if model is None:
+                    model = membership_repo.get_first_for_user(user_id)
             return self._db_membership_to_domain(model) if model else None
         else:
             if tenant_id:
@@ -1142,10 +1227,12 @@ class AuthService:
                     if m.user_id == user_id and m.tenant_id == tenant_id:
                         return m
                 return None
-            for m in self._memberships:
-                if m.user_id == user_id:
+            mine = [m for m in self._memberships if m.user_id == user_id]
+            for m in mine:
+                if m.tenant_id == COMPANY_TENANT_ID:
                     return m
-            return None
+            mine.sort(key=lambda m: (m.tenant_id, str(m.created_at or ""), str(m.id or "")))
+            return mine[0] if mine else None
 
     @_db_synchronized
     def get_user(self, user_id: str) -> Optional[User]:
@@ -1166,7 +1253,7 @@ class AuthService:
     def get_roles(self) -> List[Role]:
         if self._use_db:
             models = self._get_role_repo().list_all()
-            return [self._db_role_to_domain(m) for m in models]
+            return [r for r in (self._db_role_to_domain(m) for m in models) if r is not None]
         return list(self._roles.values())
 
     @_db_synchronized
@@ -1215,10 +1302,30 @@ class AuthService:
 
     @_db_synchronized
     def get_active_sessions(self, user_id: str) -> List[Session]:
+        """Sessões ativas com o token REDIGIDO.
+
+        O valor guardado é o hash da sessão; devolvê-lo a qualquer
+        chamador (admin/UI/log) expõe material de sessão sem uso
+        legítimo — quem lista sessões não precisa do token.
+        """
         if self._use_db:
             models = self._get_session_repo().list_active_for_user(user_id)
-            return [self._db_session_to_domain(m) for m in models]
-        return [s for s in self._sessions.values() if s.user_id == user_id and s.status == SessionStatus.ACTIVE]
+            sessions = [self._db_session_to_domain(m) for m in models]
+        else:
+            sessions = [
+                Session(
+                    id=s.id, user_id=s.user_id, tenant_id=s.tenant_id,
+                    status=s.status, created_at=s.created_at,
+                    expires_at=s.expires_at, last_seen_at=s.last_seen_at,
+                    revoked_at=s.revoked_at, ip_address=s.ip_address,
+                    user_agent=s.user_agent,
+                )
+                for s in self._sessions.values()
+                if s.user_id == user_id and s.status == SessionStatus.ACTIVE
+            ]
+        for session in sessions:
+            session.token = ""
+        return sessions
 
     @_db_synchronized
     def revoke_all_sessions(self, user_id: str) -> int:
