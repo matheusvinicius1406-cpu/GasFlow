@@ -129,7 +129,7 @@ def test_movement_idempotency_constraint(test_db):
 def test_add_stock_atomic(test_db):
     """Add stock atomically — inventory + movement in single commit."""
     _seed_product(test_db)
-    repo = SQLAlchemyInventoryRepository(test_db)
+    repo = SQLAlchemyInventoryRepository(test_db, "default")
 
     result = repo.add_stock_atomic("P00001", 50, reason="Compra inicial")
     inv = result["inventory"]
@@ -150,7 +150,7 @@ def test_add_stock_atomic(test_db):
 def test_deduct_stock_atomic(test_db):
     """Deduct stock atomically."""
     _seed_product(test_db)
-    repo = SQLAlchemyInventoryRepository(test_db)
+    repo = SQLAlchemyInventoryRepository(test_db, "default")
 
     # Add stock first
     repo.add_stock_atomic("P00001", 50, reason="Initial")
@@ -165,7 +165,7 @@ def test_deduct_stock_atomic(test_db):
 def test_deduct_insufficient_stock(test_db):
     """Deduct more than available raises error."""
     _seed_product(test_db)
-    repo = SQLAlchemyInventoryRepository(test_db)
+    repo = SQLAlchemyInventoryRepository(test_db, "default")
 
     repo.add_stock_atomic("P00001", 5, reason="Initial")
 
@@ -180,7 +180,7 @@ def test_deduct_insufficient_stock(test_db):
 def test_adjust_stock_atomic(test_db):
     """Adjust stock atomically."""
     _seed_product(test_db)
-    repo = SQLAlchemyInventoryRepository(test_db)
+    repo = SQLAlchemyInventoryRepository(test_db, "default")
 
     repo.add_stock_atomic("P00001", 50, reason="Initial")
     result = repo.adjust_stock_atomic("P00001", 38, reason="Physical count")
@@ -193,7 +193,7 @@ def test_adjust_stock_atomic(test_db):
 def test_return_stock_atomic(test_db):
     """Return stock atomically."""
     _seed_product(test_db)
-    repo = SQLAlchemyInventoryRepository(test_db)
+    repo = SQLAlchemyInventoryRepository(test_db, "default")
 
     repo.add_stock_atomic("P00001", 50, reason="Initial")
     repo.deduct_stock_atomic("P00001", 10, reason="Sale", reference_type="ORDER", reference_id="000001")
@@ -212,7 +212,7 @@ def test_return_stock_atomic(test_db):
 def test_deduct_idempotency(test_db):
     """Same order cannot deduct stock twice."""
     _seed_product(test_db)
-    repo = SQLAlchemyInventoryRepository(test_db)
+    repo = SQLAlchemyInventoryRepository(test_db, "default")
 
     repo.add_stock_atomic("P00001", 50, reason="Initial")
     repo.deduct_stock_atomic("P00001", 10, reason="Sale", reference_type="ORDER", reference_id="000001")
@@ -228,7 +228,7 @@ def test_deduct_idempotency(test_db):
 def test_return_idempotency(test_db):
     """Same order cannot return stock twice."""
     _seed_product(test_db)
-    repo = SQLAlchemyInventoryRepository(test_db)
+    repo = SQLAlchemyInventoryRepository(test_db, "default")
 
     repo.add_stock_atomic("P00001", 50, reason="Initial")
     repo.return_stock_atomic("P00001", 10, reason="Cancel", reference_type="ORDER_RETURN", reference_id="000001")
@@ -247,7 +247,7 @@ def test_return_idempotency(test_db):
 def test_concurrent_deduction(test_db):
     """Two sequential deductions — second should fail if insufficient."""
     _seed_product(test_db)
-    repo = SQLAlchemyInventoryRepository(test_db)
+    repo = SQLAlchemyInventoryRepository(test_db, "default")
     repo.add_stock_atomic("P00001", 10, reason="Initial")
 
     # First deduction succeeds
@@ -271,7 +271,7 @@ def test_concurrent_deduction(test_db):
 def test_ledger_reconstruction(test_db):
     """Ledger movements reconstruct to correct final balance."""
     _seed_product(test_db)
-    repo = SQLAlchemyInventoryRepository(test_db)
+    repo = SQLAlchemyInventoryRepository(test_db, "default")
 
     # INITIAL_BALANCE 50
     repo.add_stock_atomic("P00001", 50, reason="Initial")
@@ -299,7 +299,7 @@ def test_ledger_reconstruction(test_db):
 def test_balance_after_matches_quantity(test_db):
     """balance_after in last movement matches current inventory quantity."""
     _seed_product(test_db)
-    repo = SQLAlchemyInventoryRepository(test_db)
+    repo = SQLAlchemyInventoryRepository(test_db, "default")
 
     repo.add_stock_atomic("P00001", 50, reason="Initial")
     repo.deduct_stock_atomic("P00001", 10, reason="Sale")
@@ -323,7 +323,7 @@ def test_balance_after_matches_quantity(test_db):
 def test_no_negative_stock(test_db):
     """Stock can never go negative."""
     _seed_product(test_db)
-    repo = SQLAlchemyInventoryRepository(test_db)
+    repo = SQLAlchemyInventoryRepository(test_db, "default")
 
     repo.add_stock_atomic("P00001", 5, reason="Initial")
     with pytest.raises(ValueError, match="insuficiente"):
@@ -336,7 +336,7 @@ def test_no_negative_stock(test_db):
 def test_adjust_no_change(test_db):
     """Adjustment to same value returns no movement."""
     _seed_product(test_db)
-    repo = SQLAlchemyInventoryRepository(test_db)
+    repo = SQLAlchemyInventoryRepository(test_db, "default")
 
     repo.add_stock_atomic("P00001", 50, reason="Initial")
     result = repo.adjust_stock_atomic("P00001", 50, reason="No change")
@@ -346,7 +346,7 @@ def test_adjust_no_change(test_db):
 def test_nonexistent_product_deduct(test_db):
     """Deducting from non-existent product raises error."""
     _seed_product(test_db)
-    repo = SQLAlchemyInventoryRepository(test_db)
+    repo = SQLAlchemyInventoryRepository(test_db, "default")
 
     with pytest.raises(ValueError, match="não encontrado"):
         repo.deduct_stock_atomic("P99999", 5, reason="Sale")

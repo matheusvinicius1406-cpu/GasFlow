@@ -250,6 +250,7 @@ class QrChallengeService:
             "tenant_id": result["tenant_id"],
             "role": result["role"],
             "expires_at": result["expires_at"],
+            "relay_driver_token": result.get("relay_driver_token"),
         }
 
     # ── helpers ─────────────────────────────────────────────

@@ -108,7 +108,7 @@ def _assert_invariant(db) -> None:
 def test_order_confirmed_reserves_full(db):
     """CONFIRMED debita quantity E quantity_full (reserva de cheios)."""
     _seed(db, full=10, empty=0)
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
 
     repo.deduct_stock_atomic("P00001", 4, reason="Venda", reference_type="ORDER", reference_id="000001")
 
@@ -282,7 +282,7 @@ def test_daily_snapshot_idempotent(db):
 
     # Movimenta estoque (ENTRADA de compra) e roda de novo no mesmo dia:
     # closing atualiza, initial preservado
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
     repo.add_stock_atomic("P00001", 5, reason="Compra")
     second = service.run_daily_snapshot()
     assert second["created"] == 0
@@ -307,7 +307,7 @@ def test_snapshot_initial_matches_previous_closing(db):
     day1 = today_snap.snapshot_date
 
     # Movimenta (entrega debita 4 cheios) e simula o dia seguinte
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
     repo.deliver_stock_atomic("P00001", 4, reason="Venda", reference_type="DELIVERY", reference_id="d-snap")
 
     day2 = day1 + timedelta(days=1)

@@ -130,18 +130,18 @@ def _run_concurrently(factory, jobs):
 
 def _expense(session, amount, description):
     return RegisterExpenseUseCase(
-        SQLAlchemyExpenseRepository(session),
-        SQLAlchemyCashMovementRepository(session),
-        SQLAlchemyFinancialLedgerRepository(session),
+        SQLAlchemyExpenseRepository(session, "default"),
+        SQLAlchemyCashMovementRepository(session, "default"),
+        SQLAlchemyFinancialLedgerRepository(session, "default"),
     ).execute({"description": description, "amount": Decimal(amount)})
 
 
 def _payment(session, amount, idem):
     return RegisterPaymentUseCase(
-        SQLAlchemyPaymentRepository(session),
-        SQLAlchemyReceivableRepository(session),
-        SQLAlchemyCashMovementRepository(session),
-        SQLAlchemyFinancialLedgerRepository(session),
+        SQLAlchemyPaymentRepository(session, "default"),
+        SQLAlchemyReceivableRepository(session, "default"),
+        SQLAlchemyCashMovementRepository(session, "default"),
+        SQLAlchemyFinancialLedgerRepository(session, "default"),
     ).execute(
         {
             "order_codigo": "ORD001",
@@ -155,7 +155,7 @@ def _payment(session, amount, idem):
 def _balance(factory):
     session = factory()
     try:
-        return SQLAlchemyCashMovementRepository(session).current_balance()
+        return SQLAlchemyCashMovementRepository(session, "default").current_balance()
     finally:
         session.close()
 
@@ -246,9 +246,9 @@ class TestCashConcurrency:
             session_factory,
             [
                 lambda s: CancelExpenseUseCase(
-                    SQLAlchemyExpenseRepository(s),
-                    SQLAlchemyCashMovementRepository(s),
-                    SQLAlchemyFinancialLedgerRepository(s),
+                    SQLAlchemyExpenseRepository(s, "default"),
+                    SQLAlchemyCashMovementRepository(s, "default"),
+                    SQLAlchemyFinancialLedgerRepository(s, "default"),
                 ).execute(expense_id),
                 lambda s: _expense(s, "20.00", "despesa nova"),
             ],

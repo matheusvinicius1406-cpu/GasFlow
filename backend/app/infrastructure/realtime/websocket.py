@@ -280,6 +280,8 @@ def _verify_ws_token(token: str) -> Optional[dict]:
         try:
             session_repo = SQLAlchemyDriverSessionRepository(db)
             record = session_repo.get_session(token)
+            if record and record.expires_at and record.expires_at < datetime.utcnow():
+                record = None
             if record:
                 return {
                     "user_id": record.driver_id,

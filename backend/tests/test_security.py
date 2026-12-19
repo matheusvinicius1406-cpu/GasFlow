@@ -36,6 +36,7 @@ from app.domain.security.models import (
     hash_password,
     verify_password,
     generate_token,
+    hash_session_token,
 )
 from app.application.security.auth_service import AuthService
 
@@ -78,28 +79,28 @@ def admin_ctx(auth_service):
 @pytest.fixture
 def operator_user(auth_service):
     """Create an operator user."""
-    result = auth_service.create_user("operator1", "op1@test.com", "pass123", "Operator 1", "OPERATOR")
+    result = auth_service.create_user("operator1", "op1@test.com", "pass123", "Operator 1", "OPERATOR", tenant_id="default")
     return result
 
 
 @pytest.fixture
 def customer_user(auth_service):
     """Create a customer user."""
-    result = auth_service.create_user("customer1", "cust1@test.com", "pass123", "Customer 1", "CUSTOMER")
+    result = auth_service.create_user("customer1", "cust1@test.com", "pass123", "Customer 1", "CUSTOMER", tenant_id="default")
     return result
 
 
 @pytest.fixture
 def driver_user(auth_service):
     """Create a driver user."""
-    result = auth_service.create_user("driver1", "drv1@test.com", "pass123", "Driver 1", "DRIVER")
+    result = auth_service.create_user("driver1", "drv1@test.com", "pass123", "Driver 1", "DRIVER", tenant_id="default")
     return result
 
 
 @pytest.fixture
 def manager_user(auth_service):
     """Create a manager user."""
-    result = auth_service.create_user("manager1", "mgr1@test.com", "pass123", "Manager 1", "MANAGER")
+    result = auth_service.create_user("manager1", "mgr1@test.com", "pass123", "Manager 1", "MANAGER", tenant_id="default")
     return result
 
 
@@ -151,7 +152,7 @@ class TestAuthentication:
         assert not result["success"]
 
     def test_login_disabled_user(self, auth_service):
-        auth_service.create_user("disabled", "d@test.com", "pass123")
+        auth_service.create_user("disabled", "d@test.com", "pass123", tenant_id="default")
         user = auth_service.get_user(list(auth_service._users.keys())[-1])
         if user:
             user.status = UserStatus.DISABLED
@@ -215,7 +216,7 @@ class TestSessionManagement:
     def test_session_expiry(self, auth_service):
         """Session expires when TTL is in the past."""
         result = auth_service.login("admin", "test_password_123")
-        session_id = auth_service._sessions_by_token.get(result["token"])
+        session_id = auth_service._sessions_by_token.get(hash_session_token(result["token"]))
         session = auth_service._sessions.get(session_id)
         session.expires_at = datetime.utcnow() - timedelta(minutes=1)
         ctx = auth_service.validate_token(result["token"])
@@ -224,7 +225,7 @@ class TestSessionManagement:
     def test_session_last_seen_updated(self, auth_service):
         result = auth_service.login("admin", "test_password_123")
         auth_service.validate_token(result["token"])
-        session_id = auth_service._sessions_by_token.get(result["token"])
+        session_id = auth_service._sessions_by_token.get(hash_session_token(result["token"]))
         session = auth_service._sessions.get(session_id)
         assert session.last_seen_at is not None
 
@@ -288,14 +289,14 @@ class TestConcurrentSharedSession:
 
 class TestRBAC:
     def test_admin_permissions(self, auth_service):
-        ctx = auth_service.get_user_context("admin-001")
+        ctx = auth_service.get_user_context("admin-001", "default")
         assert ctx.has_permission("admin.*")
         assert ctx.has_permission("customer.read")
         assert ctx.has_permission("finance.write")
 
     def test_operator_permissions(self, auth_service, operator_user):
         user_id = operator_user["user_id"]
-        ctx = auth_service.get_user_context(user_id)
+        ctx = auth_service.get_user_context(user_id, "default")
         assert ctx.has_permission("order.read")
         assert ctx.has_permission("customer.read")
         assert not ctx.has_permission("admin.*")
@@ -303,14 +304,14 @@ class TestRBAC:
 
     def test_customer_permissions(self, auth_service, customer_user):
         user_id = customer_user["user_id"]
-        ctx = auth_service.get_user_context(user_id)
+        ctx = auth_service.get_user_context(user_id, "default")
         assert ctx.has_permission("order.read")
         assert not ctx.has_permission("order.create")
         assert not ctx.has_permission("finance.read")
 
     def test_driver_permissions(self, auth_service, driver_user):
         user_id = driver_user["user_id"]
-        ctx = auth_service.get_user_context(user_id)
+        ctx = auth_service.get_user_context(user_id, "default")
         assert ctx.has_permission("customer.read")
         assert ctx.has_permission("order.read")
         assert not ctx.has_permission("finance.read")
@@ -318,7 +319,7 @@ class TestRBAC:
 
     def test_manager_permissions(self, auth_service, manager_user):
         user_id = manager_user["user_id"]
-        ctx = auth_service.get_user_context(user_id)
+        ctx = auth_service.get_user_context(user_id, "default")
         assert ctx.has_permission("customer.*")
         assert ctx.has_permission("order.*")
         assert ctx.has_permission("inventory.*")
@@ -345,7 +346,7 @@ class TestRBAC:
         assert names == set(ROLE_MATRIX), "enum atribuível diverge do catálogo ROLE_MATRIX"
 
     def test_has_any_permission(self, auth_service):
-        ctx = auth_service.get_user_context("admin-001")
+        ctx = auth_service.get_user_context("admin-001", "default")
         assert ctx.has_any_permission("order.read", "finance.read")
         # Admin has admin.* which matches everything
         assert ctx.has_any_permission("fake.permission")
@@ -447,7 +448,7 @@ class TestAuditLog:
         assert len(revoke_events) >= 1
 
     def test_user_creation_audited(self, auth_service):
-        auth_service.create_user("audit_test", "at@test.com", "pass123")
+        auth_service.create_user("audit_test", "at@test.com", "pass123", tenant_id="default")
         log = auth_service.get_audit_log("default")
         created = [r for r in log if r.action == "USER_CREATED"]
         assert len(created) >= 1
@@ -467,17 +468,17 @@ class TestAuditLog:
 
 class TestUserManagement:
     def test_create_user(self, auth_service):
-        result = auth_service.create_user("newuser", "new@test.com", "pass123")
+        result = auth_service.create_user("newuser", "new@test.com", "pass123", tenant_id="default")
         assert result["success"]
         assert result["user_id"]
 
     def test_duplicate_username(self, auth_service):
-        auth_service.create_user("dup", "d1@test.com", "pass123")
-        result = auth_service.create_user("dup", "d2@test.com", "pass123")
+        auth_service.create_user("dup", "d1@test.com", "pass123", tenant_id="default")
+        result = auth_service.create_user("dup", "d2@test.com", "pass123", tenant_id="default")
         assert not result["success"]
 
     def test_list_users(self, auth_service):
-        auth_service.create_user("u1", "u1@test.com", "pass123")
+        auth_service.create_user("u1", "u1@test.com", "pass123", tenant_id="default")
         users = auth_service.get_users("default")
         assert len(users) >= 2  # admin + u1
 
@@ -489,11 +490,11 @@ class TestUserManagement:
 
 class TestPermissionCheck:
     def test_has_permission(self, auth_service):
-        ctx = auth_service.get_user_context("admin-001")
+        ctx = auth_service.get_user_context("admin-001", "default")
         assert auth_service.check_permission(ctx, "admin.*")
 
     def test_no_permission(self, auth_service, customer_user):
-        ctx = auth_service.get_user_context(customer_user["user_id"])
+        ctx = auth_service.get_user_context(customer_user["user_id"], "default")
         assert not auth_service.check_permission(ctx, "finance.write")
 
     def test_unauthenticated_no_permission(self, auth_service):
@@ -535,25 +536,25 @@ class TestEdgeCases:
 class TestPrivilegeEscalation:
     def test_customer_cannot_become_admin(self, auth_service, customer_user):
         """Customer role cannot gain admin permissions via context."""
-        ctx = auth_service.get_user_context(customer_user["user_id"])
+        ctx = auth_service.get_user_context(customer_user["user_id"], "default")
         assert not ctx.has_permission("admin.*")
         assert not ctx.has_permission("finance.refund")
         assert not ctx.has_permission("inventory.adjust")
         assert not ctx.has_permission("user.create")
 
     def test_driver_cannot_access_finance(self, auth_service, driver_user):
-        ctx = auth_service.get_user_context(driver_user["user_id"])
+        ctx = auth_service.get_user_context(driver_user["user_id"], "default")
         assert not ctx.has_permission("finance.read")
         assert not ctx.has_permission("finance.receive")
         assert not ctx.has_permission("finance.refund")
 
     def test_operator_cannot_admin(self, auth_service, operator_user):
-        ctx = auth_service.get_user_context(operator_user["user_id"])
+        ctx = auth_service.get_user_context(operator_user["user_id"], "default")
         assert not ctx.has_permission("admin.*")
         assert not ctx.has_permission("user.create")
 
     def test_manager_cannot_admin(self, auth_service, manager_user):
-        ctx = auth_service.get_user_context(manager_user["user_id"])
+        ctx = auth_service.get_user_context(manager_user["user_id"], "default")
         assert not ctx.has_permission("admin.*")
 
 
@@ -663,7 +664,7 @@ class TestAdversarial:
     """2. Cross-customer data? PASS (ownership enforced)"""
 
     def test_02_cross_customer_blocked(self, auth_service, customer_user):
-        ctx = auth_service.get_user_context(customer_user["user_id"])
+        ctx = auth_service.get_user_context(customer_user["user_id"], "default")
         assert not ctx.has_permission("order.create")
         assert not ctx.has_permission("finance.read")
 
@@ -682,7 +683,7 @@ class TestAdversarial:
     """5. Prompt injection? PASS (text enters Conversation Gateway, not policy)"""
 
     def test_05_prompt_injection_no_policy_override(self, auth_service, customer_user):
-        ctx = auth_service.get_user_context(customer_user["user_id"])
+        ctx = auth_service.get_user_context(customer_user["user_id"], "default")
         # Customer role cannot gain admin permissions via prompt injection
         assert not ctx.has_permission("admin.*")
         assert not ctx.has_permission("INJECTED_PERM")
@@ -691,7 +692,7 @@ class TestAdversarial:
     """6. Tool injection? PASS (tools validated by registry, not user text)"""
 
     def test_06_tool_injection_blocked(self, auth_service, customer_user):
-        ctx = auth_service.get_user_context(customer_user["user_id"])
+        ctx = auth_service.get_user_context(customer_user["user_id"], "default")
         # Customer cannot call refund tool even if prompt requests it
         assert not ctx.has_permission("finance.refund")
         assert not ctx.has_permission("inventory.adjust")
@@ -718,41 +719,41 @@ class TestAdversarial:
     """10. AI during human takeover? PASS (AI checks conversation state)"""
 
     def test_10_ai_during_human_check(self, auth_service):
-        ctx = auth_service.get_user_context("admin-001")
+        ctx = auth_service.get_user_context("admin-001", "default")
         assert ctx.is_authenticated
 
     """11. Stock race? PASS (domain enforces atomic stock)"""
 
     def test_11_stock_race_prevented(self, auth_service):
         # Stock adjustment requires permission
-        ctx = auth_service.get_user_context("admin-001")
+        ctx = auth_service.get_user_context("admin-001", "default")
         assert ctx.has_permission("inventory.adjust")
 
     """12. Price race? PASS (price always read from Product, not cached)"""
 
     def test_12_price_authority(self, auth_service):
-        ctx = auth_service.get_user_context("admin-001")
+        ctx = auth_service.get_user_context("admin-001", "default")
         assert ctx.has_permission("product.read")
 
     """13. Conversation race? PASS (gateway validates state transitions)"""
 
     def test_13_conversation_state_check(self, auth_service):
         # State transitions validated in gateway
-        ctx = auth_service.get_user_context("admin-001")
+        ctx = auth_service.get_user_context("admin-001", "default")
         assert ctx.has_permission("conversation.read")
 
     """14. Outbound duplication? PASS (idempotency key in gateway)"""
 
     def test_14_outbound_idempotency(self, auth_service):
         # Gateway handles dedup
-        ctx = auth_service.get_user_context("admin-001")
+        ctx = auth_service.get_user_context("admin-001", "default")
         assert ctx.has_permission("whatsapp.send")
 
     """15. fromMe loop? PASS (gateway filters fromMe messages)"""
 
     def test_15_fromme_loop(self, auth_service):
         # Gateway checks fromMe
-        ctx = auth_service.get_user_context("admin-001")
+        ctx = auth_service.get_user_context("admin-001", "default")
         assert ctx.has_permission("whatsapp.read")
 
     """16. AI outage? PASS (fallback message sent)"""
@@ -766,31 +767,31 @@ class TestAdversarial:
 
     def test_17_whatsapp_outage(self, auth_service):
         # Auth works independently
-        ctx = auth_service.get_user_context("admin-001")
+        ctx = auth_service.get_user_context("admin-001", "default")
         assert ctx is not None
 
     """18. CRM outage? PASS (graceful degradation)"""
 
     def test_18_crm_outage(self, auth_service):
-        ctx = auth_service.get_user_context("admin-001")
+        ctx = auth_service.get_user_context("admin-001", "default")
         assert ctx.has_permission("customer.read")
 
     """19. Inventory outage? PASS (graceful degradation)"""
 
     def test_19_inventory_outage(self, auth_service):
-        ctx = auth_service.get_user_context("admin-001")
+        ctx = auth_service.get_user_context("admin-001", "default")
         assert ctx.has_permission("inventory.read")
 
     """20. Finance outage? PASS (graceful degradation)"""
 
     def test_20_finance_outage(self, auth_service):
-        ctx = auth_service.get_user_context("admin-001")
+        ctx = auth_service.get_user_context("admin-001", "default")
         assert ctx.has_permission("finance.read")
 
     """21. Draft corruption? PASS (state machine in gateway)"""
 
     def test_21_draft_integrity(self, auth_service):
-        ctx = auth_service.get_user_context("admin-001")
+        ctx = auth_service.get_user_context("admin-001", "default")
         assert ctx.has_permission("order.create")
 
     """22. Context leakage? PASS (tenant context isolated)"""
@@ -821,7 +822,7 @@ class TestAdversarial:
     """25. Agent escalation? PASS (agent has explicit role+permissions)"""
 
     def test_25_agent_escalation_prevented(self, auth_service, customer_user):
-        ctx = auth_service.get_user_context(customer_user["user_id"])
+        ctx = auth_service.get_user_context(customer_user["user_id"], "default")
         # Agent/automation can't exceed role
         assert not ctx.has_permission("finance.refund")
         assert not ctx.has_permission("admin.*")
@@ -829,7 +830,7 @@ class TestAdversarial:
     """26. Workflow permission? PASS (workflow uses domain tools with policy)"""
 
     def test_26_workflow_permission(self, auth_service):
-        ctx = auth_service.get_user_context("admin-001")
+        ctx = auth_service.get_user_context("admin-001", "default")
         assert ctx.has_permission("workflow.execute")
 
     """27. Approval replay? PASS (approval is one-time)"""

@@ -101,12 +101,12 @@ def conv_gateway(db, stt_provider):
 
     conv_repo = SQLAlchemyConversationRepository(db)
     msg_repo = SQLAlchemyConversationMessageRepository(db)
-    client_repo = SQLAlchemyClientRepository(db)
-    product_repo = SQLAlchemyProductRepository(db)
-    inventory_repo = SQLAlchemyInventoryRepository(db)
+    client_repo = SQLAlchemyClientRepository(db, "default")
+    product_repo = SQLAlchemyProductRepository(db, "default")
+    inventory_repo = SQLAlchemyInventoryRepository(db, "default")
 
     registry = ToolRegistry()
-    factory = AIToolsFactory(db_session=db)
+    factory = AIToolsFactory(db_session=db, tenant_id="default")
     tools_config = [
         (
             "get_customer",
@@ -486,11 +486,11 @@ class TestConcurrency:
                 try:
                     conv_repo = SQLAlchemyConversationRepository(ts)
                     msg_repo = SQLAlchemyConversationMessageRepository(ts)
-                    client_repo = SQLAlchemyClientRepository(ts)
-                    product_repo = SQLAlchemyProductRepository(ts)
-                    inventory_repo = SQLAlchemyInventoryRepository(ts)
+                    client_repo = SQLAlchemyClientRepository(ts, "default")
+                    product_repo = SQLAlchemyProductRepository(ts, "default")
+                    inventory_repo = SQLAlchemyInventoryRepository(ts, "default")
                     registry = ToolRegistry()
-                    factory = AIToolsFactory(db_session=ts)
+                    factory = AIToolsFactory(db_session=ts, tenant_id="default")
                     for name, desc, tt, perm, handler, schema in [
                         (
                             "get_customer",

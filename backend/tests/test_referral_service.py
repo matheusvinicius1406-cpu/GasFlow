@@ -33,7 +33,7 @@ def db():
 
 def _create_client(db, codigo, nome="Test Client", telefone="11999990000"):
     """Cria um cliente de teste diretamente no banco."""
-    repo = SQLAlchemyClientRepository(db)
+    repo = SQLAlchemyClientRepository(db, "default")
     existing = repo.buscar_por_codigo(codigo)
     if existing:
         return existing

@@ -64,7 +64,7 @@ def sample_client(db):
 
 class TestUpdateClientAddressTool:
     def _tool(self, db):
-        registry = _build_tool_registry(db)
+        registry = _build_tool_registry(db, "default")
         tool = registry.get("update_client_address")
         assert tool is not None, "tool update_client_address deve estar registrado"
         return tool

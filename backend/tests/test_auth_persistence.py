@@ -114,7 +114,7 @@ class TestUserPersistence:
             "test@example.com",
             "password123",
             display_name="Test User",
-            role_name="OPERATOR",
+            role_name="OPERATOR", tenant_id="default",
         )
         assert result["success"] is True
         user_id = result["user_id"]
@@ -130,7 +130,7 @@ class TestUserPersistence:
         auth_service.create_user(
             "testuser",
             "test@example.com",
-            "password123",
+            "password123", tenant_id="default",
         )
         result = auth_service.login("testuser", "password123")
         assert result["success"] is True
@@ -141,7 +141,7 @@ class TestUserPersistence:
         auth_service.create_user(
             "testuser",
             "test@example.com",
-            "oldpassword",
+            "oldpassword", tenant_id="default",
         )
         auth_service.get_user(next(iter(auth_service._users.keys())) if not auth_service._use_db else None)
         # Get user by username

@@ -30,11 +30,11 @@ def db():
 @pytest.fixture
 def factory(db):
     """Factory com sessão compartilhada para isolar rate limit."""
-    return AIToolsFactory(db_session=db)
+    return AIToolsFactory(db_session=db, tenant_id="default")
 
 
 def _create_client(db, codigo, nome="Test Client", telefone="11999990000"):
-    repo = SQLAlchemyClientRepository(db)
+    repo = SQLAlchemyClientRepository(db, "default")
     existing = repo.buscar_por_codigo(codigo)
     if existing:
         return existing

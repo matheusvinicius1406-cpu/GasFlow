@@ -75,7 +75,7 @@ class ReactivationService:
     ):
         self.db = db
         self.client_repo = client_repo
-        self.automation_repo = automation_repo or SQLAlchemyAutomationRepository(db)
+        self.automation_repo = automation_repo or SQLAlchemyAutomationRepository(db, client_repo.tenant_id)
 
     def preview(self, days: Optional[int] = None, limit: int = DEFAULT_LIMIT) -> Dict[str, Any]:
         """Lista quem receberia a mensagem, sem criar executions."""

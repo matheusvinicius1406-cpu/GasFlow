@@ -45,7 +45,7 @@ def db():
 
 @pytest.fixture
 def repo(db):
-    return SQLAlchemyInventoryRepository(db)
+    return SQLAlchemyInventoryRepository(db, "default")
 
 
 def _seed(db, *, full: int, empty: int, codigo: str = PRODUCT) -> None:

@@ -68,7 +68,7 @@ def test_inventory_is_sole_stock_authority(db):
     """PROOF: Order flow uses Inventory.quantity, not Product.estoque."""
     seed_product(db)
     seed_client(db)
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
 
     # Seed inventory with 50 units
     repo.add_stock_atomic("P00001", 50, reason="Initial")
@@ -89,7 +89,7 @@ def test_order_uses_inventory_not_product_estoque(db):
     """PROOF: Order creation validates against Inventory."""
     seed_product(db)
     seed_client(db)
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
     repo.add_stock_atomic("P00001", 10, reason="Initial")
 
     from app.application.order.use_cases import CreateOrderUseCase
@@ -99,10 +99,10 @@ def test_order_uses_inventory_not_product_estoque(db):
     from app.infrastructure.repositories.product_repository import SQLAlchemyProductRepository
 
     use_case = CreateOrderUseCase(
-        order_repo=SQLAlchemyOrderRepository(db),
-        order_item_repo=SQLAlchemyOrderItemRepository(db),
-        client_repo=SQLAlchemyClientRepository(db),
-        product_repo=SQLAlchemyProductRepository(db),
+        order_repo=SQLAlchemyOrderRepository(db, "default"),
+        order_item_repo=SQLAlchemyOrderItemRepository(db, "default"),
+        client_repo=SQLAlchemyClientRepository(db, "default"),
+        product_repo=SQLAlchemyProductRepository(db, "default"),
         inventory_repo=repo,
     )
 
@@ -120,7 +120,7 @@ def test_product_estoque_is_deprecated_read_only(db):
     """PROOF: Product.estoque exists but is NOT written by Order flow."""
     seed_product(db)
     seed_client(db)
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
     repo.add_stock_atomic("P00001", 10, reason="Initial")
 
     # Deduct stock via Inventory
@@ -226,7 +226,7 @@ def test_quantity_cannot_be_negative(db):
 def test_transaction_rollback_on_movement_failure(db):
     """PROOF: If movement insert fails, inventory update is rolled back."""
     seed_product(db)
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
 
     # Add initial stock
     repo.add_stock_atomic("P00001", 50, reason="Initial")
@@ -252,7 +252,7 @@ def test_transaction_rollback_on_movement_failure(db):
 def test_transaction_rollback_on_stock_update_failure(db):
     """PROOF: If stock update fails, movement is not persisted."""
     seed_product(db)
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
 
     # Try to deduct from non-existent product
     with pytest.raises(ValueError, match="não encontrado"):
@@ -273,7 +273,7 @@ def test_order_confirm_does_not_debit_stock(db):
     débito acontece na entrega DELIVERED."""
     seed_product(db)
     seed_client(db)
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
     repo.add_stock_atomic("P00001", 10, reason="Initial")
 
     # Create order
@@ -283,14 +283,14 @@ def test_order_confirm_does_not_debit_stock(db):
     from app.infrastructure.repositories.client_repository import SQLAlchemyClientRepository
     from app.infrastructure.repositories.product_repository import SQLAlchemyProductRepository
 
-    order_repo = SQLAlchemyOrderRepository(db)
-    item_repo = SQLAlchemyOrderItemRepository(db)
+    order_repo = SQLAlchemyOrderRepository(db, "default")
+    item_repo = SQLAlchemyOrderItemRepository(db, "default")
 
     create_uc = CreateOrderUseCase(
         order_repo=order_repo,
         order_item_repo=item_repo,
-        client_repo=SQLAlchemyClientRepository(db),
-        product_repo=SQLAlchemyProductRepository(db),
+        client_repo=SQLAlchemyClientRepository(db, "default"),
+        product_repo=SQLAlchemyProductRepository(db, "default"),
         inventory_repo=repo,
     )
     order = create_uc.execute(
@@ -322,7 +322,7 @@ def test_order_cancel_returns_stock(db):
     nada foi debitado na confirmação."""
     seed_product(db)
     seed_client(db)
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
     repo.add_stock_atomic("P00001", 10, reason="Initial")
 
     from app.application.order.use_cases import CreateOrderUseCase, UpdateOrderStatusUseCase
@@ -331,14 +331,14 @@ def test_order_cancel_returns_stock(db):
     from app.infrastructure.repositories.client_repository import SQLAlchemyClientRepository
     from app.infrastructure.repositories.product_repository import SQLAlchemyProductRepository
 
-    order_repo = SQLAlchemyOrderRepository(db)
-    item_repo = SQLAlchemyOrderItemRepository(db)
+    order_repo = SQLAlchemyOrderRepository(db, "default")
+    item_repo = SQLAlchemyOrderItemRepository(db, "default")
 
     create_uc = CreateOrderUseCase(
         order_repo=order_repo,
         order_item_repo=item_repo,
-        client_repo=SQLAlchemyClientRepository(db),
-        product_repo=SQLAlchemyProductRepository(db),
+        client_repo=SQLAlchemyClientRepository(db, "default"),
+        product_repo=SQLAlchemyProductRepository(db, "default"),
         inventory_repo=repo,
     )
     order = create_uc.execute(
@@ -373,7 +373,7 @@ def test_multi_item_partial_failure_rollback(db):
     db.commit()
     seed_client(db)
 
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
     repo.add_stock_atomic("P00001", 10, reason="Initial A")
     repo.add_stock_atomic("P00002", 1, reason="Initial B")  # Only 1 unit!
 
@@ -384,10 +384,10 @@ def test_multi_item_partial_failure_rollback(db):
     from app.infrastructure.repositories.product_repository import SQLAlchemyProductRepository
 
     use_case = CreateOrderUseCase(
-        order_repo=SQLAlchemyOrderRepository(db),
-        order_item_repo=SQLAlchemyOrderItemRepository(db),
-        client_repo=SQLAlchemyClientRepository(db),
-        product_repo=SQLAlchemyProductRepository(db),
+        order_repo=SQLAlchemyOrderRepository(db, "default"),
+        order_item_repo=SQLAlchemyOrderItemRepository(db, "default"),
+        client_repo=SQLAlchemyClientRepository(db, "default"),
+        product_repo=SQLAlchemyProductRepository(db, "default"),
         inventory_repo=repo,
     )
 
@@ -419,7 +419,7 @@ def test_order_same_deduction_twice(db):
     """PROOF (Decisão B3a): Same order confirmed twice → 0 SALE, stock = 10."""
     seed_product(db)
     seed_client(db)
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
     repo.add_stock_atomic("P00001", 10, reason="Initial")
 
     from app.application.order.use_cases import CreateOrderUseCase, UpdateOrderStatusUseCase
@@ -428,14 +428,14 @@ def test_order_same_deduction_twice(db):
     from app.infrastructure.repositories.client_repository import SQLAlchemyClientRepository
     from app.infrastructure.repositories.product_repository import SQLAlchemyProductRepository
 
-    order_repo = SQLAlchemyOrderRepository(db)
-    item_repo = SQLAlchemyOrderItemRepository(db)
+    order_repo = SQLAlchemyOrderRepository(db, "default")
+    item_repo = SQLAlchemyOrderItemRepository(db, "default")
 
     create_uc = CreateOrderUseCase(
         order_repo=order_repo,
         order_item_repo=item_repo,
-        client_repo=SQLAlchemyClientRepository(db),
-        product_repo=SQLAlchemyProductRepository(db),
+        client_repo=SQLAlchemyClientRepository(db, "default"),
+        product_repo=SQLAlchemyProductRepository(db, "default"),
         inventory_repo=repo,
     )
     order = create_uc.execute(
@@ -479,7 +479,7 @@ def test_order_cancel_idempotent(db):
     """PROOF (Decisão B3a): Double cancel generates no movements."""
     seed_product(db)
     seed_client(db)
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
     repo.add_stock_atomic("P00001", 10, reason="Initial")
 
     from app.application.order.use_cases import CreateOrderUseCase, UpdateOrderStatusUseCase
@@ -488,14 +488,14 @@ def test_order_cancel_idempotent(db):
     from app.infrastructure.repositories.client_repository import SQLAlchemyClientRepository
     from app.infrastructure.repositories.product_repository import SQLAlchemyProductRepository
 
-    order_repo = SQLAlchemyOrderRepository(db)
-    item_repo = SQLAlchemyOrderItemRepository(db)
+    order_repo = SQLAlchemyOrderRepository(db, "default")
+    item_repo = SQLAlchemyOrderItemRepository(db, "default")
 
     create_uc = CreateOrderUseCase(
         order_repo=order_repo,
         order_item_repo=item_repo,
-        client_repo=SQLAlchemyClientRepository(db),
-        product_repo=SQLAlchemyProductRepository(db),
+        client_repo=SQLAlchemyClientRepository(db, "default"),
+        product_repo=SQLAlchemyProductRepository(db, "default"),
         inventory_repo=repo,
     )
     order = create_uc.execute(
@@ -539,7 +539,7 @@ def test_order_cancel_idempotent(db):
 def test_concurrent_deduction_real_db(db):
     """PROOF: Two concurrent deductions — one succeeds, one fails."""
     seed_product(db)
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
     repo.add_stock_atomic("P00001", 10, reason="Initial")
 
     # Use sequential operations to prove atomicity
@@ -557,7 +557,7 @@ def test_concurrent_deduction_real_db(db):
 def test_concurrent_same_order_idempotent(db):
     """PROOF: Same order processed twice — idempotent."""
     seed_product(db)
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
     repo.add_stock_atomic("P00001", 10, reason="Initial")
 
     # First deduction
@@ -600,7 +600,7 @@ def test_sqlite_pragmas_real(db):
 def test_negative_stock_impossible(db):
     """PROOF: Stock can never go negative."""
     seed_product(db)
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
     repo.add_stock_atomic("P00001", 5, reason="Initial")
 
     with pytest.raises(ValueError, match="insuficiente"):
@@ -613,7 +613,7 @@ def test_negative_stock_impossible(db):
 def test_balance_before_after_consistent(db):
     """PROOF: balance_before + delta = balance_after for every movement."""
     seed_product(db)
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
 
     repo.add_stock_atomic("P00001", 50, reason="Initial")  # 0→50
     repo.add_stock_atomic("P00001", 20, reason="Purchase")  # 50→70
@@ -639,7 +639,7 @@ def test_balance_before_after_consistent(db):
 def test_ledger_reconstruction_matches_inventory(db):
     """PROOF: Sum of movements reconstructs to current inventory."""
     seed_product(db)
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
 
     repo.add_stock_atomic("P00001", 50, reason="Initial")  # +50
     repo.add_stock_atomic("P00001", 20, reason="Purchase")  # +20
@@ -691,7 +691,7 @@ def test_cancel_after_confirm_returns_stock(db):
     stock unchanged (débito é na entrega DELIVERED)."""
     seed_product(db)
     seed_client(db)
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
     repo.add_stock_atomic("P00001", 10, reason="Initial")
 
     from app.application.order.use_cases import CreateOrderUseCase, UpdateOrderStatusUseCase
@@ -700,14 +700,14 @@ def test_cancel_after_confirm_returns_stock(db):
     from app.infrastructure.repositories.client_repository import SQLAlchemyClientRepository
     from app.infrastructure.repositories.product_repository import SQLAlchemyProductRepository
 
-    order_repo = SQLAlchemyOrderRepository(db)
-    item_repo = SQLAlchemyOrderItemRepository(db)
+    order_repo = SQLAlchemyOrderRepository(db, "default")
+    item_repo = SQLAlchemyOrderItemRepository(db, "default")
 
     create_uc = CreateOrderUseCase(
         order_repo=order_repo,
         order_item_repo=item_repo,
-        client_repo=SQLAlchemyClientRepository(db),
-        product_repo=SQLAlchemyProductRepository(db),
+        client_repo=SQLAlchemyClientRepository(db, "default"),
+        product_repo=SQLAlchemyProductRepository(db, "default"),
         inventory_repo=repo,
     )
     order = create_uc.execute(
@@ -755,7 +755,7 @@ def test_cancel_pending_no_stock_change(db):
     """Scenario B: PENDING → CANCEL (no stock was deducted)."""
     seed_product(db)
     seed_client(db)
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
     repo.add_stock_atomic("P00001", 10, reason="Initial")
 
     from app.application.order.use_cases import CreateOrderUseCase, UpdateOrderStatusUseCase
@@ -764,14 +764,14 @@ def test_cancel_pending_no_stock_change(db):
     from app.infrastructure.repositories.client_repository import SQLAlchemyClientRepository
     from app.infrastructure.repositories.product_repository import SQLAlchemyProductRepository
 
-    order_repo = SQLAlchemyOrderRepository(db)
-    item_repo = SQLAlchemyOrderItemRepository(db)
+    order_repo = SQLAlchemyOrderRepository(db, "default")
+    item_repo = SQLAlchemyOrderItemRepository(db, "default")
 
     create_uc = CreateOrderUseCase(
         order_repo=order_repo,
         order_item_repo=item_repo,
-        client_repo=SQLAlchemyClientRepository(db),
-        product_repo=SQLAlchemyProductRepository(db),
+        client_repo=SQLAlchemyClientRepository(db, "default"),
+        product_repo=SQLAlchemyProductRepository(db, "default"),
         inventory_repo=repo,
     )
     order = create_uc.execute(
@@ -818,7 +818,7 @@ def test_product_use_case_allows_estoque_write(db):
     from app.application.product.use_cases import CreateProductUseCase
     from app.infrastructure.repositories.product_repository import SQLAlchemyProductRepository
 
-    use_case = CreateProductUseCase(SQLAlchemyProductRepository(db))
+    use_case = CreateProductUseCase(SQLAlchemyProductRepository(db, "default"))
     product = use_case.execute({"nome": "Test", "tipo": "GAS", "preco": 100.0, "estoque": 42})
     # Product.estoque is set to 42
     assert product.estoque == 42
@@ -835,7 +835,7 @@ def test_product_use_case_allows_estoque_write(db):
 def test_product_soft_delete_preserves_inventory(db):
     """PROOF: Soft-deleting product preserves inventory and movements."""
     seed_product(db)
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
     repo.add_stock_atomic("P00001", 50, reason="Initial")
     repo.deduct_stock_atomic("P00001", 10, reason="Sale")
 
@@ -909,7 +909,7 @@ def test_persistence_file_based():
         db1.add(p)
         db1.commit()
 
-        repo1 = SQLAlchemyInventoryRepository(db1)
+        repo1 = SQLAlchemyInventoryRepository(db1, "default")
         repo1.add_stock_atomic("P00001", 50, reason="Initial")
         repo1.deduct_stock_atomic("P00001", 10, reason="Sale")
         db1.close()
@@ -948,7 +948,7 @@ def test_persistence_file_based():
 def test_adversarial_01_divergence(db):
     """1. Product and Inventory can diverge? PASS — Inventory is authority."""
     seed_product(db)
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
     repo.add_stock_atomic("P00001", 50, reason="Initial")
     # Product.estoque stays 0, Inventory.quantity = 50
     # Order flow uses Inventory, not Product.estoque
@@ -968,7 +968,7 @@ def test_adversarial_02_two_inventory(db):
 def test_adversarial_03_negative_stock(db):
     """3. Can stock go negative? FAIL — atomic UPDATE prevents it."""
     seed_product(db)
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
     repo.add_stock_atomic("P00001", 5, reason="Initial")
     with pytest.raises(ValueError):
         repo.deduct_stock_atomic("P00001", 6, reason="Sale")
@@ -989,7 +989,7 @@ def test_adversarial_05_alter_balance_after(db):
 def test_adversarial_06_movement_without_stock_change(db):
     """6. Can movement exist without stock change? FAIL — single transaction."""
     seed_product(db)
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
     repo.add_stock_atomic("P00001", 50, reason="Initial")
     db.query(InventoryModel).filter(InventoryModel.product_codigo == "P00001").first()
     movements = db.query(StockMovementModel).filter(StockMovementModel.product_codigo == "P00001").count()
@@ -999,7 +999,7 @@ def test_adversarial_06_movement_without_stock_change(db):
 def test_adversarial_07_stock_change_without_movement(db):
     """7. Can stock change without movement? FAIL — all via atomic methods."""
     seed_product(db)
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
     repo.add_stock_atomic("P00001", 50, reason="Initial")
     repo.deduct_stock_atomic("P00001", 10, reason="Sale")
     movements = db.query(StockMovementModel).filter(StockMovementModel.product_codigo == "P00001").count()
@@ -1009,7 +1009,7 @@ def test_adversarial_07_stock_change_without_movement(db):
 def test_adversarial_08_duplicate_sale(db):
     """8. Same order generates two SALE? FAIL — idempotency."""
     seed_product(db)
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
     repo.add_stock_atomic("P00001", 50, reason="Initial")
     repo.deduct_stock_atomic("P00001", 10, reason="Sale", reference_type="ORDER", reference_id="000001")
     with pytest.raises(ValueError):
@@ -1019,7 +1019,7 @@ def test_adversarial_08_duplicate_sale(db):
 def test_adversarial_09_double_cancel(db):
     """9. Cancel twice generates two RETURN? FAIL — idempotency."""
     seed_product(db)
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
     repo.add_stock_atomic("P00001", 50, reason="Initial")
     repo.return_stock_atomic("P00001", 10, reason="Cancel", reference_type="ORDER_RETURN", reference_id="000001")
     with pytest.raises(ValueError):
@@ -1029,7 +1029,7 @@ def test_adversarial_09_double_cancel(db):
 def test_adversarial_10_concurrent_orders(db):
     """10. Two simultaneous orders leave incorrect balance? FAIL — atomic UPDATE."""
     seed_product(db)
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
     repo.add_stock_atomic("P00001", 10, reason="Initial")
     repo.deduct_stock_atomic("P00001", 7, reason="Order A", reference_type="ORDER", reference_id="000001")
     with pytest.raises(ValueError):
@@ -1044,7 +1044,7 @@ def test_adversarial_11_multi_item_partial(db):
     p2 = ProductModel(codigo="P00002", nome="B", tipo="GAS", preco=50.0, estoque=0)
     db.add(p2)
     db.commit()
-    repo = SQLAlchemyInventoryRepository(db)
+    repo = SQLAlchemyInventoryRepository(db, "default")
     repo.add_stock_atomic("P00001", 10, reason="A")
     repo.add_stock_atomic("P00002", 1, reason="B")
     seed_client(db)
@@ -1056,10 +1056,10 @@ def test_adversarial_11_multi_item_partial(db):
     from app.infrastructure.repositories.product_repository import SQLAlchemyProductRepository
 
     use_case = CreateOrderUseCase(
-        order_repo=SQLAlchemyOrderRepository(db),
-        order_item_repo=SQLAlchemyOrderItemRepository(db),
-        client_repo=SQLAlchemyClientRepository(db),
-        product_repo=SQLAlchemyProductRepository(db),
+        order_repo=SQLAlchemyOrderRepository(db, "default"),
+        order_item_repo=SQLAlchemyOrderItemRepository(db, "default"),
+        client_repo=SQLAlchemyClientRepository(db, "default"),
+        product_repo=SQLAlchemyProductRepository(db, "default"),
         inventory_repo=repo,
     )
     with pytest.raises(ValueError):

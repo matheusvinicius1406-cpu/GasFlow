@@ -10,9 +10,9 @@ marcador perderia dados no primeiro boot, sem confirmação. Contrato novo:
 - com a flag e marcador ilegível, aborta sem apagar (fail-closed) — antes,
   erro de leitura do marcador seguia para os DELETEs.
 
-E o `TenantMixin`: omitir `tenant_id` mantém o fallback compatível para
-`default`, mas com warning; passar `default` explícito (contexto canônico
-da empresa) não gera warning.
+E o `TenantMixin`: omitir/vazar `tenant_id` levanta ValueError (fail-closed,
+PR #105); passar `default` explícito (contexto canônico da empresa) não gera
+warning.
 """
 
 import logging
@@ -110,14 +110,19 @@ def _tenant_logger():
     return logger
 
 
-def test_tenant_mixin_omissao_cai_no_default_com_warning(caplog):
+def test_tenant_mixin_omissao_recusa_fail_closed(caplog):
+    """PR #105 endureceu: omissão/vazio levanta ValueError na construção."""
     _tenant_logger()
-    with caplog.at_level(logging.WARNING, logger="gasflow.tenant"):
-        repo = TenantMixin(db=object())  # type: ignore[arg-type]
+    with caplog.at_level(logging.ERROR, logger="gasflow.tenant"):
+        try:
+            TenantMixin(db=object())  # type: ignore[arg-type]
+        except ValueError:
+            pass
+        else:  # pragma: no cover — regressão do fail-closed
+            raise AssertionError("TenantMixin sem tenant_id deveria levantar ValueError")
 
-    assert repo.tenant_id == "default"
     assert any(
-        r.name == "gasflow.tenant" and "tenant.default_fallback" in r.getMessage()
+        r.name == "gasflow.tenant" and "tenant.context_missing" in r.getMessage()
         for r in caplog.records
     )
 

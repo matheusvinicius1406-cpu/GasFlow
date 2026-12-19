@@ -688,7 +688,7 @@ class TestAdversarial:
         try:
             repo = SQLAlchemyIdempotencyRepository(db)
             for i in range(10):
-                assert repo.exists(f"sync-key-{i}"), f"sync-key-{i} not found in DB"
+                assert repo.exists(f"sync-key-{i}", "default"), f"sync-key-{i} not found in DB"
         finally:
             db.close()
 

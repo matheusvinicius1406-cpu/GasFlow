@@ -328,8 +328,10 @@ class DriverSessionRecord(Base):
     last_seen_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
     def to_dict(self) -> dict:
+        # Sem "token": o valor guardado é o HASH da sessão. Devolvê-lo
+        # fazia o logout revogar pelo hash (não revogava nada) e expunha
+        # material de sessão a qualquer chamador do dict.
         return {
-            "token": self.token,
             "driver_id": self.driver_id,
             "tenant_id": self.tenant_id,
             "role": self.role,

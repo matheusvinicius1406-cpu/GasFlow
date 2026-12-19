@@ -355,8 +355,8 @@ class TestExpenseAtomicity:
 
         s1, s2 = Session(bind=engine), Session(bind=engine)
         try:
-            winner = SQLAlchemyExpenseRepository(s1).cancel(expense_id)
-            loser = SQLAlchemyExpenseRepository(s2).cancel(expense_id)
+            winner = SQLAlchemyExpenseRepository(s1, "default").cancel(expense_id)
+            loser = SQLAlchemyExpenseRepository(s2, "default").cancel(expense_id)
         finally:
             s1.close()
             s2.close()
@@ -378,10 +378,10 @@ class TestExpenseAtomicity:
 
         s1, s2 = Session(bind=engine), Session(bind=engine)
         try:
-            first = SQLAlchemyExpenseRepository(s1).edit(
+            first = SQLAlchemyExpenseRepository(s1, "default").edit(
                 expense_id, amount=Decimal("60.00"), expected_amount=Decimal("100.00")
             )
-            stale = SQLAlchemyExpenseRepository(s2).edit(
+            stale = SQLAlchemyExpenseRepository(s2, "default").edit(
                 expense_id, amount=Decimal("50.00"), expected_amount=Decimal("100.00")
             )
         finally:

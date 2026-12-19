@@ -29,7 +29,7 @@ def _is_valid_codigo(codigo: Optional[str]) -> bool:
 class SQLAlchemyDeliveryDriverRepository(TenantMixin, DeliveryDriverRepository):
     """Implementação do repositório de entregadores usando SQLAlchemy."""
 
-    def __init__(self, db: Session, tenant_id: str = "default"):
+    def __init__(self, db: Session, tenant_id: str):
         super().__init__(db, tenant_id)
 
     def _to_entity(self, model: DeliveryDriverModel) -> DeliveryDriver:

@@ -133,7 +133,7 @@ def agent_engine(policy_engine, approval_engine):
     db = Session()
 
     registry = ToolRegistry()
-    factory = AIToolsFactory(db_session=db)
+    factory = AIToolsFactory(db_session=db, tenant_id="default")
     for name, desc, handler in [
         ("get_customer", "Buscar", factory.get_customer),
         ("get_customer_360", "360", factory.get_customer_360),

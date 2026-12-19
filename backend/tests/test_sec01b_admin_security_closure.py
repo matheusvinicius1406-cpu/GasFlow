@@ -282,23 +282,23 @@ def test_revoked_membership_loses_access_despite_permission_override(client, env
     _db_exec("DELETE FROM auth_memberships WHERE user_id = :uid", {"uid": user_id})
     assert _db_scalar("SELECT COUNT(*) FROM auth_memberships WHERE user_id = :uid", {"uid": user_id}) == 0
 
-    # 4) Sessão segue viva (allowlist de /auth), mas sem autorização alguma:
-    #    nem o cache anterior, nem o override, nem admin.* sobrevivem.
+    # 4) Fail-closed (empresa única): sem membership a sessão nem
+    #    valida — nem o cache anterior, nem o override, nem admin.*
+    #    sobrevivem, e não há fallback OPERATOR.
     res = client.get("/auth/me", headers=headers)
-    assert res.status_code == 200, res.text
-    assert res.json()["role"] == "OPERATOR"
+    assert res.status_code == 401, res.text
 
     res = client.get("/admin/users", headers=headers)
-    assert res.status_code == 403, res.text
+    assert res.status_code == 401, res.text
     res = client.get("/admin/roles", headers=headers)
-    assert res.status_code == 403, res.text
+    assert res.status_code == 401, res.text
     res = client.put("/settings/key/site_name", headers=headers, json={"value": "X"})
-    assert res.status_code == 403, res.text
+    assert res.status_code == 401, res.text
 
 
 def test_user_without_membership_gains_no_access_by_override(client, env):
-    """Usuário que NUNCA teve membership no tenant da sessão: override de
-    permissão não abre porta — 403 em toda superfície administrativa."""
+    """Usuário que NUNCA teve membership: override de permissão não abre
+    porta — o próprio login é recusado (fail-closed)."""
     suffix = env["suffix"]
     username = f"nomem_{suffix}"
     res = client.post(
@@ -323,11 +323,9 @@ def test_user_without_membership_gains_no_access_by_override(client, env):
         {"uid": user_id},
     )
 
-    headers = _headers(_login(client, username, USER_PW)["token"])
-    assert client.get("/admin/users", headers=headers).status_code == 403
-    assert client.get("/admin/audit", headers=headers).status_code == 403
-    # Leitura pública de papel (qualquer autenticado) segue respondendo.
-    assert client.get("/auth/roles", headers=headers).status_code == 200
+    res = client.post("/auth/login", json={"username": username, "password": USER_PW})
+    assert res.status_code == 401, res.text
+    assert "no company membership" in res.json()["detail"]
 
 
 # ── 5. Provisionamento legado global (/auth/users) ──────

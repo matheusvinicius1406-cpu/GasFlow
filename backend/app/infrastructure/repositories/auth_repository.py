@@ -17,6 +17,11 @@ from typing import Optional, List, Dict, Tuple
 from datetime import datetime
 from sqlalchemy.orm import Session
 
+from app.domain.security.models import (
+    hash_session_token,
+    is_hashed_session_token,
+    verify_session_token,
+)
 from app.infrastructure.repositories.auth_model import (
     AuthUserModel,
     AuthSessionModel,
@@ -47,7 +52,16 @@ class SQLAlchemyUserRepository:
         display_name: str = "",
         password_hash: str = "",
         status: str = "ACTIVE",
+        role_id: Optional[str] = None,
+        commit: bool = True,
     ) -> AuthUserModel:
+        """Cria o usuário; `commit=False` só faz flush.
+
+        Quem compõe uma operação atômica (usuário + membership + audit)
+        passa `commit=False` em cada passo e commita uma vez no fim —
+        qualquer falha depois do flush é desfeita pelo rollback do
+        chamador, sem usuário órfão commitado no meio do caminho.
+        """
         model = AuthUserModel(
             id=user_id,
             username=username,
@@ -55,10 +69,14 @@ class SQLAlchemyUserRepository:
             display_name=display_name or username,
             password_hash=password_hash,
             status=status,
+            role_id=role_id,
         )
         self.db.add(model)
-        self.db.commit()
-        self.db.refresh(model)
+        if commit:
+            self.db.commit()
+            self.db.refresh(model)
+        else:
+            self.db.flush()
         return model
 
     def update(self, user_id: str, **kwargs) -> Optional[AuthUserModel]:
@@ -91,14 +109,44 @@ class SQLAlchemySessionRepository:
         self.db = db
 
     def get_by_token(self, token: str) -> Optional[AuthSessionModel]:
-        return (
+        """Resolve a sessão pelo token opaco apresentado.
+
+        A coluna guarda `sha256:<hex>` do token (nunca o token em claro):
+        a busca hasheia o apresentado e a conferência final é
+        constant-time (`verify_session_token`). Transição: linha legada
+        ainda em claro continua válida — é encontrada pela forma antiga e
+        REESCRITA hasheada neste primeiro uso, sem invalidar a sessão
+        viva nem exigir novo login. Depois do upgrade, o valor em claro
+        não existe mais no banco.
+        """
+        if not token:
+            return None
+        model = (
+            self.db.query(AuthSessionModel)
+            .filter(
+                AuthSessionModel.token == hash_session_token(token),
+                AuthSessionModel.status == "ACTIVE",
+            )
+            .first()
+        )
+        if model is not None:
+            return model if verify_session_token(token, model.token) else None
+        legacy = (
             self.db.query(AuthSessionModel)
             .filter(
                 AuthSessionModel.token == token,
                 AuthSessionModel.status == "ACTIVE",
             )
+            .populate_existing()
             .first()
         )
+        if legacy is None or is_hashed_session_token(legacy.token):
+            return None
+        if not verify_session_token(token, legacy.token):
+            return None
+        legacy.token = hash_session_token(token)
+        self.db.commit()
+        return legacy
 
     def get_by_id(self, session_id: str) -> Optional[AuthSessionModel]:
         return self.db.query(AuthSessionModel).filter(AuthSessionModel.id == session_id).first()
@@ -118,7 +166,9 @@ class SQLAlchemySessionRepository:
             id=session_id,
             user_id=user_id,
             tenant_id=tenant_id,
-            token=token,
+            # Só o hash vai ao banco; o token em claro existe apenas na
+            # resposta do login e no cliente.
+            token=hash_session_token(token),
             status="ACTIVE",
             expires_at=expires_at,
             ip_address=ip_address,
@@ -142,7 +192,25 @@ class SQLAlchemySessionRepository:
         return True
 
     def revoke_by_token(self, token: str) -> bool:
-        model = self.db.query(AuthSessionModel).filter(AuthSessionModel.token == token).first()
+        if not token:
+            return False
+        model = (
+            self.db.query(AuthSessionModel)
+            .filter(AuthSessionModel.token == hash_session_token(token))
+            .first()
+        )
+        if model is None:
+            # Linha legada em claro (pré-hash): revogar também funciona.
+            model = (
+                self.db.query(AuthSessionModel)
+                .filter(AuthSessionModel.token == token)
+                .populate_existing()
+                .first()
+            )
+            if model is not None and is_hashed_session_token(model.token):
+                model = None
+        if model is not None and not verify_session_token(token, model.token):
+            return False
         if not model:
             return False
         model.status = "REVOKED"
@@ -265,15 +333,18 @@ class SQLAlchemyTenantRepository:
     def get_by_tenant_id(self, tenant_id: str) -> Optional[AuthTenantModel]:
         return self.db.query(AuthTenantModel).filter(AuthTenantModel.tenant_id == tenant_id).first()
 
-    def create(self, tenant_id: str, name: str) -> AuthTenantModel:
+    def create(self, tenant_id: str, name: str, commit: bool = True) -> AuthTenantModel:
         model = AuthTenantModel(
             id=tenant_id,
             tenant_id=tenant_id,
             name=name,
         )
         self.db.add(model)
-        self.db.commit()
-        self.db.refresh(model)
+        if commit:
+            self.db.commit()
+            self.db.refresh(model)
+        else:
+            self.db.flush()
         return model
 
     def list_all(self) -> List[AuthTenantModel]:
@@ -327,15 +398,52 @@ class SQLAlchemyMembershipRepository:
         )
 
     def get_first_for_user(self, user_id: str) -> Optional[AuthMembershipModel]:
+        """Primeira membership em ordem DETERMINÍSTICA.
+
+        Sem ORDER BY, o "primeiro" é o que o banco devolver — o login
+        podia cair em tenant/papel diferentes entre execuções. A
+        preferência pela empresa é do AuthService; aqui só a ordem é
+        estável: (tenant_id, created_at, id).
+
+        NÃO usar para autorizar sessão: com memberships em tenants
+        distintos, "a primeira" continua sendo uma escolha arbitrária
+        de contexto — o AuthService resolve via `list_for_user` e
+        recusa ambiguidade (fail-closed, empresa única).
+        """
         return (
             self.db.query(AuthMembershipModel)
             .filter(
                 AuthMembershipModel.user_id == user_id,
             )
+            .order_by(
+                AuthMembershipModel.tenant_id,
+                AuthMembershipModel.created_at,
+                AuthMembershipModel.id,
+            )
             .first()
         )
 
-    def create(self, user_id: str, tenant_id: str, role_id: str) -> AuthMembershipModel:
+    def list_for_user(self, user_id: str) -> List[AuthMembershipModel]:
+        """Todas as memberships do usuário, em ordem determinística.
+
+        É a entrada do resolvedor de contexto canônico: ele precisa ver
+        TODAS para recusar ambiguidade (2+ tenants), em vez de escolher
+        uma — `get_first_for_user` não serve para autorizar sessão.
+        """
+        return (
+            self.db.query(AuthMembershipModel)
+            .filter(AuthMembershipModel.user_id == user_id)
+            .order_by(
+                AuthMembershipModel.tenant_id,
+                AuthMembershipModel.created_at,
+                AuthMembershipModel.id,
+            )
+            .all()
+        )
+
+    def create(
+        self, user_id: str, tenant_id: str, role_id: str, commit: bool = True
+    ) -> AuthMembershipModel:
         import uuid as _uuid
 
         model = AuthMembershipModel(
@@ -345,8 +453,11 @@ class SQLAlchemyMembershipRepository:
             role_id=role_id,
         )
         self.db.add(model)
-        self.db.commit()
-        self.db.refresh(model)
+        if commit:
+            self.db.commit()
+            self.db.refresh(model)
+        else:
+            self.db.flush()
         return model
 
     def list_for_tenant(self, tenant_id: str) -> List[AuthMembershipModel]:
@@ -374,6 +485,7 @@ class SQLAlchemyAuditRepository:
         before_json: Optional[Dict] = None,
         after_json: Optional[Dict] = None,
         platform: str = "",
+        commit: bool = True,
     ) -> AuthAuditModel:
         import uuid
 
@@ -394,7 +506,12 @@ class SQLAlchemyAuditRepository:
             platform=platform,
         )
         self.db.add(model)
-        self.db.commit()
+        if commit:
+            self.db.commit()
+        else:
+            # Audit na mesma transação da mutação que ele registra:
+            # ou os dois persistem, ou nenhum.
+            self.db.flush()
         return model
 
     def list_for_tenant(self, tenant_id: str, limit: int = 50) -> List[AuthAuditModel]:

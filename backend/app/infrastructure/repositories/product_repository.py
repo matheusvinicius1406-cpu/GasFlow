@@ -13,7 +13,7 @@ from app.infrastructure.repositories.tenant_mixin import TenantMixin
 class SQLAlchemyProductRepository(TenantMixin, ProductRepository):
     """Implementação do repositório de produtos usando SQLAlchemy."""
 
-    def __init__(self, db: Session, tenant_id: str = "default"):
+    def __init__(self, db: Session, tenant_id: str):
         super().__init__(db, tenant_id)
 
     def _to_entity(self, model: ProductModel) -> Product:

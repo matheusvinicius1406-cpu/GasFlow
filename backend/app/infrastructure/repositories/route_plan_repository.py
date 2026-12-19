@@ -20,7 +20,7 @@ from app.infrastructure.repositories.tenant_mixin import TenantMixin
 class SQLAlchemyRoutePlanRepository(TenantMixin):
     """Repository for optimized route plans (upsert per tenant+driver)."""
 
-    def __init__(self, db: Session, tenant_id: str = "default"):
+    def __init__(self, db: Session, tenant_id: str):
         super().__init__(db, tenant_id)
 
     def save_plan(

@@ -20,7 +20,7 @@ class SQLAlchemyClientRepository(TenantMixin, ClientRepository):
     # (999), então 500 é o teto seguro para o lote inteiro caber em 1 query.
     _BULK_IN = 500
 
-    def __init__(self, db: Session, tenant_id: str = "default"):
+    def __init__(self, db: Session, tenant_id: str):
         super().__init__(db, tenant_id)
 
     def _to_entity(self, model: ClientModel) -> Client:

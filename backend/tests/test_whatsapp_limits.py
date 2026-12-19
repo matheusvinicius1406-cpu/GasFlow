@@ -126,7 +126,7 @@ class TestToolsImplSignupRateIntegration:
 
         monkeypatch.setattr(AIToolsFactory, "_SIGNUP_RATE_WINDOW", 0.05, raising=False)
 
-        factory = AIToolsFactory(db_session=object())
+        factory = AIToolsFactory(db_session=object(), tenant_id="default")
         for i in range(3):
             assert factory._check_signup_rate("11999990001") is None
         assert factory._check_signup_rate("11999990001") == "RATE_LIMITED_PHONE"
@@ -138,7 +138,7 @@ class TestToolsImplSignupRateIntegration:
 
         monkeypatch.setattr(AIToolsFactory, "_SIGNUP_RATE_WINDOW", 0.05, raising=False)
 
-        factory = AIToolsFactory(db_session=object())
+        factory = AIToolsFactory(db_session=object(), tenant_id="default")
         # 5 IPs válidos com telefones distintos (nenhum atinge o limite de phone)
         for i in range(5):
             assert factory._check_signup_rate(f"1199999001{i}", ip="10.0.0.1") is None

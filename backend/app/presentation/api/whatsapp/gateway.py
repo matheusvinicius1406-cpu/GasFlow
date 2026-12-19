@@ -99,10 +99,10 @@ class ReplyRequest(BaseModel):
 # ── Helpers ──────────────────────────────────────────────
 
 
-def _build_tool_registry(db) -> ToolRegistry:
-    """Build tool registry for AI engine."""
+def _build_tool_registry(db, tenant_id: str) -> ToolRegistry:
+    """Build tool registry for AI engine (tenant do contexto autenticado)."""
     registry = ToolRegistry()
-    factory = AIToolsFactory(db_session=db)
+    factory = AIToolsFactory(db_session=db, tenant_id=tenant_id)
 
     registry.register(
         ToolDefinition(
@@ -340,7 +340,6 @@ def _build_tool_registry(db) -> ToolRegistry:
                     "rua": {"type": "string"},
                     "numero": {"type": "string"},
                     "bairro": {"type": "string"},
-                    "tenant_id": {"type": "string"},
                     "ip": {"type": "string"},
                 },
                 "required": ["invite_token", "name", "phone"],
@@ -358,7 +357,6 @@ def _build_tool_registry(db) -> ToolRegistry:
                 "type": "object",
                 "properties": {
                     "customer_codigo": {"type": "string"},
-                    "tenant_id": {"type": "string"},
                 },
                 "required": ["customer_codigo"],
             },
@@ -388,7 +386,7 @@ async def process_incoming(
 
     conv_repo = SQLAlchemyConversationRepository(db, ctx.tenant_id)
     msg_repo = SQLAlchemyConversationMessageRepository(db)
-    registry = _build_tool_registry(db)
+    registry = _build_tool_registry(db, ctx.tenant_id)
     ai_engine = AIEngine(llm_provider=get_llm_provider(), tool_registry=registry)
 
     # Get repositories for customer/product resolution
@@ -400,8 +398,8 @@ async def process_incoming(
         message_repo=msg_repo,
         ai_engine=ai_engine,
         customer_repository=SQLAlchemyClientRepository(db, ctx.tenant_id),
-        product_repository=SQLAlchemyProductRepository(db),
-        inventory_repository=SQLAlchemyInventoryRepository(db),
+        product_repository=SQLAlchemyProductRepository(db, ctx.tenant_id),
+        inventory_repository=SQLAlchemyInventoryRepository(db, ctx.tenant_id),
     )
 
     result = gateway.process_incoming(

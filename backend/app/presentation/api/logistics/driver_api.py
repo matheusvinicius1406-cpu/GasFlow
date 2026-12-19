@@ -234,7 +234,9 @@ def _authenticate_driver(authorization: Optional[str] = Header(None)) -> Dict[st
             # Check expiry
             if record.expires_at and record.expires_at < datetime.utcnow():
                 raise HTTPException(401, detail="Token expired")
-            return record.to_dict()
+            # O contexto carrega o token APRESENTADO (é ele que o logout
+            # revoga); to_dict() não expõe o valor guardado (hash).
+            return {**record.to_dict(), "token": token}
 
         # Fallback mobile (App do Entregador): access token JWT com escopo
         # "mobile" também autentica nas rotas de motorista — são rotas mobile

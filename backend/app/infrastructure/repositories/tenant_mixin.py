@@ -6,15 +6,14 @@ Usage:
         def __init__(self, db: Session, tenant_id: str):
             super().__init__(db, tenant_id)
 
-O `tenant_id` deve vir SEMPRE do contexto autenticado (`ctx.tenant_id`) ou
-da credencial de serviço resolvida — nunca omitido. Omitir caía
-silenciosamente no tenant `default`, que é também o escopo de plataforma
-(`is_platform_admin`): um esquecimento virava leitura/escrita no contexto
-errado sem nenhum erro. Nesta onda o comportamento compatível é mantido
-(omissão -> `default`), mas agora com warning alto e distinguível de um
-`default` explícito (que é o contexto canônico legítimo da empresa).
-A onda seguinte propaga o sentinel `None` aos construtores das subclasses
-e, com os warnings zerados, remove o default (falhar alto).
+O `tenant_id` deve vir SEMPRE do contexto autenticado (`ctx.tenant_id`),
+da credencial de serviço resolvida ou, em código interno da empresa
+única, de `COMPANY_TENANT_ID` explícito — nunca omitido. Omitir caía
+silenciosamente no tenant `default`: um esquecimento virava
+leitura/escrita no contexto canônico sem nenhum erro. Agora omitir (ou
+passar vazio) levanta `ValueError` na construção — falhar alto, no
+chamador, antes de qualquer query. Passar `default`/`COMPANY_TENANT_ID`
+de propósito continua legítimo: é o contexto da empresa.
 """
 
 import logging
@@ -32,16 +31,20 @@ class TenantMixin:
 
     def __init__(self, db: Session, tenant_id: Optional[str] = None):
         self.db = db
-        if tenant_id is None:
-            # Sentinel: distingue "omiti o tenant" (bug do chamador) de
-            # "passei 'default' de propósito" (contexto canônico).
-            logger.warning(
-                "tenant.default_fallback repo=%s — tenant_id omitido; "
-                "operando no tenant 'default' por compatibilidade. "
-                "Passe ctx.tenant_id explicitamente.",
+        if not tenant_id or not str(tenant_id).strip():
+            # Fail-closed: sem contexto explícito não há repositório.
+            # O erro nomeia o repositório para o chamador ser corrigido,
+            # em vez de a operação cair em silêncio no tenant canônico.
+            logger.error(
+                "tenant.context_missing repo=%s — tenant_id omitido/vazio; "
+                "construção recusada.",
                 type(self).__name__,
             )
-            tenant_id = "default"
+            raise ValueError(
+                f"{type(self).__name__} exige tenant_id explícito "
+                "(ctx.tenant_id, credencial resolvida ou COMPANY_TENANT_ID); "
+                "omissão não cai mais no tenant 'default'."
+            )
         self.tenant_id = tenant_id
 
     def _tenant_filter(self, query: Query, model_class=None) -> Query:

@@ -98,6 +98,10 @@ class LoginResponse(BaseModel):
     tenant_id: Optional[str] = None
     role: Optional[str] = None
     expires_at: Optional[str] = None
+    # Credencial assinada do relay (só entregador da empresa, quando o
+    # segredo está configurado). Sem o campo aqui o pydantic descartava
+    # o que o AuthService emitia e o cliente nunca recebia.
+    relay_driver_token: Optional[str] = None
     error: Optional[str] = None
 
 
@@ -115,6 +119,7 @@ class RefreshResponse(BaseModel):
     expires_in: Optional[int] = None
     tenant_id: Optional[str] = None
     role: Optional[str] = None
+    relay_driver_token: Optional[str] = None
     error: Optional[str] = None
 
 
@@ -362,12 +367,11 @@ async def create_tenant(req: CreateTenantRequest, ctx: TenantContext = Depends(r
     """Cria uma nova empresa (somente administradores de plataforma).
 
     SEC-01C: com apenas `require_admin`, qualquer admin de empresa criava
-    tenants novos — e `auth.create_tenant` o associa ADMINISTRADOR ao tenant
-    criado (membership automática), ou seja, spawn de empresas sob controle
-    alheio. Escopo de plataforma é validado no `ctx` da sessão; o
-    `req.tenant_id` serve apenas para nomear o recurso, nunca para autorizar.
-    Contrato legítimo de criação (payload, 200/400, membership do criador)
-    inalterado para quem é de plataforma.
+    tenants novos (spawn de empresas sob controle alheio). Escopo de
+    plataforma é validado no `ctx` da sessão; o `req.tenant_id` serve
+    apenas para nomear o recurso, nunca para autorizar. Empresa única:
+    criar tenant NÃO gera membership automática do criador — uma segunda
+    membership tornaria o login dele ambíguo (fail-closed).
     """
     if not is_platform_admin(ctx):
         raise HTTPException(status_code=403, detail="Tenant management requires platform administrator")
@@ -499,6 +503,7 @@ async def consume_challenge(
         "tenant_id": result["tenant_id"],
         "role": result["role"],
         "expires_at": result["expires_at"],
+        "relay_driver_token": result.get("relay_driver_token"),
     }
 
 

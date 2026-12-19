@@ -78,10 +78,10 @@ class TestTenantScopedKeys:
         repo.record("op-aceite-004", tenant_id="empresa_a")
         assert repo.get_result("op-aceite-004", tenant_id="empresa_a") is None
 
-    def test_default_continua_funcionando(self, repo):
-        """Chamadores antigos (sem tenant explícito) seguem operando em `default`."""
-        repo.record("op-aceite-005")
-        assert repo.exists("op-aceite-005") is True
+    def test_default_explicito_continua_funcionando(self, repo):
+        """O contexto da empresa (`default`) explícito opera normalmente."""
+        repo.record("op-aceite-005", "default")
+        assert repo.exists("op-aceite-005", "default") is True
         assert repo.exists("op-aceite-005", tenant_id="empresa_x") is False
 
 
