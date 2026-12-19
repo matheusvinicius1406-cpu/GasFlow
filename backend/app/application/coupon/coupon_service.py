@@ -7,7 +7,7 @@ Camada de aplicação: orquestra repositórios (SQLAlchemy) e o domínio puro
 
 import uuid
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from typing import List, Optional, Tuple
 
 from sqlalchemy.orm import Session as DBSession
@@ -33,7 +33,12 @@ class CouponServiceError(Exception):
 
 
 def _to_d(value) -> Decimal:
-    return Decimal(str(value or 0))
+    # Política única: float legado via str, NaN/Infinity viram ValueError
+    # limpo em vez de InvalidOperation numa comparação adiante.
+    from app.domain.money import to_decimal
+
+    # None é coluna ausente (= 0); ""/False NÃO são zero disfarçado.
+    return Decimal("0") if value is None else to_decimal(value)
 
 
 class CouponService:
@@ -245,9 +250,30 @@ class CouponService:
         app_result = self.validate_for_order(order, coupon)
 
         delivery_fee_before = _to_d(order.delivery_fee)
-        order.discount = _to_d(order.discount) + app_result.discount_amount
+        # Desconto pré-existente conta: new_total do domínio é calculado
+        # sobre subtotal+frete SEM o desconto que o pedido já tinha, então
+        # gravar new_total direto cobrava o desconto antigo de novo (total
+        # maior que subtotal+frete-desconto). O desconto efetivo do cupom
+        # também não pode passar do que resta a pagar.
+        existing_discount = _to_d(order.discount)
+        from app.domain.money import MAX_MONEY
+
+        # localcontext: soma de totais não herda prec do contexto global.
+        with localcontext() as lctx:
+            lctx.prec = 50
+            payable_before_coupon = (
+                _to_d(order.subtotal) + app_result.new_delivery_fee - existing_discount
+            )
+            effective_discount = min(
+                app_result.discount_amount,
+                max(payable_before_coupon, Decimal("0.00")),
+                # A coluna discount é Numeric(10,2): desconto acumulado também
+                # respeita o teto, senão o commit estoura overflow (500).
+                max(MAX_MONEY - existing_discount, Decimal("0.00")),
+            )
+            order.discount = existing_discount + effective_discount
+            order.total = payable_before_coupon - effective_discount
         order.delivery_fee = app_result.new_delivery_fee
-        order.total = app_result.new_total
 
         redemption = CouponRedemptionModel(
             id=str(uuid.uuid4()),
@@ -255,7 +281,7 @@ class CouponService:
             coupon_id=coupon.id,
             order_codigo=order.codigo,
             client_codigo=order.client_codigo,
-            discount_amount=app_result.discount_amount,
+            discount_amount=effective_discount,
             fee_saved=app_result.fee_saved,
             delivery_fee_before=delivery_fee_before,
         )
@@ -266,8 +292,8 @@ class CouponService:
         return {
             "order": order,
             "coupon": coupon,
-            "discount_amount": app_result.discount_amount,
-            "new_total": app_result.new_total,
+            "discount_amount": effective_discount,
+            "new_total": order.total,
         }
 
     def remove_from_order(self, order_codigo: str) -> dict:
@@ -295,9 +321,11 @@ class CouponService:
         if coupon:
             coupon.usage_count = max(0, (coupon.usage_count or 0) - 1)
 
-        order.discount = _to_d(order.discount) - _to_d(redemption.discount_amount)
-        order.delivery_fee = _to_d(redemption.delivery_fee_before)
-        order.total = _to_d(order.subtotal) + _to_d(order.delivery_fee) - _to_d(order.discount)
+        with localcontext() as lctx:
+            lctx.prec = 50
+            order.discount = _to_d(order.discount) - _to_d(redemption.discount_amount)
+            order.delivery_fee = _to_d(redemption.delivery_fee_before)
+            order.total = _to_d(order.subtotal) + _to_d(order.delivery_fee) - _to_d(order.discount)
 
         self.db.delete(redemption)
         self.db.commit()

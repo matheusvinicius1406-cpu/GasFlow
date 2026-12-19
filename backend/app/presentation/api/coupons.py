@@ -25,7 +25,8 @@ from typing import Annotated, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app.presentation.schemas.money import DecimalRate, Money, NonNegativeMoney
+from app.domain.money import money_to_json_number, rate_to_json_number
+from app.presentation.schemas.money import DecimalRate, NonNegativeMoney
 
 from app.infrastructure.database.dependencies import get_db
 from sqlalchemy.orm import Session
@@ -56,9 +57,12 @@ def _coupon_dict(c) -> dict:
         "name": c.name,
         "description": c.description,
         "type": c.type,
-        "value": float(c.value) if c.value is not None else None,
-        "min_order_value": float(c.min_order_value or 0),
-        "max_discount": float(c.max_discount) if c.max_discount is not None else None,
+        # Número JSON via política única: float legado NaN/Infinity levanta
+        # ValueError (fail-loud, não vaza NaN como JSON inválido); negativo
+        # legado serializa como está — quem rejeita é from_model/validate.
+        "value": rate_to_json_number(c.value) if c.value is not None else None,
+        "min_order_value": money_to_json_number(c.min_order_value or 0),
+        "max_discount": money_to_json_number(c.max_discount) if c.max_discount is not None else None,
         "applicable_products": list(c.applicable_products or []),
         "applicable_customers": list(c.applicable_customers or []),
         "start_date": c.start_date.isoformat() if c.start_date else None,
@@ -152,11 +156,11 @@ def redemptions(
 def validate_coupon(
     code: str,
     order_codigo: Optional[str] = Query(default=None),
-    order_total: Optional[Money] = Query(default=None),
+    order_total: Annotated[Optional[NonNegativeMoney], Query()] = None,
     # Annotated + Query(): na forma `Money = Query(default=...)` o FastAPI
     # descarta os metadados do Annotated e o BeforeValidator do Money não
     # roda (5.005 passava sem quantizar e 1e30 sem virar 422).
-    delivery_fee: Annotated[Money, Query()] = Decimal("0.00"),
+    delivery_fee: Annotated[NonNegativeMoney, Query()] = Decimal("0.00"),
     client_codigo: Optional[str] = Query(default=None),
     products: Optional[str] = Query(default=None, description="csv de product_codigo"),
     svc: CouponService = Depends(_svc),
@@ -186,8 +190,8 @@ def validate_coupon(
         return {
             "valid": True,
             "coupon": _coupon_dict(coupon),
-            "discount_amount": float(app_result.discount_amount),
-            "new_total": float(app_result.new_total),
+            "discount_amount": money_to_json_number(app_result.discount_amount),
+            "new_total": money_to_json_number(app_result.new_total),
         }
 
     # Prévia sem pedido: usa domínio puro.
@@ -198,7 +202,6 @@ def validate_coupon(
         calculate_discount,
     )
 
-    snapshot = CouponSnapshot.from_model(coupon)
     product_list = [p.strip() for p in (products or "").split(",") if p.strip()]
     ctxo = OrderContext(
         subtotal=Decimal(str(order_total or 0)),
@@ -208,14 +211,18 @@ def validate_coupon(
         customer_usage_count=svc.customer_usage(coupon.id, client_codigo),
     )
     try:
+        # from_model dentro do try: cupom legado negativo/NaN é valid:false,
+        # não CouponValidationError escapando como 500 (igual ao caminho
+        # com order_codigo acima).
+        snapshot = CouponSnapshot.from_model(coupon)
         app_result = calculate_discount(snapshot, ctxo)
     except CouponValidationError as e:
         return {"valid": False, "code": e.code, "message": e.message}
     return {
         "valid": True,
         "coupon": _coupon_dict(coupon),
-        "discount_amount": float(app_result.discount_amount),
-        "new_total": float(app_result.new_total),
+        "discount_amount": money_to_json_number(app_result.discount_amount),
+        "new_total": money_to_json_number(app_result.new_total),
     }
 
 
@@ -282,14 +289,18 @@ def apply_coupon(
 ):
     try:
         result = svc.apply_to_order(body.order_codigo, body.code, actor_id=ctx.user_id)
+    except CouponValidationError as e:
+        # Cupom expirado/inválido na aplicação é 422 com code estável,
+        # não 500: validate_for_order levanta CouponValidationError.
+        raise HTTPException(status_code=422, detail={"code": e.code, "message": e.message}) from e
     except CouponServiceError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message) from e
     return {
         "order_codigo": result["order"].codigo,
         "code": result["coupon"].code,
-        "discount_amount": float(result["discount_amount"]),
-        "new_total": float(result["new_total"]),
-        "delivery_fee": float(result["order"].delivery_fee or 0),
+        "discount_amount": money_to_json_number(result["discount_amount"]),
+        "new_total": money_to_json_number(result["new_total"]),
+        "delivery_fee": money_to_json_number(result["order"].delivery_fee or 0),
     }
 
 
@@ -305,7 +316,7 @@ def remove_coupon(
         raise HTTPException(status_code=e.status_code, detail=e.message) from e
     return {
         "order_codigo": result["order"].codigo,
-        "restored_total": float(result["restored_total"]),
+        "restored_total": money_to_json_number(result["restored_total"]),
     }
 
 

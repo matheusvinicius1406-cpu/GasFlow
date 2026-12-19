@@ -27,6 +27,7 @@ from app.domain.financial.repository import (
     CashSessionRepository,
     FinancialLedgerRepository,
 )
+from app.domain.money import money
 from app.domain.order.entity import PaymentStatus as OrderPaymentStatus, OrderStatus
 from app.domain.order.repository import OrderRepository
 from app.infrastructure.database.cash_lock import cash_balance_lock
@@ -89,7 +90,7 @@ class RegisterPaymentUseCase:
     def _execute(self, data: dict, commit: bool = True) -> dict:
         db = _session_of(self.cash_repo)
         order_codigo = data["order_codigo"]
-        amount = Decimal(str(data["amount"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        amount = money(data["amount"])
         method = PaymentMethod(data.get("method", "CASH"))
         idempotency_key = data.get("idempotency_key")
         reference = data.get("reference")
@@ -276,7 +277,7 @@ class RegisterExpenseUseCase:
         return _execute_locked(db, self.cash_repo, self._execute, data, commit=commit)
 
     def _execute(self, data: dict, commit: bool = True) -> dict:
-        amount = Decimal(str(data["amount"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        amount = money(data["amount"])
         if amount <= 0:
             raise ValueError("Expense amount must be > 0")
 
@@ -364,7 +365,7 @@ class EditExpenseUseCase:
         old_amount = existing.amount
         new_amount = None
         if data.get("amount") is not None:
-            new_amount = Decimal(str(data["amount"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            new_amount = money(data["amount"])
             if new_amount <= 0:
                 raise ValueError("Expense amount must be > 0")
 
@@ -694,7 +695,7 @@ class OpenCashSessionUseCase:
         if self.session_repo.get_open() is not None:
             raise CashSessionError("Já existe um caixa aberto para este tenant")
 
-        opening_balance = Decimal(str(opening_balance)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        opening_balance = money(opening_balance)
         if opening_balance < 0:
             raise CashSessionError("Fundo de abertura não pode ser negativo")
 
@@ -800,7 +801,7 @@ class CloseCashSessionUseCase:
         if session is None:
             raise CashSessionError("Nenhum caixa aberto para fechar")
 
-        counted_balance = Decimal(str(counted_balance)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        counted_balance = money(counted_balance)
         if counted_balance < 0:
             raise CashSessionError("Valor contado não pode ser negativo")
 
