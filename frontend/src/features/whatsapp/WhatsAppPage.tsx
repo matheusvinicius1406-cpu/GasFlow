@@ -123,6 +123,13 @@ function AccountCard({ account, onRefresh }: { account: WhatsAppAccount; onRefre
     }
   }
 
+  // Só aceita dataUrl de imagem; qualquer outra coisa cai no svg codificado.
+  const qrSrc = qr
+    ? qr.dataUrl?.startsWith('data:image/')
+      ? qr.dataUrl
+      : `data:image/svg+xml;charset=utf-8,${encodeURIComponent(qr.svg)}`
+    : ''
+
   return (
     <Card>
       <CardHeader>
@@ -172,11 +179,15 @@ function AccountCard({ account, onRefresh }: { account: WhatsAppAccount; onRefre
         {qr && (
           <div className="flex flex-col items-center gap-2 rounded-lg border border-border p-4">
             <p className="text-sm text-muted-foreground">Escaneie com o WhatsApp</p>
-            <div
+            {/* QR como <img>, nunca como HTML inline: SVG dentro de <img>
+                é inerte (não executa script nem carrega recurso externo),
+                mesmo que o svg vindo do backend/serviço WhatsApp seja
+                adulterado. Prefere o dataUrl que a API já devolve; o
+                fallback codifica o svg como data: URI. */}
+            <img
               className="h-64 w-64"
-              role="img"
-              aria-label="QR Code de pareamento do WhatsApp — escaneie com o aplicativo"
-              dangerouslySetInnerHTML={{ __html: qr.svg }}
+              src={qrSrc}
+              alt="QR Code de pareamento do WhatsApp — escaneie com o aplicativo"
             />
             <p className="text-xs text-muted-foreground">
               Expira em {qr.expiresIn}s

@@ -642,6 +642,22 @@ def _revert_premature_stock_debits() -> None:
         )
 
 
+def _reorg_cleanup_enabled() -> bool:
+    """Opt-in explícito da reorg v4 destrutiva. Desligado por padrão.
+
+    A limpeza é one-shot de 15/09/2026 e já rodou nas bases reais (marcador
+    `reorg_cleanup_v4`). Mantê-la armada no boot significa que um banco
+    SQLite restaurado/clonado SEM o marcador perde clientes, conversas,
+    cupons e catálogo no primeiro boot, sem confirmação. Por isso ela só
+    executa com `GASFLOW_REORG_CLEANUP_V4=1` (ou true/yes/on) no ambiente
+    do processo — decisão deliberada de quem opera, nunca efeito colateral
+    de subir o app. A função continua chamável manualmente com a flag ligada.
+    """
+    import os
+
+    return os.getenv("GASFLOW_REORG_CLEANUP_V4", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def _reorg_cleanup() -> None:
     """v4 — Limpeza TOTAL do banco + catálogo real (docs/reorg-plan.md §2).
 
@@ -654,6 +670,9 @@ def _reorg_cleanup() -> None:
     coupons/coupon_redemptions, purchase_notes* (se existirem com dados).
     Re-seeda: catálogo com 2 produtos reais informados pelo dono.
     NUNCA toca: auth_*, permissions, role_permissions, system_settings.
+
+    Gate: sem `GASFLOW_REORG_CLEANUP_V4=1` é no-op (ver
+    `_reorg_cleanup_enabled`) — o boot nunca apaga dados por conta própria.
     """
     import logging
     from sqlalchemy import text
@@ -661,12 +680,19 @@ def _reorg_cleanup() -> None:
     MARKER = "reorg_cleanup_v4"
     logger = logging.getLogger("gasflow.init_db")
 
+    if not _reorg_cleanup_enabled():
+        logger.debug("reorg.v4.skipped reason=flag_off")
+        return
+
     with engine.begin() as conn:
         try:
             row = conn.execute(text("SELECT value FROM system_settings WHERE id = :k"), {"k": MARKER}).fetchone()
         except Exception:
-            logger.debug("reorg.marker_unreadable", exc_info=True)
-            row = None  # tabela ainda não existe — segue e cria via INSERT
+            # Fail-closed: marcador ilegível NÃO é "nunca rodou". Antes, este
+            # caminho seguia para os DELETEs — um erro transitório de leitura
+            # (ou tabela ausente num restore parcial) disparava a limpeza.
+            logger.error("reorg.marker_unreadable — limpeza abortada sem apagar nada", exc_info=True)
+            return
         if row:
             return  # já executada
 
@@ -721,6 +747,94 @@ def _reorg_cleanup() -> None:
             },
         )
         logger.warning("reorg.v4.cleanup_done")
+
+
+def _seed_catalog_if_needed() -> None:
+    """Seed inicial do catálogo, separado da reorg destrutiva.
+
+    O gate do PR #104 desligou o wipe do `_reorg_cleanup` no boot — correto,
+    mas o INSERT do catálogo real (água 20L + gás P13) vivia dentro da mesma
+    função: uma instalação SQLite nova passou a nascer sem nenhum produto.
+    Este seed restaura só a parte aditiva, sem apagar nada:
+
+    - marcador próprio `catalog_seed_v1`: roda uma única vez; se o dono
+      apagar os produtos depois, eles não ressuscitam no próximo boot;
+    - banco que já passou pela reorg (`reorg_cleanup_v4` presente) não é
+      re-seedado — só adota o marcador novo;
+    - banco com qualquer produto do tenant `default` não é tocado (restore
+      ou catálogo já montado à mão), só adota o marcador;
+    - tabelas ausentes ou marcador ilegível: no-op com log (fail-closed),
+      nunca derruba o boot nem bloqueia o seed RBAC seguinte da cadeia.
+
+    Os valores são os mesmos que o `_reorg_cleanup` já seedava (preços
+    informados pelo dono); nada novo é inventado aqui.
+    """
+    import logging
+
+    from sqlalchemy import inspect, text
+
+    MARKER = "catalog_seed_v1"
+    REORG_MARKER = "reorg_cleanup_v4"
+    logger = logging.getLogger("gasflow.init_db")
+
+    try:
+        inspector = inspect(engine)
+        if not inspector.has_table("products") or not inspector.has_table("system_settings"):
+            logger.debug("catalog.seed.skipped reason=tables_missing")
+            return
+
+        with engine.begin() as conn:
+            markers = {
+                row[0]
+                for row in conn.execute(
+                    text("SELECT id FROM system_settings WHERE id IN (:a, :b)"),
+                    {"a": MARKER, "b": REORG_MARKER},
+                )
+            }
+            if MARKER in markers:
+                return
+
+            def _adopt_marker() -> None:
+                conn.execute(
+                    text(
+                        """INSERT INTO system_settings
+                        (id, category, value, description, is_editable, updated_by, updated_at)
+                        VALUES (:k, 'operations', :v, :d, 0, 'migration', CURRENT_TIMESTAMP)"""
+                    ),
+                    {
+                        "k": MARKER,
+                        "v": '{"done": true}',
+                        "d": "Seed inicial do catalogo (agua 20L + gas P13), sem limpeza de dados",
+                    },
+                )
+
+            if REORG_MARKER in markers:
+                _adopt_marker()
+                logger.debug("catalog.seed.skipped reason=reorg_already_done")
+                return
+
+            existing = conn.execute(
+                text("SELECT count(*) FROM products WHERE tenant_id = 'default'")
+            ).scalar_one()
+            if existing:
+                _adopt_marker()
+                logger.debug("catalog.seed.skipped reason=catalog_not_empty")
+                return
+
+            conn.execute(
+                text(
+                    """INSERT INTO products
+                    (tenant_id, codigo, nome, tipo, preco, cartao_habilitado,
+                     preco_cartao_1x, preco_cartao_2x, estoque, ativo, created_at, updated_at)
+                    VALUES
+                    ('default', '000001', 'Galao de Agua 20L', 'AGUA', 10.0, 0, NULL, NULL, 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+                    ('default', '000002', 'Botijao de Gas P13 (13kg)', 'GAS', 120.0, 1, 125.0, 130.0, 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"""
+                )
+            )
+            _adopt_marker()
+            logger.info("catalog.seed.applied products=2")
+    except Exception:  # pragma: no cover — seed nunca derruba o boot
+        logger.exception("catalog.seed.failed — catálogo não seedado neste boot")
 
 
 def _alembic_boot_enabled() -> bool:
@@ -958,6 +1072,7 @@ def init_db():
         _backfill_stock_full_empty()
         _revert_premature_stock_debits()
         _reorg_cleanup()
+        _seed_catalog_if_needed()
         _seed_rbac_if_needed()
     except Exception:  # pragma: no cover — nunca derrubar o boot por migration
         logging.getLogger("gasflow.init_db").exception("schema migration leve falhou")

@@ -9,9 +9,24 @@ __pycache__/
 venv/
 
 # Environment Files
+# Generico de proposito: qualquer .env.<sufixo> novo (staging, lab, backup)
+# nasce ignorado; so os templates versionados sao excecao explicita.
 .env
-.env.local
-.env.production
+.env.*
+!.env*.example
+
+# Chaves/certificados privados e keystores: nunca versionar material
+# privado. Excecoes explicitas abaixo sao os unicos arquivos publicos/
+# de debug ja versionados de proposito:
+# - gasflow_home_ca.pem: certificado publico da CA domestica embutido no
+#   app Android (res/raw) para confiar no home server; nao e chave privada.
+# - debug.keystore: keystore de DEBUG do Android (senha publica padrao
+#   "android"), nao assina release; a de release vem de secret do CI.
+*.key
+*.pem
+!mobile/android/app/src/main/res/raw/gasflow_home_ca.pem
+*.keystore
+!mobile/android/app/debug.keystore
 
 # VS Code (apenas recomendacoes compartilhadas; configs locais continuam ignoradas)
 .vscode/*

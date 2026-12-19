@@ -8,6 +8,12 @@ bcrypt==5.0.0
 certifi==2026.10.23
 charset-normalizer==3.5.2
 click==8.5.1
+# cryptography: piso declarado em requirements.txt (>=42.0.0). A versão
+# exata em execução NÃO está declarada no repo (constraints foram
+# extraídas da imagem F3.4.1 antes dela entrar) — pinar exige um
+# `pip freeze` da imagem atual e trocar esta linha por cryptography==<exata>
+# (e cffi/pycparser transitivos). NÃO pinar 42.0.0: sem wheel cp314.
+cryptography>=42.0.0
 fastapi==0.162.4
 h11==0.16.0
 httpcore==1.0.9

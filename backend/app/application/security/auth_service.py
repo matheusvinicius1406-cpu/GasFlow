@@ -390,6 +390,18 @@ class AuthService:
 
         # Get tenant and role
         membership = self._get_membership(user.id)
+        if membership is None:
+            # Sem membership, a sessão nasce no tenant `default` — que é o
+            # escopo de plataforma (`is_platform_admin`). Manter o fallback
+            # nesta onda (compatibilidade), mas nunca em silêncio: este é o
+            # caminho que transforma um cadastro incompleto em sessão no
+            # contexto canônico/plataforma. Onda do contexto canônico:
+            # recusar o login (falhar alto) em vez de herdar `default`.
+            logger.warning(
+                "auth.login.no_membership user_id=%s — sessão emitida no "
+                "tenant 'default' por fallback; corrija a membership.",
+                user.id,
+            )
         tenant_id = membership.tenant_id if membership else "default"
         role = self._get_role(membership.role_id) if membership else None
         system_role = role.system_role if role else SystemRole.OPERATOR
