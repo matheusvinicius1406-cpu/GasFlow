@@ -12,8 +12,51 @@ from typing import Any, Dict, List, Optional, Set
 from enum import Enum
 import uuid
 import hashlib
+import hmac
 import secrets
 import bcrypt
+
+
+# ── Contexto empresarial canônico ───────────────────────
+# O GasFlow é o sistema de UMA empresa, não um SaaS. O tenant `default`
+# (criado no bootstrap, onde vivem os dados reais) É o contexto da empresa:
+# nomeado aqui, único, e sempre explícito. Tabelas/colunas `tenant_id`
+# permanecem (sem migration destrutiva); o que acaba é o fallback
+# silencioso — quem não tem membership válida ou omite o contexto falha
+# alto em vez de operar em `default` sem ninguém perceber.
+COMPANY_TENANT_ID = "default"
+
+
+# ── Hash de token de sessão ─────────────────────────────
+# O token opaco entregue ao cliente NUNCA é persistido em claro: grava-se
+# `sha256:<hex>` do token. O prefixo distingue, sem ambiguidade, uma linha
+# já hasheada de uma linha legada em claro (o token em si também é hex de
+# 64 chars). Dump do banco não entrega sessão utilizável: apresentar o
+# valor gravado como token falha, porque a busca hasheia o apresentado.
+SESSION_TOKEN_HASH_PREFIX = "sha256:"
+
+
+def hash_session_token(token: str) -> str:
+    """Forma persistida do token de sessão: `sha256:<hex>` (71 chars)."""
+    digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    return f"{SESSION_TOKEN_HASH_PREFIX}{digest}"
+
+
+def is_hashed_session_token(stored: str) -> bool:
+    return bool(stored) and stored.startswith(SESSION_TOKEN_HASH_PREFIX)
+
+
+def verify_session_token(presented: str, stored: str) -> bool:
+    """Comparação constant-time do token apresentado com o valor gravado.
+
+    Aceita a forma hasheada (atual) e a legada em claro (transição: a
+    linha legada é reescrita hasheada no primeiro uso — ver repositórios).
+    """
+    if not presented or not stored:
+        return False
+    if is_hashed_session_token(stored):
+        return hmac.compare_digest(hash_session_token(presented), stored)
+    return hmac.compare_digest(presented, stored)
 
 
 # ── User ────────────────────────────────────────────────
@@ -227,6 +270,11 @@ class TenantContext:
     # preenchido por `require_service(scope)`, que já validou o escopo.
     service_name: Optional[str] = None
     service_scopes: Set[str] = field(default_factory=set)
+    # Escopo de plataforma EXPLÍCITO, derivado do papel validado na sessão
+    # (ADMIN da empresa / SYSTEM) — nunca de mera associação ao tenant
+    # canônico. Preenchido por AuthService.validate_token; contextos de
+    # serviço e construídos à mão nascem False (fail-closed).
+    is_platform_admin: bool = False
 
     @property
     def is_authenticated(self) -> bool:

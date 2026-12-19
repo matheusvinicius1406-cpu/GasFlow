@@ -39,12 +39,36 @@ from fastapi import (
 )
 from pydantic import BaseModel, Field
 
+try:  # pacote (uvicorn app.main) ou módulo solto (testes)
+    from app.driver_token import verify_driver_token
+except ImportError:  # pragma: no cover
+    from driver_token import verify_driver_token
+
 app = FastAPI(title="GasFlow Relay", version="0.1.0")
 
 RELAY_TOKEN = os.getenv("RELAY_TOKEN", "")
 # Janela de rotação (opcional): durante a troca do token, o anterior
 # continua aceito até desktop/mobile atualizarem; depois, remover a env.
 RELAY_TOKEN_PREVIOUS = os.getenv("RELAY_TOKEN_PREVIOUS", "")
+
+# ── Credencial por dispositivo (entregador) ─────────────
+# Token assinado emitido pelo backend no login do entregador (formato v1,
+# ver driver_token.py). Segredo só backend+relay, nunca no app. Sem a env,
+# o caminho assinado fica desligado e só o legado abaixo funciona.
+RELAY_DRIVER_SIGNING_SECRET = os.getenv("RELAY_DRIVER_SIGNING_SECRET", "")
+# Legado: o token compartilhado (embutido no mobile) continua aceito em
+# POST /driver/location até todos os apps atualizarem; depois, desligar
+# com RELAY_LEGACY_DRIVER_TOKEN=off e rotacionar o token atual.
+RELAY_LEGACY_DRIVER_TOKEN = os.getenv("RELAY_LEGACY_DRIVER_TOKEN", "on").strip().lower() not in (
+    "off", "0", "false", "no",
+)
+# Token próprio do desktop (WS + /driver/last), separado do legado do
+# mobile. Sem a env, comportamento atual (RELAY_TOKEN nos dois papéis);
+# com ela, o token que esteve no APK não abre mais o stream do desktop.
+RELAY_DESKTOP_TOKEN = os.getenv("RELAY_DESKTOP_TOKEN", "")
+RELAY_DESKTOP_TOKEN_PREVIOUS = os.getenv("RELAY_DESKTOP_TOKEN_PREVIOUS", "")
+# Empresa única: contexto canônico esperado no caminho assinado.
+RELAY_COMPANY_TENANT_ID = os.getenv("RELAY_COMPANY_TENANT_ID", "default")
 
 
 # ── Registry de desktops conectados ──────────────────────────
@@ -95,6 +119,45 @@ _last_position: Dict[str, Dict[str, Any]] = {}
 # ── Auth simples ─────────────────────────────────────────────
 
 
+def _token_matches(token: str, candidates) -> bool:
+    return bool(token) and any(
+        hmac.compare_digest(token.encode("utf-8"), c.encode("utf-8"))
+        for c in candidates
+        if c
+    )
+
+
+def _check_desktop_token(token: str) -> None:
+    """WS do desktop e /driver/last: token do desktop, se configurado."""
+    if RELAY_DESKTOP_TOKEN:
+        if not _token_matches(token, [RELAY_DESKTOP_TOKEN, RELAY_DESKTOP_TOKEN_PREVIOUS]):
+            raise HTTPException(401, detail="Invalid relay token")
+        return
+    _check_token(token)
+
+
+def _check_driver_post_token(token: str, batch: "LocationBatch") -> None:
+    """POST /driver/location: credencial por entregador OU legado.
+
+    Assinado: assinatura+expiração válidas E `driver_id` do corpo igual ao
+    do token E tenant canônico da empresa — um entregador não posta como
+    outro, nem inventa tenant. Legado (dual-accept de transição): token
+    compartilhado, enquanto `RELAY_LEGACY_DRIVER_TOKEN` estiver ligado.
+    Token assinado NUNCA abre WS//driver/last (escopo só de ingestão).
+    """
+    payload = verify_driver_token(token, secret=RELAY_DRIVER_SIGNING_SECRET)
+    if payload is not None:
+        if payload.get("driver_id") != batch.driver_id:
+            raise HTTPException(403, detail="driver_id does not match credential")
+        if batch.tenant_id != RELAY_COMPANY_TENANT_ID:
+            raise HTTPException(403, detail="tenant_id does not match company context")
+        return
+    if RELAY_LEGACY_DRIVER_TOKEN:
+        _check_token(token)
+        return
+    raise HTTPException(401, detail="Invalid driver credential")
+
+
 def _check_token(token: str) -> None:
     if not RELAY_TOKEN:
         raise HTTPException(503, detail="Relay sem RELAY_TOKEN configurado")
@@ -134,8 +197,8 @@ def _ws_token(ws: WebSocket, query_token: str) -> "tuple[str, Optional[str]]":
 
 
 class LocationPing(BaseModel):
-    lat: float
-    lng: float
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
     speed: Optional[float] = None
     heading: Optional[float] = None
     accuracy: Optional[float] = None
@@ -170,7 +233,7 @@ async def relay_ws(
     """Desktop conecta aqui (outbound) e recebe eventos de localização."""
     ws_token, subprotocol = _ws_token(ws, token)
     try:
-        _check_token(ws_token)
+        _check_desktop_token(ws_token)
     except HTTPException as exc:
         # Antes o HTTPException subia no handshake (resposta HTTP, sem
         # close code WS). Fechar com código próprio é o contrato WS
@@ -205,7 +268,7 @@ async def driver_location(
     batch: LocationBatch, x_relay_token: str = Header(default="")
 ):
     """Mobile envia posições; roteia ao desktop via WS ou cacheia."""
-    _check_token(x_relay_token)
+    _check_driver_post_token(x_relay_token, batch)
     delivered = False
     last_payload: Optional[Dict[str, Any]] = None
     for pos in batch.positions:
@@ -235,5 +298,5 @@ def driver_last(
     tenant: str = Query(default=""), x_relay_token: str = Header(default="")
 ):
     """Última posição conhecida (desktop pede ao reconectar)."""
-    _check_token(x_relay_token)
+    _check_desktop_token(x_relay_token)
     return _last_position.get(tenant)

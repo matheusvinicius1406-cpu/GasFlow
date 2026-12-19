@@ -26,6 +26,11 @@ from app.infrastructure.repositories.delivery_persistence_model import (
     IdempotencyKeyRecord,
 )
 from app.infrastructure.repositories.inventory_model import StockMovementModel
+from app.domain.security.models import (
+    hash_session_token,
+    is_hashed_session_token,
+    verify_session_token,
+)
 from app.infrastructure.repositories.tenant_mixin import TenantMixin
 import logging
 
@@ -128,7 +133,7 @@ def _append_timeline_entry(
 class SQLAlchemyDeliveryPersistenceRepository(TenantMixin):
     """Repository for delivery lifecycle persistence."""
 
-    def __init__(self, db: Session, tenant_id: str = "default"):
+    def __init__(self, db: Session, tenant_id: str):
         super().__init__(db, tenant_id)
 
     # ── Delivery CRUD ──────────────────────────────────
@@ -1169,7 +1174,9 @@ class SQLAlchemyDriverSessionRepository:
         expires_at: Optional[datetime] = None,
     ) -> DriverSessionRecord:
         record = DriverSessionRecord(
-            token=token,
+            # Só o hash é persistido (mesma transição de auth_sessions):
+            # dump do banco não entrega sessão de entregador utilizável.
+            token=hash_session_token(token),
             driver_id=driver_id,
             tenant_id=tenant_id,
             role=role,
@@ -1185,7 +1192,21 @@ class SQLAlchemyDriverSessionRepository:
         return record
 
     def get_session(self, token: str) -> Optional[DriverSessionRecord]:
-        return (
+        """Resolve pelo token apresentado; linha legada em claro é
+        aceita uma vez e reescrita hasheada (sessão viva não cai)."""
+        if not token:
+            return None
+        record = (
+            self.db.query(DriverSessionRecord)
+            .filter(
+                DriverSessionRecord.token == hash_session_token(token),
+                DriverSessionRecord.status == "ACTIVE",
+            )
+            .first()
+        )
+        if record is not None:
+            return record if verify_session_token(token, record.token) else None
+        legacy = (
             self.db.query(DriverSessionRecord)
             .filter(
                 DriverSessionRecord.token == token,
@@ -1193,9 +1214,28 @@ class SQLAlchemyDriverSessionRepository:
             )
             .first()
         )
+        if legacy is None or is_hashed_session_token(legacy.token):
+            return None
+        if not verify_session_token(token, legacy.token):
+            return None
+        legacy.token = hash_session_token(token)
+        self.db.commit()
+        return legacy
 
     def revoke_session(self, token: str):
-        record = self.db.query(DriverSessionRecord).filter(DriverSessionRecord.token == token).first()
+        if not token:
+            return
+        record = (
+            self.db.query(DriverSessionRecord)
+            .filter(DriverSessionRecord.token == hash_session_token(token))
+            .first()
+        )
+        if record is None:
+            record = self.db.query(DriverSessionRecord).filter(DriverSessionRecord.token == token).first()
+            if record is not None and is_hashed_session_token(record.token):
+                record = None
+        if record is not None and not verify_session_token(token, record.token):
+            record = None
         if record:
             record.status = "REVOKED"
             self.db.commit()
@@ -1242,7 +1282,7 @@ class SQLAlchemyIdempotencyRepository:
     def __init__(self, db: Session):
         self.db = db
 
-    def exists(self, key: str, tenant_id: str = "default") -> bool:
+    def exists(self, key: str, tenant_id: str) -> bool:
         return (
             self.db.query(IdempotencyKeyRecord.id)
             .filter(
@@ -1253,7 +1293,7 @@ class SQLAlchemyIdempotencyRepository:
             is not None
         )
 
-    def get_result(self, key: str, tenant_id: str = "default") -> Optional[Dict]:
+    def get_result(self, key: str, tenant_id: str) -> Optional[Dict]:
         """Resultado original da operação já processada, se houver."""
         record = (
             self.db.query(IdempotencyKeyRecord)
@@ -1270,7 +1310,7 @@ class SQLAlchemyIdempotencyRepository:
     def record(
         self,
         key: str,
-        tenant_id: str = "default",
+        tenant_id: str,
         result_json: Optional[Dict] = None,
     ):
         if self.exists(key, tenant_id):

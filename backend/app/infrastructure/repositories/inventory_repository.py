@@ -23,7 +23,7 @@ from app.infrastructure.repositories.tenant_mixin import TenantMixin
 class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
     """Implementation with atomic stock operations."""
 
-    def __init__(self, db: Session, tenant_id: str = "default"):
+    def __init__(self, db: Session, tenant_id: str):
         super().__init__(db, tenant_id)
 
     # ── Entity Conversion ──────────────────────────────────

@@ -110,7 +110,7 @@ def _apply_order(
 
 
 class SQLAlchemyPaymentRepository(TenantMixin, PaymentRepository):
-    def __init__(self, db: Session, tenant_id: str = "default"):
+    def __init__(self, db: Session, tenant_id: str):
         super().__init__(db, tenant_id)
 
     def _to_entity(self, m: PaymentModel) -> Payment:
@@ -260,7 +260,7 @@ class SQLAlchemyPaymentRepository(TenantMixin, PaymentRepository):
 
 
 class SQLAlchemyReceivableRepository(TenantMixin, ReceivableRepository):
-    def __init__(self, db: Session, tenant_id: str = "default"):
+    def __init__(self, db: Session, tenant_id: str):
         super().__init__(db, tenant_id)
 
     def _to_entity(self, m: ReceivableModel) -> Receivable:
@@ -445,7 +445,7 @@ class SQLAlchemyReceivableRepository(TenantMixin, ReceivableRepository):
 
 
 class SQLAlchemyExpenseRepository(TenantMixin, ExpenseRepository):
-    def __init__(self, db: Session, tenant_id: str = "default"):
+    def __init__(self, db: Session, tenant_id: str):
         super().__init__(db, tenant_id)
 
     def _to_entity(self, m: ExpenseModel) -> Expense:
@@ -647,7 +647,7 @@ class SQLAlchemyExpenseRepository(TenantMixin, ExpenseRepository):
 
 
 class SQLAlchemyCashMovementRepository(TenantMixin, CashMovementRepository):
-    def __init__(self, db: Session, tenant_id: str = "default"):
+    def __init__(self, db: Session, tenant_id: str):
         super().__init__(db, tenant_id)
 
     def _to_entity(self, m: CashMovementModel) -> CashMovement:
@@ -776,7 +776,7 @@ class SQLAlchemyCashSessionRepository(TenantMixin, CashSessionRepository):
     abertura transacional.
     """
 
-    def __init__(self, db: Session, tenant_id: str = "default"):
+    def __init__(self, db: Session, tenant_id: str):
         super().__init__(db, tenant_id)
 
     def _to_entity(self, m: CashSessionModel) -> CashSession:
@@ -867,7 +867,7 @@ class SQLAlchemyCashSessionRepository(TenantMixin, CashSessionRepository):
 
 
 class SQLAlchemyFinancialLedgerRepository(TenantMixin, FinancialLedgerRepository):
-    def __init__(self, db: Session, tenant_id: str = "default"):
+    def __init__(self, db: Session, tenant_id: str):
         super().__init__(db, tenant_id)
 
     def _to_entity(self, m: FinancialLedgerModel) -> FinancialLedgerEntry:
@@ -929,7 +929,7 @@ class SQLAlchemyFinancialLedgerRepository(TenantMixin, FinancialLedgerRepository
 class SQLAlchemyFinanceBudgetRepository(TenantMixin):
     """finance_budgets — orçamento mensal por categoria (V4)."""
 
-    def __init__(self, db: Session, tenant_id: str = "default"):
+    def __init__(self, db: Session, tenant_id: str):
         super().__init__(db, tenant_id)
 
     def list_month(self, year: int, month: int) -> List[FinanceBudgetModel]:
@@ -966,7 +966,7 @@ class SQLAlchemyFinanceBudgetRepository(TenantMixin):
 class SQLAlchemySavedReportRepository(TenantMixin):
     """finance_saved_reports — relatórios filtrados salvos pelo usuário."""
 
-    def __init__(self, db: Session, tenant_id: str = "default"):
+    def __init__(self, db: Session, tenant_id: str):
         super().__init__(db, tenant_id)
 
     def list_all(self) -> List[FinanceSavedReportModel]:

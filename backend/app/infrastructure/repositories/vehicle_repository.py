@@ -11,7 +11,7 @@ from app.infrastructure.repositories.tenant_mixin import TenantMixin
 class VehicleRepository(TenantMixin):
     """Repository for vehicle CRUD + capacity + load operations."""
 
-    def __init__(self, db: Session, tenant_id: str = "default"):
+    def __init__(self, db: Session, tenant_id: str):
         super().__init__(db, tenant_id)
 
     # ── Vehicle CRUD ───────────────────────────────────

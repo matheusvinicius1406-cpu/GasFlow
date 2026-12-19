@@ -25,7 +25,12 @@ from app.infrastructure.repositories.whatsapp_automation_model import (
 class SQLAlchemyAutomationRepository:
     """Repository for automation rules and executions."""
 
-    def __init__(self, db: Session, tenant_id: str = "default"):
+    def __init__(self, db: Session, tenant_id: str):
+        if not tenant_id or not str(tenant_id).strip():
+            raise ValueError(
+                "SQLAlchemyAutomationRepository exige tenant_id explícito; "
+                "omissão não cai mais no tenant 'default'."
+            )
         self.db = db
         self.tenant_id = tenant_id
 

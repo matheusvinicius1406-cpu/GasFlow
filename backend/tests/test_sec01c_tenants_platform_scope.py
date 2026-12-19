@@ -14,8 +14,10 @@ preservada) E `is_platform_admin(ctx)` (escopo de plataforma, validado no
 contexto da sessão — token + membership do banco; nunca no corpo da
 requisição). Contrato legítimo de criação inalterado para plataforma.
 
-Heurística SEC-01B preservada (documentada como risco residual): ADMIN
-não-bootstrap do tenant `default` também atende `is_platform_admin`.
+Contexto canônico (empresa única): ADMIN da empresa atende
+`is_platform_admin` pelo PAPEL explícito, não por mera associação ao
+tenant `default`; OPERATOR da empresa e ADMIN de outro tenant, não.
+Sem membership válida, login é recusado e sessão viva deixa de validar.
 
 Ambiente isolado: `conftest.py` redireciona o engine para SQLite temporário —
 sem migrations e sem tocar em gasflow.db.
@@ -212,8 +214,8 @@ def test_operator_in_default_cannot_list_or_create(client, env):
 
 
 def test_user_without_membership_cannot_access(client, env):
-    """Sem membership válida (revogada) não há papel nem permissões — os dois
-    endpoints respondem 403 de autorização administrativa."""
+    """Sem membership válida (revogada) a sessão deixa de validar — os dois
+    endpoints respondem 401 (fail-closed do contexto canônico)."""
     user_id = env["nomem"]["user_id"]
     headers = _headers(_login(client, env["nomem"]["username"], USER_PW)["token"])
 
@@ -223,20 +225,19 @@ def test_user_without_membership_cannot_access(client, env):
     removed = _db_exec("DELETE FROM auth_memberships WHERE user_id = :uid", {"uid": user_id})
     assert removed >= 1
 
+    # Fail-closed: sem membership a sessão não valida mais (401), em vez
+    # de seguir como OPERATOR sem permissões no contexto canônico.
     res = client.get("/auth/tenants", headers=headers)
-    assert res.status_code == 403, res.text
-    assert res.json()["detail"] == ADMIN_DETAIL
+    assert res.status_code == 401, res.text
 
     res = client.post("/auth/tenants", headers=headers, json={"tenant_id": f"c1cnm_{env['suffix']}", "name": "Nope"})
-    assert res.status_code == 403, res.text
-    assert res.json()["detail"] == ADMIN_DETAIL
+    assert res.status_code == 401, res.text
 
 
 def test_nonbootstrap_admin_in_default_is_platform_by_policy(client, env):
-    """POLÍTICA TEMPORÁRIA SEC-01B (risco residual documentado): ADMIN
-    não-bootstrap do tenant `default` atende `is_platform_admin` e por isso
-    lista/cria. Este teste DOCUMENTA a heurística — a mitigação futura é a
-    flag `is_platform` (migration própria, fora do SEC-01C)."""
+    """ADMIN da empresa (contexto canônico) atende `is_platform_admin`
+    pelo papel explícito de administração — não por mera associação ao
+    tenant. OPERATOR da empresa não atende (teste acima)."""
     user_id = env["nonboot_d"]["user_id"]
     headers = _headers(_login(client, env["nonboot_d"]["username"], ADMIN_PW)["token"])
 

@@ -21,7 +21,7 @@ logger = logging.getLogger("gasflow.segmentation.repository")
 class SQLAlchemySegmentRepository(TenantMixin):
     """Repository for customer segments."""
 
-    def __init__(self, db: Session, tenant_id: str = "default"):
+    def __init__(self, db: Session, tenant_id: str):
         super().__init__(db, tenant_id)
 
     def _to_entity(self, model: SegmentModel) -> Segment:

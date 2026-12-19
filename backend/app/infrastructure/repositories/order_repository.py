@@ -13,7 +13,7 @@ from app.infrastructure.repositories.tenant_mixin import TenantMixin
 class SQLAlchemyOrderRepository(TenantMixin, OrderRepository):
     """Implementação do repositório de pedidos usando SQLAlchemy."""
 
-    def __init__(self, db: Session, tenant_id: str = "default"):
+    def __init__(self, db: Session, tenant_id: str):
         super().__init__(db, tenant_id)
 
     def _to_entity(self, model: OrderModel) -> Order:

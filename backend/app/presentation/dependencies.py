@@ -22,7 +22,7 @@ from fastapi import Depends, Header, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.application.security.auth_service import AuthService
-from app.domain.security.models import TenantContext, SystemRole
+from app.domain.security.models import COMPANY_TENANT_ID, TenantContext, SystemRole
 
 
 # Repassa a sessão de request para as dependências de serviço. Import tardio
@@ -118,38 +118,36 @@ def get_tenant_context(
 # ── Admin-only Dependency ───────────────────────────────
 
 
-# SEC-01B: tenant de bootstrap da plataforma — onde vivem o operador raiz
-# (admin-001) e as identidades de serviço. NÃO é uma role por tenant: é o
-# escopo de plataforma do modelo atual (ver is_platform_admin).
-PLATFORM_TENANT_ID = "default"
+# Contexto empresarial canônico: o GasFlow é uma empresa só, e o tenant
+# `default` (bootstrap, onde vivem os dados) é esse contexto — explícito e
+# único. `PLATFORM_TENANT_ID` permanece como alias histórico do mesmo valor.
+PLATFORM_TENANT_ID = COMPANY_TENANT_ID
 
 
 def is_platform_admin(ctx: TenantContext) -> bool:
-    """Escopo de PLATAFORMA — necessário para mutar recursos GLOBAIS.
+    """Escopo de PLATAFORMA — necessário para mutar recursos GLOBAIS
+    (`auth_roles`, `role_permissions`, `system_settings`, tenants).
 
-    SEC-01B: `auth_roles`, `role_permissions` e `system_settings` são globais
-    (sem tenant_id) e compartilhados por todas as empresas do deploy. Um
-    administrador restrito a um tenant não pode alterá-los — faria uma empresa
-    reconfigurar (ou enfraquecer) a outra. Alcança o escopo quem é:
+    Desacoplado da mera associação ao tenant canônico: pertencer à
+    empresa não é privilégio. É plataforma quem tem papel explícito de
+    administração validado na sessão:
 
-    - `SystemRole.SYSTEM` — administrador global legítimo (SEC-01); ou
-    - membro da sessão no tenant de plataforma `default` (bootstrap: operador
-      raiz admin-001, pré-requisito de toda instalação single-tenant).
+    - `SystemRole.SYSTEM` — administrador global legítimo; ou
+    - `SystemRole.ADMIN` no contexto canônico da empresa (o admin da
+      empresa única; `ctx.is_platform_admin` já vem derivado assim do
+      `validate_token`).
 
-    Evolução necessária (não aqui): roles e settings POR TENANT — aí a
-    customização deixa de ser global e este guard perde o motivo de existir.
+    OPERATOR/MANAGER/DRIVER/VIEWER da empresa, ADMIN de outro tenant
+    legado e qualquer identidade SERVICE ficam fora. Contextos montados
+    à mão sem o flag são avaliados pelo papel — nunca pelo tenant sozinho.
     """
-
-    # P0 multiempresa: a identidade de SERVIÇO (gateway WhatsApp) nunca é
-    # escopo de plataforma. Antes ela era criada como SYSTEM, o que dava à conta
-    # WhatsApp poder de administrar tenants e configuração global. Com a
-    # resolução por conta (ver require_whatsapp_service), o tenant do serviço
-    # passou a ser o tenant real da conta — que, na instalação single-tenant, é
-    # justamente o tenant de bootstrap. Sem esta linha, o gateway herdaria
-    # administração da plataforma exatamente por estar no tenant `default`.
     if ctx.role == SystemRole.SERVICE:
         return False
-    return ctx.role == SystemRole.SYSTEM or ctx.tenant_id == PLATFORM_TENANT_ID
+    if getattr(ctx, "is_platform_admin", False):
+        return True
+    if ctx.role == SystemRole.SYSTEM:
+        return True
+    return ctx.role == SystemRole.ADMIN and ctx.tenant_id == COMPANY_TENANT_ID
 
 
 def require_admin(ctx: TenantContext = Depends(get_tenant_context)) -> TenantContext:

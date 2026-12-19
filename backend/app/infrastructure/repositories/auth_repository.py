@@ -17,6 +17,11 @@ from typing import Optional, List, Dict, Tuple
 from datetime import datetime
 from sqlalchemy.orm import Session
 
+from app.domain.security.models import (
+    hash_session_token,
+    is_hashed_session_token,
+    verify_session_token,
+)
 from app.infrastructure.repositories.auth_model import (
     AuthUserModel,
     AuthSessionModel,
@@ -91,7 +96,29 @@ class SQLAlchemySessionRepository:
         self.db = db
 
     def get_by_token(self, token: str) -> Optional[AuthSessionModel]:
-        return (
+        """Resolve a sessão pelo token opaco apresentado.
+
+        A coluna guarda `sha256:<hex>` do token (nunca o token em claro):
+        a busca hasheia o apresentado e a conferência final é
+        constant-time (`verify_session_token`). Transição: linha legada
+        ainda em claro continua válida — é encontrada pela forma antiga e
+        REESCRITA hasheada neste primeiro uso, sem invalidar a sessão
+        viva nem exigir novo login. Depois do upgrade, o valor em claro
+        não existe mais no banco.
+        """
+        if not token:
+            return None
+        model = (
+            self.db.query(AuthSessionModel)
+            .filter(
+                AuthSessionModel.token == hash_session_token(token),
+                AuthSessionModel.status == "ACTIVE",
+            )
+            .first()
+        )
+        if model is not None:
+            return model if verify_session_token(token, model.token) else None
+        legacy = (
             self.db.query(AuthSessionModel)
             .filter(
                 AuthSessionModel.token == token,
@@ -99,6 +126,13 @@ class SQLAlchemySessionRepository:
             )
             .first()
         )
+        if legacy is None or is_hashed_session_token(legacy.token):
+            return None
+        if not verify_session_token(token, legacy.token):
+            return None
+        legacy.token = hash_session_token(token)
+        self.db.commit()
+        return legacy
 
     def get_by_id(self, session_id: str) -> Optional[AuthSessionModel]:
         return self.db.query(AuthSessionModel).filter(AuthSessionModel.id == session_id).first()
@@ -118,7 +152,9 @@ class SQLAlchemySessionRepository:
             id=session_id,
             user_id=user_id,
             tenant_id=tenant_id,
-            token=token,
+            # Só o hash vai ao banco; o token em claro existe apenas na
+            # resposta do login e no cliente.
+            token=hash_session_token(token),
             status="ACTIVE",
             expires_at=expires_at,
             ip_address=ip_address,
@@ -142,7 +178,20 @@ class SQLAlchemySessionRepository:
         return True
 
     def revoke_by_token(self, token: str) -> bool:
-        model = self.db.query(AuthSessionModel).filter(AuthSessionModel.token == token).first()
+        if not token:
+            return False
+        model = (
+            self.db.query(AuthSessionModel)
+            .filter(AuthSessionModel.token == hash_session_token(token))
+            .first()
+        )
+        if model is None:
+            # Linha legada em claro (pré-hash): revogar também funciona.
+            model = self.db.query(AuthSessionModel).filter(AuthSessionModel.token == token).first()
+            if model is not None and is_hashed_session_token(model.token):
+                model = None
+        if model is not None and not verify_session_token(token, model.token):
+            return False
         if not model:
             return False
         model.status = "REVOKED"
