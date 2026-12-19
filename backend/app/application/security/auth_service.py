@@ -170,21 +170,21 @@ class AuthService:
     def _persist_defaults_to_db(self):
         """Persist default tenant, roles, and admin user to DB."""
         from app.infrastructure.repositories.auth_repository import (
-            SQLAlchemyTenantRepository,
             SQLAlchemyRoleRepository,
-            SQLAlchemyUserRepository,
-            SQLAlchemyMembershipRepository,
+            SQLAlchemyTenantRepository,
         )
 
         tenant_repo = SQLAlchemyTenantRepository(self._db)
         role_repo = SQLAlchemyRoleRepository(self._db)
-        user_repo = SQLAlchemyUserRepository(self._db)
-        membership_repo = SQLAlchemyMembershipRepository(self._db)
 
         # Persist default tenant
         if not tenant_repo.get_by_tenant_id(COMPANY_TENANT_ID):
             tenant_repo.create(COMPANY_TENANT_ID, "GasFlow")
 
+        self._ensure_default_roles(role_repo)
+        self._ensure_bootstrap_admin(role_repo)
+
+    def _ensure_default_roles(self, role_repo) -> None:
         # Persist default roles
         for sys_role in SystemRole:
             if sys_role is SystemRole.SERVICE:
@@ -197,6 +197,15 @@ class AuthService:
                     permissions=ROLE_PERMISSIONS.get(sys_role, []),
                 )
 
+    def _ensure_bootstrap_admin(self, role_repo) -> None:
+        from app.infrastructure.repositories.auth_repository import (
+            SQLAlchemyMembershipRepository,
+            SQLAlchemyUserRepository,
+        )
+
+        user_repo = SQLAlchemyUserRepository(self._db)
+        membership_repo = SQLAlchemyMembershipRepository(self._db)
+
         # Admin de bootstrap: identidade EXATA (id `admin-001` + username
         # `admin`, os dois que este método cria). Só ela é recuperada/
         # sincronizada automaticamente — um usuário comum que por acaso
@@ -208,36 +217,7 @@ class AuthService:
         admin_role = role_repo.get_by_name("ADMIN")
 
         if admin_by_name is None and admin_by_id is None:
-            if admin_role:
-                # Usuário + membership + audit numa transação só: boot
-                # interrompido no meio não deixa admin órfão commitado.
-                try:
-                    user_repo.create(
-                        user_id="admin-001",
-                        username="admin",
-                        email="admin@gasflow.local",
-                        display_name="Administrator",
-                        password_hash=hash_password(settings.admin_password),
-                        role_id=admin_role.id,
-                        commit=False,
-                    )
-                    membership_repo.create(
-                        "admin-001", COMPANY_TENANT_ID, admin_role.id, commit=False
-                    )
-                    self._audit(
-                        "admin-001",
-                        COMPANY_TENANT_ID,
-                        AuditAction.USER_CREATED.value,
-                        result="BOOTSTRAP",
-                        resource="auth_membership",
-                        resource_id="admin-001",
-                        details={"bootstrap": True},
-                        commit=False,
-                    )
-                    self._db.commit()
-                except Exception:
-                    self._db.rollback()
-                    raise
+            self._create_bootstrap_admin(user_repo, membership_repo, admin_role)
             return
 
         is_bootstrap_admin = (
@@ -264,7 +244,42 @@ class AuthService:
             )
             return
 
-        admin_user = admin_by_id
+        self._reconcile_bootstrap_admin(admin_by_id, membership_repo, admin_role)
+
+    def _create_bootstrap_admin(self, user_repo, membership_repo, admin_role) -> None:
+        if not admin_role:
+            return
+        # Usuário + membership + audit numa transação só: boot
+        # interrompido no meio não deixa admin órfão commitado.
+        try:
+            user_repo.create(
+                user_id="admin-001",
+                username="admin",
+                email="admin@gasflow.local",
+                display_name="Administrator",
+                password_hash=hash_password(settings.admin_password),
+                role_id=admin_role.id,
+                commit=False,
+            )
+            membership_repo.create(
+                "admin-001", COMPANY_TENANT_ID, admin_role.id, commit=False
+            )
+            self._audit(
+                "admin-001",
+                COMPANY_TENANT_ID,
+                AuditAction.USER_CREATED.value,
+                result="BOOTSTRAP",
+                resource="auth_membership",
+                resource_id="admin-001",
+                details={"bootstrap": True},
+                commit=False,
+            )
+            self._db.commit()
+        except Exception:
+            self._db.rollback()
+            raise
+
+    def _reconcile_bootstrap_admin(self, admin_user, membership_repo, admin_role) -> None:
         # ADMIN_PASSWORD é autoritativa a cada boot: se a senha do env
         # mudou (ex.: GasFlow Desktop regenerando settings.json), sincroniza
         # o hash persistido — sem isso o login ignora a nova senha.
@@ -278,35 +293,25 @@ class AuthService:
         if len(memberships) == 1 and memberships[0].tenant_id == COMPANY_TENANT_ID:
             # Estado correto (papel conferido abaixo): nada a recriar —
             # reexecutar o boot é no-op, sem duplicar membership/audit.
-            if admin_role and memberships[0].role_id != admin_role.id:
-                # Membership existe com papel não-ADMIN: NÃO promover em
-                # silêncio no boot; registrar para decisão do dono.
-                logger.warning(
-                    "auth.bootstrap.admin_membership_role role_id=%s — "
-                    "membership do admin sem papel ADMIN; boot não promove.",
-                    memberships[0].role_id,
-                )
-                self._audit(
-                    admin_user.id,
-                    COMPANY_TENANT_ID,
-                    AuditAction.RESOURCE_MODIFIED.value,
-                    result="BOOTSTRAP_REFUSED",
-                    resource="auth_membership",
-                    resource_id=admin_user.id,
-                    details={"bootstrap_recovery": "non_admin_role"},
-                    commit=False,
-                )
+            self._audit_existing_bootstrap_membership(admin_user, memberships[0], admin_role)
             self._db.commit()
             return
 
         if memberships:
-            # Membership só em outro tenant ou múltiplas: adicionar a da
-            # empresa criaria ambiguidade (login fail-closed) ou escolheria
-            # contexto pelo dono. Não mexer; auditar a recusa.
+            self._refuse_bootstrap_memberships(admin_user, memberships)
+            self._db.commit()
+            return
+
+        self._recover_bootstrap_membership(admin_user, membership_repo, admin_role)
+
+    def _audit_existing_bootstrap_membership(self, admin_user, membership, admin_role) -> None:
+        if admin_role and membership.role_id != admin_role.id:
+            # Membership existe com papel não-ADMIN: NÃO promover em
+            # silêncio no boot; registrar para decisão do dono.
             logger.warning(
-                "auth.bootstrap.admin_memberships tenants=%s — boot não "
-                "adiciona membership; regularização manual.",
-                [m.tenant_id for m in memberships],
+                "auth.bootstrap.admin_membership_role role_id=%s — "
+                "membership do admin sem papel ADMIN; boot não promove.",
+                membership.role_id,
             )
             self._audit(
                 admin_user.id,
@@ -315,15 +320,34 @@ class AuthService:
                 result="BOOTSTRAP_REFUSED",
                 resource="auth_membership",
                 resource_id=admin_user.id,
-                details={
-                    "bootstrap_recovery": "existing_memberships",
-                    "tenant_ids": [m.tenant_id for m in memberships],
-                },
+                details={"bootstrap_recovery": "non_admin_role"},
                 commit=False,
             )
-            self._db.commit()
-            return
 
+    def _refuse_bootstrap_memberships(self, admin_user, memberships) -> None:
+        # Membership só em outro tenant ou múltiplas: adicionar a da
+        # empresa criaria ambiguidade (login fail-closed) ou escolheria
+        # contexto pelo dono. Não mexer; auditar a recusa.
+        logger.warning(
+            "auth.bootstrap.admin_memberships tenants=%s — boot não "
+            "adiciona membership; regularização manual.",
+            [m.tenant_id for m in memberships],
+        )
+        self._audit(
+            admin_user.id,
+            COMPANY_TENANT_ID,
+            AuditAction.RESOURCE_MODIFIED.value,
+            result="BOOTSTRAP_REFUSED",
+            resource="auth_membership",
+            resource_id=admin_user.id,
+            details={
+                "bootstrap_recovery": "existing_memberships",
+                "tenant_ids": [m.tenant_id for m in memberships],
+            },
+            commit=False,
+        )
+
+    def _recover_bootstrap_membership(self, admin_user, membership_repo, admin_role) -> None:
         # Órfão de bootstrap (existe, zero memberships): recriar a
         # membership ADMIN da empresa de forma idempotente (o estado
         # acima torna o próximo boot no-op) e auditável, na mesma
@@ -945,22 +969,13 @@ class AuthService:
         )
         role = self._get_role(membership.role_id) if membership else None
         system_role = self._session_system_role(role)
-        if membership is None or system_role is None:
+        if membership is None or role is None or system_role is None:
             # Membership removida/ambígua/fora da empresa, papel
             # inválido ou SERVICE depois do login: refresh não
             # ressuscita nem mantém contexto — recusa + audit.
-            if membership is None:
-                self._audit_membership_refusal(
-                    user.id, membership_error or "NO_MEMBERSHIP", tenant_ids, ip=ip_address
-                )
-            else:
-                self._audit(
-                    user.id,
-                    COMPANY_TENANT_ID,
-                    AuditAction.AUTH_FAILURE.value,
-                    result="INVALID_ROLE",
-                    ip=ip_address,
-                )
+            self._audit_membership_or_role_refusal(
+                user.id, membership, membership_error, tenant_ids, ip=ip_address
+            )
             return None
 
         new_refresh = operator_token.generate_refresh_token()
@@ -1128,18 +1143,10 @@ class AuthService:
         )
         role = self._get_role(membership.role_id) if membership else None
         system_role = self._session_system_role(role)
-        if membership is None or system_role is None:
-            if membership is None:
-                self._audit_membership_refusal(
-                    user.id, membership_error or "NO_MEMBERSHIP", tenant_ids
-                )
-            else:
-                self._audit(
-                    user.id,
-                    COMPANY_TENANT_ID,
-                    AuditAction.AUTH_FAILURE.value,
-                    result="INVALID_ROLE",
-                )
+        if membership is None or role is None or system_role is None:
+            self._audit_membership_or_role_refusal(
+                user.id, membership, membership_error, tenant_ids
+            )
             return None
         permissions = set(role.permissions)
         session.last_seen_at = datetime.utcnow()
@@ -1198,100 +1205,121 @@ class AuthService:
                 "COMPANY_TENANT_ID); omissão não cai mais em 'default'."
             )
         if self._use_db:
-            user_repo = self._get_user_repo()
-            if user_repo.get_by_username(username):
-                return {"success": False, "error": "Username already exists"}
-            if not self._get_tenant_repo().get_by_tenant_id(tenant_id):
-                # Sem FK no modelo, membership em tenant inexistente
-                # nasceria órfã de contexto — validar antes de escrever.
-                return {"success": False, "error": f"Tenant '{tenant_id}' not found"}
-            role_repo = self._get_role_repo()
-            role = role_repo.get_by_name(role_name)
-            if not role:
-                return {"success": False, "error": f"Role '{role_name}' not found"}
-            if self._session_system_role(self._db_role_to_domain(role)) is None:
-                # SERVICE (identidade máquina-para-máquina, invariante do
-                # enum) ou system_role fora do enum numa linha legada:
-                # nenhum dos dois vira atribuição por `/auth/users`.
-                return {
-                    "success": False,
-                    "error": "SERVICE is an internal identity and cannot be assigned to users"
-                    if role.system_role == SystemRole.SERVICE.value
-                    else f"Role '{role_name}' is invalid",
-                }
-            from sqlalchemy.exc import IntegrityError
+            return self._create_user_db(username, email, password, display_name, role_name, tenant_id)
+        return self._create_user_memory(username, email, password, display_name, role_name, tenant_id)
 
-            user_id = str(uuid.uuid4())
-            try:
-                user_repo.create(
-                    user_id=user_id,
-                    username=username,
-                    email=email,
-                    display_name=display_name or username,
-                    password_hash=hash_password(password),
-                    # Espelho legado sincronizado desde o nascimento: o
-                    # inventário de órfãos usa role_id como pista do papel.
-                    role_id=role.id,
-                    commit=False,
-                )
-                self._get_membership_repo().create(
-                    user_id, tenant_id, role.id, commit=False
-                )
-                self._audit(
-                    user_id,
-                    tenant_id,
-                    AuditAction.USER_CREATED.value,
-                    result="SUCCESS",
-                    commit=False,
-                )
-                self._db.commit()
-            except IntegrityError as exc:
-                self._db.rollback()
-                # SEC-01B: corrida contra outro INSERT do mesmo username viola
-                # o unique global — resposta controlada (400 na API), nunca 500.
-                # O rollback desfaz também membership/audit parciais.
-                if "username" in str(exc).lower():
-                    return {"success": False, "error": "Username already exists"}
-                raise
-            except Exception:
-                # Qualquer falha depois do primeiro flush (membership,
-                # audit, commit): nada fica commitado pela metade.
-                self._db.rollback()
-                raise
-            return {"success": True, "user_id": user_id}
-        else:
-            if username in self._users_by_username:
-                return {"success": False, "error": "Username already exists"}
-            if tenant_id not in self._tenants:
-                return {"success": False, "error": f"Tenant '{tenant_id}' not found"}
-            role = next((r for r in self._roles.values() if r.name == role_name), None)
-            if not role:
-                return {"success": False, "error": f"Role '{role_name}' not found"}
-            if role.system_role is SystemRole.SERVICE:
-                # Mesma invariante do caminho de banco: SERVICE nunca é papel
-                # de usuário — só existe no `TenantContext` de request.
-                return {
-                    "success": False,
-                    "error": "SERVICE is an internal identity and cannot be assigned to users",
-                }
-            user = User(
+    def _create_user_db(
+        self,
+        username: str,
+        email: str,
+        password: str,
+        display_name: str,
+        role_name: str,
+        tenant_id: str,
+    ) -> Dict[str, Any]:
+        user_repo = self._get_user_repo()
+        if user_repo.get_by_username(username):
+            return {"success": False, "error": "Username already exists"}
+        if not self._get_tenant_repo().get_by_tenant_id(tenant_id):
+            # Sem FK no modelo, membership em tenant inexistente
+            # nasceria órfã de contexto — validar antes de escrever.
+            return {"success": False, "error": f"Tenant '{tenant_id}' not found"}
+        role_repo = self._get_role_repo()
+        role = role_repo.get_by_name(role_name)
+        if not role:
+            return {"success": False, "error": f"Role '{role_name}' not found"}
+        if self._session_system_role(self._db_role_to_domain(role)) is None:
+            # SERVICE (identidade máquina-para-máquina, invariante do
+            # enum) ou system_role fora do enum numa linha legada:
+            # nenhum dos dois vira atribuição por `/auth/users`.
+            return {
+                "success": False,
+                "error": "SERVICE is an internal identity and cannot be assigned to users"
+                if role.system_role == SystemRole.SERVICE.value
+                else f"Role '{role_name}' is invalid",
+            }
+        from sqlalchemy.exc import IntegrityError
+
+        user_id = str(uuid.uuid4())
+        try:
+            user_repo.create(
+                user_id=user_id,
                 username=username,
                 email=email,
                 display_name=display_name or username,
                 password_hash=hash_password(password),
+                # Espelho legado sincronizado desde o nascimento: o
+                # inventário de órfãos usa role_id como pista do papel.
+                role_id=role.id,
+                commit=False,
             )
-            with self._lock:
-                self._users[user.id] = user
-                self._users_by_username[username] = user.id
-                self._memberships.append(
-                    TenantMembership(
-                        user_id=user.id,
-                        tenant_id=tenant_id,
-                        role_id=role.id,
-                    )
+            self._get_membership_repo().create(
+                user_id, tenant_id, role.id, commit=False
+            )
+            self._audit(
+                user_id,
+                tenant_id,
+                AuditAction.USER_CREATED.value,
+                result="SUCCESS",
+                commit=False,
+            )
+            self._db.commit()
+        except IntegrityError as exc:
+            self._db.rollback()
+            # SEC-01B: corrida contra outro INSERT do mesmo username viola
+            # o unique global — resposta controlada (400 na API), nunca 500.
+            # O rollback desfaz também membership/audit parciais.
+            if "username" in str(exc).lower():
+                return {"success": False, "error": "Username already exists"}
+            raise
+        except Exception:
+            # Qualquer falha depois do primeiro flush (membership,
+            # audit, commit): nada fica commitado pela metade.
+            self._db.rollback()
+            raise
+        return {"success": True, "user_id": user_id}
+
+    def _create_user_memory(
+        self,
+        username: str,
+        email: str,
+        password: str,
+        display_name: str,
+        role_name: str,
+        tenant_id: str,
+    ) -> Dict[str, Any]:
+        if username in self._users_by_username:
+            return {"success": False, "error": "Username already exists"}
+        if tenant_id not in self._tenants:
+            return {"success": False, "error": f"Tenant '{tenant_id}' not found"}
+        role = next((r for r in self._roles.values() if r.name == role_name), None)
+        if not role:
+            return {"success": False, "error": f"Role '{role_name}' not found"}
+        if role.system_role is SystemRole.SERVICE:
+            # Mesma invariante do caminho de banco: SERVICE nunca é papel
+            # de usuário — só existe no `TenantContext` de request.
+            return {
+                "success": False,
+                "error": "SERVICE is an internal identity and cannot be assigned to users",
+            }
+        user = User(
+            username=username,
+            email=email,
+            display_name=display_name or username,
+            password_hash=hash_password(password),
+        )
+        with self._lock:
+            self._users[user.id] = user
+            self._users_by_username[username] = user.id
+            self._memberships.append(
+                TenantMembership(
+                    user_id=user.id,
+                    tenant_id=tenant_id,
+                    role_id=role.id,
                 )
-            self._audit(user.id, tenant_id, AuditAction.USER_CREATED.value, result="SUCCESS")
-            return {"success": True, "user_id": user.id}
+            )
+        self._audit(user.id, tenant_id, AuditAction.USER_CREATED.value, result="SUCCESS")
+        return {"success": True, "user_id": user.id}
 
     @_db_synchronized
     def change_password(
@@ -1348,11 +1376,10 @@ class AuthService:
         )
         role = self._get_role(membership.role_id) if membership else None
         system_role = self._session_system_role(role)
-        if membership is None or system_role is None:
-            if membership is None:
-                self._audit_membership_refusal(
-                    user_id, membership_error or "NO_MEMBERSHIP", tenant_ids
-                )
+        if membership is None or role is None or system_role is None:
+            self._audit_membership_or_role_refusal(
+                user_id, membership, membership_error, tenant_ids
+            )
             return None
         return TenantContext(
             user_id=user.id,
@@ -1497,6 +1524,29 @@ class AuthService:
             result=error_code,
             ip=ip,
             details={"membership_resolution": error_code, "tenant_ids": list(tenant_ids)},
+        )
+
+    def _audit_membership_or_role_refusal(
+        self,
+        user_id: str,
+        membership: Optional[TenantMembership],
+        membership_error: Optional[str],
+        tenant_ids,
+        *,
+        ip: str = "",
+    ) -> None:
+        """Audita recusa de contexto: membership ausente/ambígua ou papel inválido."""
+        if membership is None:
+            self._audit_membership_refusal(
+                user_id, membership_error or "NO_MEMBERSHIP", tenant_ids, ip=ip
+            )
+            return
+        self._audit(
+            user_id,
+            COMPANY_TENANT_ID,
+            AuditAction.AUTH_FAILURE.value,
+            result="INVALID_ROLE",
+            ip=ip,
         )
 
     def _get_membership(self, user_id: str, tenant_id: Optional[str] = None) -> Optional[TenantMembership]:
