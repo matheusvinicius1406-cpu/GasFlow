@@ -322,6 +322,17 @@ export function useAppUpdate(): UseAppUpdate {
       if (mounted.current) setState((prev) => ({ ...prev, phase: "permission" }));
       return;
     }
+    // Assinatura do manifesto em estado também reverificada aqui (não só
+    // no start): instalar é o ato irreversível, não o download.
+    const sig = await evaluateManifestSignature(manifest, verifyManifestSignatureNative);
+    if (!sig.ok) {
+      setState((prev) => ({
+        ...prev,
+        phase: "error",
+        error: "Não foi possível confirmar a autenticidade da atualização.",
+      }));
+      return;
+    }
     try {
       // Reverifica DEPOIS do desvio para as configurações do Android: entre
       // a verificação original e agora o arquivo pode ter sido truncado,

@@ -123,6 +123,14 @@ export async function checkForAppUpdate(
       if (!sig.ok) {
         invalidManifest = true;
         networkError = `manifesto recusado: ${sig.status}`;
+      } else if (await isReplayOfOlderManifest(deps, current, parsed.manifest)) {
+        // Anti-replay: manifesto válido (mesmo assinado) com version_code
+        // MENOR que o maior já visto/cacheado neste canal não substitui o
+        // cache nem é oferecido — replay de manifesto antigo (ex.: versão
+        // vulnerável com mandatory) cai para o cache mais novo abaixo.
+        // Rollback legítimo do dono = publicar version_code MAIOR.
+        invalidManifest = true;
+        networkError = "manifesto recusado: replay de versão anterior à já vista";
       } else {
         await writeCachedManifest(deps.storage, parsed.manifest);
         const evaluation = evaluateUpdate(parsed.manifest, current, deps.androidSdk ?? 0);
@@ -180,6 +188,33 @@ export async function checkForAppUpdate(
     networkError,
     checkedAt,
   );
+}
+
+/**
+ * O manifesto da rede é replay de uma versão anterior à maior já aceita
+ * neste canal? Compara com o cache revalidado (parse + assinatura) do
+ * canal atual. Sem cache válido não há referência — primeira instalação
+ * continua dependendo de HTTPS/assinatura (risco residual documentado).
+ */
+async function isReplayOfOlderManifest(
+  deps: UpdateServiceDeps,
+  current: CurrentAppInfo,
+  networkManifest: UpdateManifest,
+): Promise<boolean> {
+  const cachedRaw = await readCachedManifest(deps.storage, current.channel);
+  if (cachedRaw === null) return false;
+  const cached = parseUpdateManifest(cachedRaw, {
+    expectedApplicationId: currentApplicationId(),
+  });
+  if (!cached.ok || !cached.manifest) return false;
+  if (cached.manifest.channel !== networkManifest.channel) return false;
+  if (networkManifest.version_code >= cached.manifest.version_code) return false;
+  const sig = await evaluateManifestSignature(
+    cached.manifest,
+    deps.verifyManifestSignature,
+    deps.manifestSignatureConfig,
+  );
+  return sig.ok;
 }
 
 /** Nome de arquivo estável para o APK baixado (sem path do usuário). */

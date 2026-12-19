@@ -25,8 +25,8 @@
  */
 
 import { generateKeyPairSync, sign, createPrivateKey } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parseUpdateManifest } from "../src/logic/updateManifest.ts";
@@ -36,7 +36,19 @@ import {
 } from "../src/logic/manifestSignature.ts";
 
 const MOBILE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const REPO_ROOT = join(MOBILE_ROOT, "..");
+const REPO_ROOT = resolve(join(MOBILE_ROOT, ".."));
+/**
+ * `candidate` está dentro de `root`? Compara caminhos resolvidos via
+ * `relative` (separador da plataforma — prefixo com "/" quebra no Windows)
+ * e, quando o caminho existe, o realpath (symlink de fora apontando para
+ * dentro do repo não contorna a recusa da chave privada).
+ */
+function isInsideDir(root, candidate) {
+  const real = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
+  const rel = relative(real(root), real(candidate));
+  return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
+}
+
 
 function fail(message) {
   console.error(`[sign-manifest] ${message}`);
@@ -67,7 +79,7 @@ if (args["generate-keypair"]) {
   if (!dirArg) fail("uso: --generate-keypair <diretório FORA do repositório>");
   const dir = resolve(dirArg.replace(/^~(?=\/)/, process.env.HOME ?? "~"));
   // Chave privada dentro do repo é o erro que este script existe para evitar.
-  if (dir === REPO_ROOT || dir.startsWith(`${REPO_ROOT}/`)) {
+  if (isInsideDir(REPO_ROOT, dir)) {
     fail(`recusando gerar chave privada dentro do repositório (${dir}). Escolha um diretório fora dele.`);
   }
   mkdirSync(dir, { recursive: true });
@@ -92,7 +104,7 @@ if (!args.key || typeof args.key !== "string") fail("--key <caminho da chave pri
 if (!args["key-id"] || typeof args["key-id"] !== "string") fail("--key-id <identificador da chave> é obrigatório");
 
 const keyPath = resolve(String(args.key).replace(/^~(?=\/)/, process.env.HOME ?? "~"));
-if (keyPath.startsWith(`${REPO_ROOT}/`)) {
+if (isInsideDir(REPO_ROOT, keyPath)) {
   fail("a chave privada está dentro do repositório — mova-a para fora antes de assinar.");
 }
 
@@ -111,7 +123,13 @@ try {
 } catch (error) {
   fail(`chave privada ilegível: ${error.message}`);
 }
-if (privateKey.asymmetricKeyType !== "ec") fail("a chave precisa ser EC P-256");
+if (
+  privateKey.asymmetricKeyType !== "ec" ||
+  privateKey.asymmetricKeyDetails?.namedCurve !== "prime256v1"
+) {
+  fail("a chave precisa ser EC P-256 (prime256v1) — outra curva não verifica sob o alg declarado");
+}
+if (args["key-id"].length > 64) fail("--key-id deve ter no máximo 64 caracteres (o app recusa maior)");
 
 const payload = canonicalManifestPayload(parsed.manifest);
 const signature = sign("sha256", Buffer.from(payload, "utf8"), {

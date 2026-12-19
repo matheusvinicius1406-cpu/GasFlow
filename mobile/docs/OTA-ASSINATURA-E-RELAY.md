@@ -50,29 +50,58 @@ Anti-downgrade continua valendo igual: assinatura válida não autoriza
    node scripts/sign-manifest.mjs dist/mobile/stable.json \
      --key ~/gasflow-ota-keys/ota-signing-private.pem --key-id ota-2026-1
    ```
-4. **Conferir antes de publicar**:
+4. **Conferir antes de publicar** (os dois canais, se beta estiver ativo):
    ```bash
    node scripts/validate-manifest.mjs dist/mobile/stable.json \
-     --public-key ~/gasflow-ota-keys/ota-signing-public.spki.b64
+     --public-key ~/gasflow-ota-keys/ota-signing-public.spki.b64 \
+     --key-id ota-2026-1
    ```
-5. **Fechar o legado** (um ciclo depois, com o parque já na versão com a
+   Confira também que a constante embutida é EXATAMENTE o arquivo:
+   `grep OTA_MANIFEST_PUBLIC_KEY_SPKI_BASE64 src/logic/manifestSignature.ts`
+   deve mostrar o mesmo conteúdo de `ota-signing-public.spki.b64`
+   (124 caracteres, termina em `==`), e `OTA_MANIFEST_KEY_ID` o mesmo
+   `--key-id` usado ao assinar. Chave embutida vazia/malformada ou
+   `key_id` embutido vazio = manifesto assinado recusado (fail-closed).
+5. **Testar em aparelho real** (Galaxy S10): app com a chave aceita o
+   manifesto assinado; adulterar um byte do manifesto publicado de teste
+   faz o app recusar. Só depois disso o passo 6.
+6. **Fechar o legado** (um ciclo depois, com o parque já na versão com a
    chave): mude `REQUIRE_MANIFEST_SIGNATURE` para `true` em
-   `manifestSignature.ts` e gere novo release. A partir daí manifesto sem
-   assinatura é recusado.
+   `manifestSignature.ts` e gere novo release. Pré-condições, TODAS:
+   chave pública + `key_id` embutidos (passo 2), manifestos publicados
+   dos canais ativos já assinados e validados (passo 4), teste em
+   aparelho feito (passo 5). Ligar o REQUIRE sem chave embutida recusa
+   TODO manifesto (assinado e legado) e trava o OTA até um release
+   corretor instalado manualmente.
 
-Rotação: gere par novo, embuta a pública nova + `key_id` novo num release,
-depois passe a assinar com a privada nova. (Só uma chave ativa por vez
-nesta versão.)
+Rotação planejada: gere par novo fora do repo, embuta a pública nova +
+`key_id` novo num release, distribua, e só então passe a assinar com a
+privada nova. (Só uma chave ativa por vez nesta versão — durante a
+transição, manifesto assinado com a chave velha é recusado por app já
+com a nova, e vice-versa; coordene a virada do manifesto com a adoção
+do release.)
+
+**Vazamento/perda da chave privada**: trate como comprometida. Gere par
+novo, embuta pública + `key_id` novos em release de emergência e assine
+só com a nova. Apps antigos (chave velha embutida) continuam aceitando
+manifesto assinado com a chave vazada até atualizarem — o certificado
+do APK continua sendo a última barreira de instalação. Perda sem
+vazamento: mesmo procedimento, sem urgência de emergência.
+
+**Rollback de release quebrada**: nunca publique manifesto com
+`version_code` menor (anti-downgrade e anti-replay recusam). Rollback =
+novo release com o código antigo, `version_code` MAIOR que o quebrado,
+manifesto assinado normalmente. Guarde APK + manifesto assinado de cada
+release publicada para conseguir republicar/reassinar sem reconstruir.
 
 ## 2. Credencial assinada do relay no mobile
 
 Protocolo do PR #105: o backend emite `relay_driver_token`
-(`v1.<payload>.<hmac>`, escopo `driver.location`, TTL 24 h) no login e no
-pareamento por QR, **se** `GASFLOW_RELAY_DRIVER_SIGNING_SECRET` estiver
+(`v1.<payload>.<hmac>`, escopo `driver.location`, TTL 24 h) no login, no
+pareamento por QR e no refresh, **se** `GASFLOW_RELAY_DRIVER_SIGNING_SECRET` estiver
 configurado. O mobile agora:
 
-- captura o token no login/QR (e no refresh, se o backend passar a
-  reemitir) e guarda no Keystore (`gasflow.driver.relay`), nunca em
+- captura o token no login/QR/refresh e guarda no Keystore (`gasflow.driver.relay`), nunca em
   AsyncStorage; logout limpa;
 - no envio de localização em modo cloud (tracking e fila offline),
   apresenta o token assinado no header `X-Relay-Token` quando ele é do
@@ -81,19 +110,25 @@ configurado. O mobile agora:
 - **não** guarda nenhum segredo compartilhado novo no APK — a assinatura
   HMAC é do backend, o relay verifica.
 
+Se o relay recusar a credencial assinada (401/403 — revogação ou rotação
+do segredo), o mobile limpa a credencial guardada e tenta o legado ou o
+direto com JWT na mesma tentativa; a próxima credencial vem no próximo
+login/QR/refresh.
+
 Para fechar o achado do relay depois do merge: configurar o mesmo segredo
 no backend e no relay (`RELAY_DRIVER_SIGNING_SECRET`), confirmar envio
 assinado em aparelho real e só então desligar o legado
 (`RELAY_LEGACY_DRIVER_TOKEN=off`) e rotacionar o token que esteve no APK.
 
-### Bloqueio conhecido (backend, fora desta frente)
+### Refresh reemite a credencial (backend #105)
 
-O `POST /auth/refresh` do #105 **não reemite** `relay_driver_token` (só
-login e QR emitem). Com TTL de 24 h, um aparelho que fica logado por dias
-só renovando o refresh perde a credencial assinada e volta ao
-legado/direto até o próximo login. O mobile já captura o campo se ele
-vier no refresh; falta o backend incluí-lo na resposta do refresh
-(mesmo `_relay_driver_credential(user)` do login).
+O `POST /auth/refresh` do #105 **já reemite** `relay_driver_token` com a
+mesma identidade da sessão (sessão revogada/expirada/reuso/membership
+ambígua não ganha token novo). O token v1 é stateless: reemitir não
+invalida o anterior, que segue verificável até o próprio `exp` (TTL
+24 h) — revogar um token já emitido exige expirar ou rotacionar o
+segredo. Atenção à janela de renovação da sessão no backend: se ela for
+curta, o aparelho volta ao login antes de o TTL do relay importar.
 
 ## 3. Homologação pendente
 

@@ -103,6 +103,28 @@ export interface ManifestSignatureDecision {
 
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
+/**
+ * SPKI DER de uma chave EC P-256 tem forma fixa: 91 bytes (124 chars
+ * base64 com "==") e prefixo que fixa algoritmo EC + curva prime256v1
+ * (OID 1.2.840.10045.3.1.7) + ponto não comprimido. Fixar a forma aqui
+ * impede alg confusion por chave embutida errada (RSA/P-384 verificando
+ * sob o rótulo ECDSA-P256-SHA256 num verificador tolerante) e trata
+ * chave vazia/malformada como NÃO configurada — nunca como válida.
+ * A validade do ponto em si continua do verificador nativo/Node.
+ */
+const P256_SPKI_BASE64_PREFIX = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE";
+const P256_SPKI_BASE64_LENGTH = 124;
+
+export function isP256SpkiBase64(value: string): boolean {
+  return (
+    typeof value === "string" &&
+    value.length === P256_SPKI_BASE64_LENGTH &&
+    value.startsWith(P256_SPKI_BASE64_PREFIX) &&
+    value.endsWith("==") &&
+    BASE64.test(value)
+  );
+}
+
 /** Valida a forma do campo `manifest_signature` (não a criptografia). */
 export function parseManifestSignature(raw: unknown): ManifestSignature | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
@@ -168,19 +190,27 @@ export async function evaluateManifestSignature(
   verifier: ManifestSignatureVerifier | null | undefined,
   config: ManifestSignatureConfig = DEFAULT_SIGNATURE_CONFIG,
 ): Promise<ManifestSignatureDecision> {
-  const signature = manifest.manifest_signature;
+  const rawSignature = manifest.manifest_signature;
 
-  if (!signature) {
+  if (!rawSignature) {
     return config.requireSignature
       ? { ok: false, status: "signature_missing" }
       : { ok: true, status: "legacy_unsigned" };
   }
 
-  // Assinado: fail-closed em qualquer elo que falte.
-  if (!config.publicKeySpkiBase64 || !verifier) {
+  // Assinado: fail-closed em qualquer elo que falte. A forma/alg é
+  // reconferida AQUI (não só no parse): quem chama com manifesto já em
+  // estado (start/resume) não pode contornar o pinning de algoritmo.
+  const signature = parseManifestSignature(rawSignature);
+  if (!signature) {
+    return { ok: false, status: "signature_invalid" };
+  }
+  if (!isP256SpkiBase64(config.publicKeySpkiBase64) || !config.keyId || !verifier) {
+    // Chave vazia/malformada/de outra curva, ou key_id embutido vazio
+    // (rotação ambígua): não verificável, nunca "válido por omissão".
     return { ok: false, status: "signature_unverifiable" };
   }
-  if (config.keyId && signature.key_id !== config.keyId) {
+  if (signature.key_id !== config.keyId) {
     return { ok: false, status: "key_id_mismatch" };
   }
   let valid = false;

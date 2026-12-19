@@ -33,6 +33,7 @@ const argv = process.argv.slice(2);
 const positional = [];
 let currentVersionCode = null;
 let publicKeyPath = null;
+let expectedKeyId = null;
 let versionFile = DEFAULT_VERSION_FILE;
 
 for (let index = 0; index < argv.length; index += 1) {
@@ -44,6 +45,9 @@ for (let index = 0; index < argv.length; index += 1) {
     index += 1;
   } else if (token === "--public-key") {
     publicKeyPath = argv[index + 1] ?? null;
+    index += 1;
+  } else if (token === "--key-id") {
+    expectedKeyId = argv[index + 1] ?? null;
     index += 1;
   } else if (token === "--version-json") {
     const value = argv[index + 1] ?? "";
@@ -119,6 +123,13 @@ if (errors.length > 0) {
 // Assinatura (Onda 2): assinado + --public-key <spki.b64> verifica de fato;
 // assinado sem chave para conferir é aviso forte, não OK silencioso.
 let signatureNote = "sem assinatura (legado)";
+if (expectedKeyId && !publicKeyPath) {
+  // --key-id sem chave para conferir seria ignorado em silêncio: recusar.
+  fail("--key-id exige --public-key (sem a chave pública não há o que conferir)");
+}
+if (expectedKeyId && !manifest.manifest_signature) {
+  fail(`--key-id ${expectedKeyId} esperado, mas o manifesto não tem assinatura`);
+}
 if (manifest.manifest_signature) {
   if (!publicKeyPath) {
     signatureNote = `assinado (key_id ${manifest.manifest_signature.key_id}) — NÃO verificado: passe --public-key`;
@@ -126,6 +137,17 @@ if (manifest.manifest_signature) {
     try {
       const spki = Buffer.from(readFileSync(publicKeyPath, "utf8").trim(), "base64");
       const publicKey = createPublicKey({ key: spki, format: "der", type: "spki" });
+      if (
+        publicKey.asymmetricKeyType !== "ec" ||
+        publicKey.asymmetricKeyDetails?.namedCurve !== "prime256v1"
+      ) {
+        fail("chave pública não é EC P-256 (prime256v1) — alg confusion recusado");
+      }
+      if (expectedKeyId && manifest.manifest_signature.key_id !== expectedKeyId) {
+        fail(
+          `key_id do manifesto (${manifest.manifest_signature.key_id}) != esperado (${expectedKeyId})`,
+        );
+      }
       const valid = verify(
         "sha256",
         Buffer.from(canonicalManifestPayload(manifest), "utf8"),
@@ -135,7 +157,9 @@ if (manifest.manifest_signature) {
       if (!valid) fail("assinatura do manifesto NÃO confere com a chave pública");
       signatureNote = `assinatura verificada (key_id ${manifest.manifest_signature.key_id})`;
     } catch (error) {
-      if (String(error.message).includes("NÃO confere")) throw error;
+      if (/NÃO confere|key_id do manifesto|chave pública não é/.test(String(error.message))) {
+        fail(error.message);
+      }
       fail(`falha ao verificar assinatura: ${error.message}`);
     }
   }

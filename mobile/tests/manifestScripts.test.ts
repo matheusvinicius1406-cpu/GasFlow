@@ -159,3 +159,31 @@ test("generate recusa APK inexistente e arquivo pequeno demais", () => {
     /apk_size_bytes_invalid/,
   );
 });
+
+test("sign-manifest recusa chave privada dentro do repo (antes de ler a chave)", () => {
+  const { dir, manifest } = fixture();
+  writeFileSync(manifest, "{}");
+  const insideRepo = join(MOBILE_ROOT, "chave-privada-que-nao-deve-existir.pem");
+  const output = runFails("sign-manifest.mjs", [
+    manifest,
+    "--key",
+    insideRepo,
+    "--key-id",
+    "ota-teste",
+    "--out",
+    join(dir, "signed.json"),
+  ]);
+  assert.match(output, /dentro do repositório/);
+  const genOutput = runFails("sign-manifest.mjs", [
+    "--generate-keypair",
+    join(MOBILE_ROOT, "chaves"),
+  ]);
+  assert.match(genOutput, /dentro do repositório/);
+});
+
+test("validate recusa --key-id sem --public-key (não ignora em silêncio)", () => {
+  const { apk, manifest } = fixture();
+  run("generate-manifest.mjs", ["--apk", apk, "--apk-url", APK_URL, "--out", manifest]);
+  const output = runFails("validate-manifest.mjs", [manifest, "--key-id", "ota-teste"]);
+  assert.match(output, /--key-id exige --public-key/);
+});

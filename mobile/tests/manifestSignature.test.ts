@@ -245,3 +245,75 @@ test("checkForAppUpdate mantém legado sem assinatura (parque instalado)", async
   assert.equal(outcome.status, "update");
   assert.equal(outcome.signatureStatus, "legacy_unsigned");
 });
+
+// ── Revisão adversarial (Fase 4) ─────────────────────────────
+
+test("alg trocado é recusado no evaluate mesmo sem passar pelo parse", async () => {
+  const manifest = signedManifest();
+  manifest.manifest_signature = {
+    ...manifest.manifest_signature!,
+    alg: "none" as never,
+  };
+  const decision = await evaluateManifestSignature(manifest, nodeVerifier, CONFIG);
+  assert.deepEqual(decision, { ok: false, status: "signature_invalid" });
+});
+
+test("key_id embutido vazio não aceita key_id qualquer (rotação ambígua)", async () => {
+  const decision = await evaluateManifestSignature(signedManifest(), nodeVerifier, {
+    ...CONFIG,
+    keyId: "",
+  });
+  assert.deepEqual(decision, { ok: false, status: "signature_unverifiable" });
+});
+
+test("chave pública malformada ou de outra curva nunca é válida", async () => {
+  const p384 = generateKeyPairSync("ec", { namedCurve: "P-384" });
+  const p384Spki = p384.publicKey.export({ type: "spki", format: "der" }).toString("base64");
+  const manifest384 = { ...BASE };
+  const sig384 = sign(
+    "sha256",
+    Buffer.from(canonicalManifestPayload(manifest384), "utf8"),
+    { key: p384.privateKey, dsaEncoding: "der" },
+  ).toString("base64");
+  const signed384: UpdateManifest = {
+    ...manifest384,
+    manifest_signature: { alg: "ECDSA-P256-SHA256", key_id: KEY_ID, signature: sig384 },
+  };
+  for (const publicKeySpkiBase64 of ["   ", "AAAA", p384Spki]) {
+    const decision = await evaluateManifestSignature(signed384, nodeVerifier, {
+      ...CONFIG,
+      publicKeySpkiBase64,
+    });
+    assert.equal(decision.ok, false, `chave ${publicKeySpkiBase64.slice(0, 12)}…`);
+    assert.equal(decision.status, "signature_unverifiable");
+  }
+});
+
+test("REQUIRE ligado + chave vazia recusa assinado e não-assinado", async () => {
+  const config = { publicKeySpkiBase64: "", keyId: "", requireSignature: true };
+  assert.equal((await evaluateManifestSignature(BASE, nodeVerifier, config)).ok, false);
+  assert.equal((await evaluateManifestSignature(signedManifest(), nodeVerifier, config)).ok, false);
+});
+
+test("replay de manifesto assinado antigo não substitui cache mais novo", async () => {
+  const storage = memoryStorage();
+  const newer = signedManifest({ version_code: 9, version_name: "1.3.0" });
+  const first = await checkForAppUpdate(CURRENT, {
+    fetchFn: fetchOf(newer),
+    storage,
+    verifyManifestSignature: nodeVerifier,
+    manifestSignatureConfig: CONFIG,
+  });
+  assert.equal(first.manifest?.version_code, 9);
+  // Replay: manifesto antigo, assinatura válida, mandatory — não pode
+  // rebaixar a oferta nem sobrescrever o cache.
+  const replay = signedManifest({ version_code: 5, mandatory: true, release_date: "2020-01-01" });
+  const second = await checkForAppUpdate(CURRENT, {
+    fetchFn: fetchOf(replay),
+    storage,
+    verifyManifestSignature: nodeVerifier,
+    manifestSignatureConfig: CONFIG,
+  });
+  assert.equal(second.manifest?.version_code, 9);
+  assert.equal(second.source, "cache");
+});

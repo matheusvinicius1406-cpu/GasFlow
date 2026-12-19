@@ -23,8 +23,8 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parseUpdateManifest, UPDATER_APPLICATION_ID } from "../src/logic/updateManifest.ts";
@@ -38,6 +38,18 @@ const VERSION_FILE = join(MOBILE_ROOT, "version.json");
 function fail(message) {
   console.error(`[manifest] ${message}`);
   process.exit(1);
+}
+
+/**
+ * `candidate` está dentro de `root`? Compara caminhos resolvidos via
+ * `relative` (separador da plataforma — prefixo com "/" quebra no Windows)
+ * e, quando o caminho existe, o realpath (symlink de fora apontando para
+ * dentro do repo não contorna a recusa da chave privada).
+ */
+function isInsideDir(root, candidate) {
+  const real = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
+  const rel = relative(real(root), real(candidate));
+  return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
 }
 
 function parseArgs(argv) {
@@ -152,14 +164,24 @@ for (const mirrorPath of args.mirrors ?? []) {
 let finalManifest = validation.manifest;
 if (args["sign-key"]) {
   if (!args["key-id"]) fail("--sign-key exige --key-id <identificador da chave>");
-  const keyPath = String(args["sign-key"]).replace(/^~(?=\/)/, process.env.HOME ?? "~");
+  if (String(args["key-id"]).length > 64) fail("--key-id deve ter no máximo 64 caracteres");
+  const keyPath = resolve(String(args["sign-key"]).replace(/^~(?=\/)/, process.env.HOME ?? "~"));
+  const repoRoot = resolve(join(MOBILE_ROOT, ".."));
+  if (isInsideDir(repoRoot, keyPath)) {
+    fail("a chave privada está dentro do repositório — mova-a para fora antes de assinar.");
+  }
   let privateKey;
   try {
     privateKey = createPrivateKey(readFileSync(keyPath, "utf8"));
   } catch (error) {
     fail(`chave privada ilegível: ${error.message}`);
   }
-  if (privateKey.asymmetricKeyType !== "ec") fail("a chave de assinatura precisa ser EC P-256");
+  if (
+    privateKey.asymmetricKeyType !== "ec" ||
+    privateKey.asymmetricKeyDetails?.namedCurve !== "prime256v1"
+  ) {
+    fail("a chave de assinatura precisa ser EC P-256 (prime256v1)");
+  }
   const signature = sign(
     "sha256",
     Buffer.from(canonicalManifestPayload(finalManifest), "utf8"),
