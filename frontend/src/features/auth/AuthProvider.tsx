@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react'
+import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from 'react'
 import { Navigate } from 'react-router-dom'
 import { api, restoreSessionFromCookie } from '@/lib/api/client'
 // Chaves de sessão vêm de `lib/api/session`: o client é mockado inteiro em
@@ -61,6 +61,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [permissions, setPermissions] = useState<string[]>([])
   const [mustChangePassword, setMustChangePassword] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
+  // Restore de cookie acontece UMA vez por montagem do provider. Sem isso:
+  // restore ok -> setToken -> fetchMe falha -> setToken(null) -> restore de
+  // novo -> loop refresh + /auth/me. A promise fica no ref (StrictMode
+  // remonta o efeito e reaproveita a mesma chamada) e `consumed` marca que
+  // o resultado já foi aplicado; depois disso, token null = sem sessão.
+  const cookieRestoreRef = useRef<{
+    promise: Promise<string | null>
+    consumed: boolean
+  } | null>(null)
 
   const fetchMe = useCallback(async () => {
     try {
@@ -95,16 +104,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } else if (SESSION_COOKIE_MODE) {
       // Sem access em memória (reload): tenta o cookie httpOnly uma vez.
       // Falha = sem sessão, cai no login normalmente.
+      if (!cookieRestoreRef.current) {
+        cookieRestoreRef.current = {
+          promise: restoreSessionFromCookie().catch(() => null),
+          consumed: false,
+        }
+      }
+      const restore = cookieRestoreRef.current
+      if (restore.consumed) {
+        // Restore já aplicado e a sessão caiu depois (fetchMe falhou ou
+        // logout): não tentar de novo, senão vira loop refresh+/auth/me.
+        setIsLoading(false)
+        return
+      }
       let cancelled = false
-      restoreSessionFromCookie()
-        .then((access) => {
-          if (cancelled) return
-          if (access) setToken(access)
-          else setIsLoading(false)
-        })
-        .catch(() => {
-          if (!cancelled) setIsLoading(false)
-        })
+      restore.promise.then((access) => {
+        if (cancelled) return
+        restore.consumed = true
+        if (access) setToken(access)
+        else setIsLoading(false)
+      })
       return () => {
         cancelled = true
       }

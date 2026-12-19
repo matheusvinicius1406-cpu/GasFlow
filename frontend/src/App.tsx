@@ -1,5 +1,5 @@
-import { Suspense, lazy, type ComponentType, type ReactElement } from 'react'
-import { Routes, Route, Navigate } from 'react-router-dom'
+import { Component, Suspense, lazy, type ComponentType, type ReactElement, type ReactNode } from 'react'
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { DashboardLayout } from '@/components/layout/DashboardLayout'
 import { UpdateScreen } from '@/components/UpdateScreen'
 import { UpdateNotifier } from '@/components/UpdateNotifier'
@@ -39,8 +39,77 @@ const routeFallback = (
   </div>
 )
 
+const CHUNK_RELOAD_KEY = 'gf-chunk-reload'
+
+/**
+ * Error boundary por rota: chunk velho após deploy novo (o HTML em cache
+ * pede um chunk que não existe mais) não pode virar tela branca.
+ * Primeiro erro na sessão: reload único automático (busca HTML/chunks
+ * novos). Se já houve esse reload, mostra botão manual em vez de entrar
+ * em loop de reload — a flag em sessionStorage é o anti-loop.
+ */
+class RouteErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean }
+> {
+  state = { hasError: false }
+
+  static getDerivedStateFromError() {
+    return { hasError: true }
+  }
+
+  componentDidCatch() {
+    try {
+      if (!sessionStorage.getItem(CHUNK_RELOAD_KEY)) {
+        sessionStorage.setItem(CHUNK_RELOAD_KEY, '1')
+        window.location.reload()
+      }
+    } catch {
+      // sessionStorage indisponível: sem reload automático, fica o botão.
+    }
+  }
+
+  private handleReload = () => {
+    try {
+      sessionStorage.removeItem(CHUNK_RELOAD_KEY)
+    } catch {
+      // idem: recarregar manualmente continua possível.
+    }
+    window.location.reload()
+  }
+
+  render() {
+    if (!this.state.hasError) return this.props.children
+    return (
+      <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4">
+        <p className="text-sm text-muted-foreground">
+          Não foi possível carregar esta página.
+        </p>
+        <button
+          type="button"
+          onClick={this.handleReload}
+          className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+        >
+          Recarregar
+        </button>
+      </div>
+    )
+  }
+}
+
+function RouteShell({ Page }: { Page: ComponentType }): ReactElement {
+  // key por pathname: sem isso o estado de erro de uma rota vazaria para a
+  // próxima ao navegar pela sidebar (mesma posição na árvore).
+  const { pathname } = useLocation()
+  return (
+    <RouteErrorBoundary key={pathname}>
+      <Suspense fallback={routeFallback}>{<Page />}</Suspense>
+    </RouteErrorBoundary>
+  )
+}
+
 function route(Page: ComponentType): ReactElement {
-  return <Suspense fallback={routeFallback}>{<Page />}</Suspense>
+  return <RouteShell Page={Page} />
 }
 
 const DashboardPage = lazyPage(() => import('@/features/dashboard/DashboardPage'), 'DashboardPage')

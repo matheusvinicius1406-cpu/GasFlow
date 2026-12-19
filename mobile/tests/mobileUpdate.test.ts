@@ -171,3 +171,98 @@ test("já na versão mais nova: sem atualização", () => {
   assert.equal(ev.available, false);
   assert.equal(ev.reason, "already_current");
 });
+
+// --- Gate Home Server: URL confiável, runtime vazio, mínimo, identidade ---
+
+test("download_url protocol-relative, backslash e host fora da allowlist são recusados", () => {
+  for (const url of [
+    "//evil.example/app.apk",
+    "/\\evil.example/app.apk",
+    "https:\\\\evil.example/app.apk",
+    "https://evil.example/app.apk",
+    "https://user:pass@github.com/app.apk",
+    "https://github.com:8443/app.apk",
+  ]) {
+    assert.equal(
+      parseMobileVersionInfo(payload({ download_url: url })).ok,
+      false,
+      url,
+    );
+  }
+  // Hosts da allowlist do manifesto e caminho relativo continuam válidos.
+  assert.equal(parseMobileVersionInfo(payload()).ok, true);
+  assert.equal(
+    parseMobileVersionInfo(
+      payload({ download_url: "https://objects.githubusercontent.com/app.apk" }),
+    ).ok,
+    true,
+  );
+  assert.equal(
+    parseMobileVersionInfo(payload({ download_url: "/downloads/app.apk" })).ok,
+    true,
+  );
+});
+
+test("info sem parse com URL não confiável não instala", () => {
+  const info = {
+    ...parseMobileVersionInfo(payload(FULL)).info,
+    download_url: "//evil.example/app.apk",
+  } as MobileVersionInfo;
+  const ev = evaluateMobileVersionUpdate(info, INSTALLED);
+  assert.equal(ev.installable, false);
+  assert.ok(ev.blockers.includes("download_url_untrusted"));
+});
+
+test('runtime_version "" é tratado como ausente no parse', () => {
+  const result = parseMobileVersionInfo(payload({ runtime_version: "" }));
+  assert.equal(result.ok, true);
+  assert.equal(result.info?.runtime_version, undefined);
+});
+
+test("required inclui minimum_supported_version_code", () => {
+  const info = parseMobileVersionInfo(
+    payload({ ...FULL, minimum_supported_version_code: 5 }),
+  ).info as MobileVersionInfo;
+  // Instalado code 4 < mínimo 5, sem mandatory e acima de min_required.
+  const ev = evaluateMobileVersionUpdate(info, INSTALLED);
+  assert.equal(ev.required, true);
+  assert.equal(ev.installable, true);
+});
+
+test("channel beta não instala em app stable; application_id divergente bloqueia", () => {
+  const beta = parseMobileVersionInfo(
+    payload({ ...FULL, channel: "beta" }),
+  ).info as MobileVersionInfo;
+  const evBeta = evaluateMobileVersionUpdate(beta, { ...INSTALLED, channel: "stable" });
+  assert.equal(evBeta.installable, false);
+  assert.ok(evBeta.blockers.includes("channel_mismatch"));
+  // App beta pode receber stable; sem channel informado, não confere.
+  assert.equal(
+    evaluateMobileVersionUpdate(beta, { ...INSTALLED, channel: "beta" }).installable,
+    true,
+  );
+  assert.equal(evaluateMobileVersionUpdate(beta, INSTALLED).installable, true);
+
+  const otherApp = parseMobileVersionInfo(
+    payload({ ...FULL, application_id: "com.outro.app" }),
+  ).info as MobileVersionInfo;
+  const evApp = evaluateMobileVersionUpdate(otherApp, {
+    ...INSTALLED,
+    applicationId: "com.gasflowdriver",
+  });
+  assert.equal(evApp.installable, false);
+  assert.ok(evApp.blockers.includes("application_id_mismatch"));
+});
+
+test("runtime divergente é informativo e não bloqueia APK completo", () => {
+  const info = parseMobileVersionInfo(
+    payload({ ...FULL, runtime_version: "gasflow-rn999-1" }),
+  ).info as MobileVersionInfo;
+  const ev = evaluateMobileVersionUpdate(info, {
+    ...INSTALLED,
+    runtimeVersion: "gasflow-rn076-1",
+  });
+  assert.equal(ev.runtimeCompatible, false);
+  assert.equal(ev.installable, true);
+  assert.equal(evaluateMobileVersionUpdate(info, INSTALLED).runtimeCompatible, null);
+});
