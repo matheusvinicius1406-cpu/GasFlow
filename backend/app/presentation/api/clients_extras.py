@@ -32,6 +32,7 @@ from app.infrastructure.repositories.crm_extras_repository import (
     SQLAlchemySegmentPriceRepository,
 )
 from app.presentation.dependencies import require_permission
+from app.presentation.schemas.money import NonNegativeMoney
 
 router = APIRouter(prefix="/crm", tags=["CRM"])
 
@@ -86,7 +87,7 @@ class VipPayload(BaseModel):
 class SegmentPricePayload(BaseModel):
     product_codigo: str = Field(..., min_length=1)
     segmento: str = Field(..., min_length=1, max_length=30)
-    preco: float = Field(..., ge=0)
+    preco: NonNegativeMoney
 
 
 # ── Helpers ─────────────────────────────────────────────
@@ -433,7 +434,7 @@ def upsert_segment_price(
 ):
     repo = SQLAlchemySegmentPriceRepository(db, ctx.tenant_id)
     try:
-        row = repo.upsert(payload.product_codigo, payload.segmento, payload.preco)
+        row = repo.upsert(payload.product_codigo, payload.segmento, float(payload.preco))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"product_codigo": row.product_codigo, "segmento": row.segmento, "preco": float(row.preco)}

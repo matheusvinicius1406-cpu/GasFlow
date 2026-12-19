@@ -9,8 +9,12 @@ FASE 3.2 — SECURITY + FINANCIAL HARDENING:
 """
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Optional, List
+
 from pydantic import BaseModel, Field, model_validator
+
+from app.presentation.schemas.money import Money, NonNegativeMoney
 
 
 # ── Order Item ───────────────────────────────────────────
@@ -35,8 +39,8 @@ class OrderItemResponse(BaseModel):
     product_codigo: str
     product_nome: str
     quantity: int
-    unit_price: float
-    subtotal: float
+    unit_price: Money
+    subtotal: Money
     created_at: datetime
 
 
@@ -55,8 +59,8 @@ class OrderCreate(BaseModel):
     client_codigo: str = Field(..., min_length=1, description="Código do cliente")
     address_snapshot: Optional[str] = Field(None, description="Snapshot do endereço")
     items: List[OrderItemCreate] = Field(..., min_length=1, description="Pedido deve ter pelo menos 1 item")
-    delivery_fee: float = Field(0.0, ge=0, description="Taxa de entrega não pode ser negativa")
-    discount: float = Field(0.0, ge=0, description="Desconto não pode ser negativo")
+    delivery_fee: NonNegativeMoney = Field(Decimal("0.00"), description="Taxa de entrega não pode ser negativa")
+    discount: NonNegativeMoney = Field(Decimal("0.00"), description="Desconto não pode ser negativo")
     payment_method: Optional[str] = Field(None, description="Método de pagamento")
     source: str = Field("MANUAL", description="Origem do pedido")
     notes: Optional[str] = Field(None, description="Observações")
@@ -88,10 +92,10 @@ class OrderResponse(BaseModel):
     client_codigo: str
 
     # Valores
-    subtotal: float
-    delivery_fee: float
-    discount: float
-    total: float
+    subtotal: Money
+    delivery_fee: Money
+    discount: Money
+    total: Money
 
     # Pagamento
     payment_method: Optional[str] = None

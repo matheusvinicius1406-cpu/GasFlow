@@ -6,26 +6,28 @@ from datetime import datetime
 from typing import Optional
 from pydantic import BaseModel
 
+from app.presentation.schemas.money import Money
+
 
 class ProductCreate(BaseModel):
     nome: str
     tipo: str
-    preco: float
+    preco: Money
     estoque: int = 0
     cartao_habilitado: bool = False
-    preco_cartao_1x: Optional[float] = None
-    preco_cartao_2x: Optional[float] = None
+    preco_cartao_1x: Optional[Money] = None
+    preco_cartao_2x: Optional[Money] = None
 
 
 class ProductUpdate(BaseModel):
     nome: Optional[str] = None
     tipo: Optional[str] = None
-    preco: Optional[float] = None
+    preco: Optional[Money] = None
     estoque: Optional[int] = None
     ativo: Optional[bool] = None
     cartao_habilitado: Optional[bool] = None
-    preco_cartao_1x: Optional[float] = None
-    preco_cartao_2x: Optional[float] = None
+    preco_cartao_1x: Optional[Money] = None
+    preco_cartao_2x: Optional[Money] = None
 
 
 class ProductResponse(BaseModel):
@@ -34,11 +36,11 @@ class ProductResponse(BaseModel):
     codigo: str
     nome: str
     tipo: str
-    preco: float
+    preco: Money
     estoque: int
     ativo: bool
     cartao_habilitado: bool = False
-    preco_cartao_1x: Optional[float] = None
-    preco_cartao_2x: Optional[float] = None
+    preco_cartao_1x: Optional[Money] = None
+    preco_cartao_2x: Optional[Money] = None
     created_at: datetime
     updated_at: datetime
