@@ -25,6 +25,7 @@ LIGHT_STEPS = [
     "_backfill_stock_full_empty",
     "_revert_premature_stock_debits",
     "_reorg_cleanup",
+    "_seed_catalog_if_needed",
     "_seed_rbac_if_needed",
 ]
 
@@ -82,7 +83,7 @@ def calls(monkeypatch):
 
 
 def test_init_db_sqlite_executes_full_light_chain(calls, monkeypatch):
-    """Comportamento SQLite preservado: espera + bootstrap + as 7 etapas, na ordem."""
+    """Comportamento SQLite preservado: espera + bootstrap + as 8 etapas, na ordem."""
     from app.infrastructure.database import init_db as init_db_module
 
     monkeypatch.setattr(init_db_module, "engine", _CountingEngine(create_engine("sqlite:///:memory:")))
