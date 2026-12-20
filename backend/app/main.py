@@ -358,50 +358,58 @@ def root():
 app.include_router(health_router)
 # Descoberta de servidor (independência de IP): /.well-known/gasflow-server.json
 app.include_router(discovery_router)
-app.include_router(client_router)
-# P1 §9 — CRM completo: endereços alternativos, tags manuais, VIP e preço por
-# segmento. Prefixo próprio (`/crm`) para não colidir com `GET /clients/{codigo}`.
-app.include_router(crm_extras_router)
-app.include_router(orders_router)
-app.include_router(products_router)
-app.include_router(delivery_router)
-app.include_router(whatsapp_router)
-app.include_router(inventory_router)
-app.include_router(finance_router)
-app.include_router(ai_router)
-app.include_router(whatsapp_gateway_router)
-app.include_router(audio_router)
-app.include_router(automation_router)
-app.include_router(auth_router)
-app.include_router(delivery_ops_router)
-app.include_router(driver_api_router)
-app.include_router(driver_mobile_router)
-app.include_router(driver_self_router)
-app.include_router(printer_router)
-app.include_router(payments_router)
-app.include_router(reports_router)
-app.include_router(dashboard_router)
-app.include_router(dispatch_router)
-app.include_router(operations_router)
-app.include_router(communication_router)
-app.include_router(segmentation_router)
-app.include_router(reorder_router)
-app.include_router(whatsapp_automation_router)
-app.include_router(settings_router)
-app.include_router(admin_router)
-app.include_router(guardian_router)
-app.include_router(server_overview_router)
-app.include_router(backup_ops_router)
-app.include_router(whatsapp_retention_router)
-app.include_router(coupons_router)
-app.include_router(public_signup_router)
-app.include_router(public_tracking_router)
-app.include_router(leads_router)
-app.include_router(lgpd_router)
-app.include_router(integrations_router)
-app.include_router(contacts_crm_router)
-app.include_router(purchase_notes_router)
-app.include_router(mobile_version_router)
+
+# Lista única dos routers de módulos da API. A mesma lista alimenta a raiz
+# (compatibilidade) e o espelho /api do modo embutido (FRONTEND_DIST). Manter
+# uma lista só evita drift entre as duas superfícies.
+_root_api_routers = [
+    client_router,
+    # P1 §9 — CRM completo: endereços alternativos, tags manuais, VIP e preço por
+    # segmento. Prefixo próprio (`/crm`) para não colidir com `GET /clients/{codigo}`.
+    crm_extras_router,
+    orders_router,
+    products_router,
+    delivery_router,
+    whatsapp_router,
+    inventory_router,
+    finance_router,
+    ai_router,
+    whatsapp_gateway_router,
+    audio_router,
+    automation_router,
+    auth_router,
+    delivery_ops_router,
+    driver_api_router,
+    driver_mobile_router,
+    driver_self_router,
+    printer_router,
+    payments_router,
+    reports_router,
+    dashboard_router,
+    dispatch_router,
+    operations_router,
+    communication_router,
+    segmentation_router,
+    reorder_router,
+    whatsapp_automation_router,
+    settings_router,
+    admin_router,
+    guardian_router,
+    server_overview_router,
+    backup_ops_router,
+    whatsapp_retention_router,
+    coupons_router,
+    public_signup_router,
+    public_tracking_router,
+    leads_router,
+    lgpd_router,
+    integrations_router,
+    contacts_crm_router,
+    purchase_notes_router,
+    mobile_version_router,
+]
+for _r in _root_api_routers:
+    app.include_router(_r)
 
 # Seed das configurações padrão (idempotente)
 from sqlalchemy.orm import Session as DBSession
@@ -435,46 +443,7 @@ from fastapi.responses import FileResponse as _FileResponse
 
 _frontend_dist = os.getenv("FRONTEND_DIST", "")
 if _frontend_dist and _Path(_frontend_dist).is_dir():
-    _root_routers = [
-        client_router,
-        crm_extras_router,
-        orders_router,
-        products_router,
-        delivery_router,
-        whatsapp_router,
-        inventory_router,
-        finance_router,
-        ai_router,
-        whatsapp_gateway_router,
-        audio_router,
-        automation_router,
-        auth_router,
-        delivery_ops_router,
-        driver_api_router,
-        driver_self_router,
-        printer_router,
-        payments_router,
-        reports_router,
-        dashboard_router,
-        dispatch_router,
-        operations_router,
-        communication_router,
-        segmentation_router,
-        reorder_router,
-        whatsapp_automation_router,
-        settings_router,
-        admin_router,
-        server_overview_router,
-        coupons_router,
-        public_signup_router,
-        leads_router,
-        lgpd_router,
-        integrations_router,
-        contacts_crm_router,
-        purchase_notes_router,
-        mobile_version_router,
-    ]
-    for _r in _root_routers:
+    for _r in _root_api_routers:
         app.include_router(_r, prefix="/api")
 
     _dist = _Path(_frontend_dist)
