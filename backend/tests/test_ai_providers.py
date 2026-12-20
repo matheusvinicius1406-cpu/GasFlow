@@ -41,6 +41,9 @@ def test_factory_legacy_ollama_is_not_available(monkeypatch):
 
 def test_factory_openai(monkeypatch):
     monkeypatch.setattr(settings, "ai_provider", "openai")
+    # OpenAI só é construído com opt-in explícito para providers pagos.
+    monkeypatch.setattr(settings, "ai_zero_cost_only", False)
+    monkeypatch.setattr(settings, "ai_allow_paid_models", True)
     provider = get_llm_provider()
     assert isinstance(provider, OpenAIProvider)
 

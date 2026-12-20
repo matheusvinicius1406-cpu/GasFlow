@@ -24,6 +24,15 @@ from app.infrastructure.ai.openai_provider import OpenAIProvider
 logger = logging.getLogger(__name__)
 
 
+def paid_providers_explicitly_authorized() -> bool:
+    """Regra única para providers potencialmente faturáveis (openai/hf).
+
+    A autorização exige os DOIS flags explicitamente: política de custo zero
+    desligada e modelos pagos permitidos. Qualquer outra combinação bloqueia.
+    """
+    return settings.ai_zero_cost_only is False and settings.ai_allow_paid_models is True
+
+
 def _ai_enabled() -> bool:
     """Toggle admin da IA.
 
@@ -445,7 +454,11 @@ def get_llm_provider() -> LLMProvider:
     if provider == "multi":
         return _cached_multi_provider()
     if provider == "openai":
-        # openai depende de chave configurada — segue caminho direto.
+        if not paid_providers_explicitly_authorized():
+            logger.error(
+                "ai.paid_provider_blocked provider=openai — exige AI_ZERO_COST_ONLY=false e AI_ALLOW_PAID_MODELS=true"
+            )
+            return NullProvider()
         return OpenAIProvider(
             api_key=settings.openai_api_key,
             model=settings.openai_model,
@@ -455,7 +468,11 @@ def get_llm_provider() -> LLMProvider:
         )
 
     if provider == "hf":
-        # Hugging Face (Inference Providers): depende do token HF_TOKEN.
+        if not paid_providers_explicitly_authorized():
+            logger.error(
+                "ai.paid_provider_blocked provider=hf — exige AI_ZERO_COST_ONLY=false e AI_ALLOW_PAID_MODELS=true"
+            )
+            return NullProvider()
         return HuggingFaceProvider(
             api_token=settings.hf_api_token,
             model=settings.hf_model,
@@ -492,6 +509,11 @@ def get_renamer_provider() -> LLMProvider | None:
     escolha = getattr(settings, "renomeador_ia_provider", "")
 
     if escolha == "hf":
+        if not paid_providers_explicitly_authorized():
+            logger.error(
+                "renomeador_ia.paid_provider_blocked provider=hf — exige AI_ZERO_COST_ONLY=false e AI_ALLOW_PAID_MODELS=true"
+            )
+            return None
         if not getattr(settings, "hf_api_token", ""):
             logger.warning("renomeador_ia: RENOMEADOR_IA_PROVIDER=hf sem HF_TOKEN — IA ignorada")
             return None
