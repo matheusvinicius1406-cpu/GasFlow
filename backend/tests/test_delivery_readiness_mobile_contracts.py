@@ -31,6 +31,7 @@ reais, câmera/assinatura, WhatsApp real.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -47,6 +48,7 @@ API_TS = MOBILE_SRC / "logic" / "api.ts"
 UPDATE_TS = MOBILE_SRC / "logic" / "mobileUpdate.ts"
 LOGIN_SCREEN = MOBILE_SRC / "screens" / "LoginScreen.tsx"
 ENDPOINTS_TS = MOBILE_SRC / "logic" / "endpoints.ts"
+MOBILE_VERSION_JSON = REPO_ROOT / "mobile" / "version.json"
 PUBLIC_TRACKING = REPO_ROOT / "backend" / "app" / "presentation" / "api" / "public_tracking.py"
 DELIVERY_MODEL = REPO_ROOT / "backend" / "app" / "infrastructure" / "repositories" / "delivery_persistence_model.py"
 DELIVERY_DOC = REPO_ROOT / "docs" / "delivery" / "PENDENCIAS_BLOQUEANTES.md"
@@ -246,15 +248,20 @@ def test_home_server_url_guidance_is_documented() -> None:
     assert "http://<ip>" in demo and "sem `:8000`" in demo, "demo precisa ensinar a URL do Home Server (porta 80)"
     assert "8000" in status, "status precisa registrar a incompatibilidade de :8000 com o Home Server"
     # Nova politica (v1.2.3): o entregador NAO digita endereco. O endpoint
-    # publico e o fallback LAN homologado vivem em mobile/src/logic/endpoints.ts;
-    # a tela de login nao expoe campo/placeholder de servidor.
+    # publico canonico vive em mobile/version.json (`publicBaseUrl`), consumido
+    # por mobile/src/logic/endpoints.ts; a tela de login nao expoe campo de servidor.
     login = _read(LOGIN_SCREEN)
     assert "initialServerUrl" not in login, "login voltou a pedir servidor ao entregador"
     assert "IP_DO_SERVIDOR" not in login, "placeholder antigo de servidor nao deve voltar"
     assert "10.0.2.2:8000" not in login, "emulador nao e mais configuracao do app"
 
+    version = json.loads(_read(MOBILE_VERSION_JSON))
+    assert (
+        version.get("publicBaseUrl") == "https://gasflow-server.shares.zrok.io"
+    ), "endpoint publico oficial ausente em mobile/version.json"
+
     endpoints = _read(ENDPOINTS_TS)
-    assert "https://gasflow-server.shares.zrok.io" in endpoints, "endpoint publico oficial ausente"
+    assert "APP_VERSION.publicBaseUrl" in endpoints, "endpoints.ts deixou de ler o endpoint canonico"
     assert "getConnectionCandidates" in endpoints, "resolucao automatica de conexao ausente"
     assert "lanFallbackBaseUrl" in endpoints, "fallback LAN deixou de ser opcional por build"
 
