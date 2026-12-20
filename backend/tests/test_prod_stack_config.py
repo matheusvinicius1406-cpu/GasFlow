@@ -241,6 +241,7 @@ def test_network_failover_and_zrok_scripts_are_fail_closed() -> None:
     network = (repo_root / "network-failover.ps1").read_text(encoding="utf-8")
     zrok = (repo_root / "configure-zrok.ps1").read_text(encoding="utf-8")
     startup = (repo_root / "start-official.ps1").read_text(encoding="utf-8")
+    sync_ssd = (repo_root / "sync-official-ssd.ps1").read_text(encoding="utf-8")
     assert "start-official.lock" in startup
     assert "ja esta operacional" in startup
     assert "Get-Process -Id $lockPid" in startup
@@ -248,6 +249,8 @@ def test_network_failover_and_zrok_scripts_are_fail_closed() -> None:
     assert "LOCAL_ONLY" in network
     assert "ZROK_STATUS=DISABLED_OR_NOT_CONFIGURED" in zrok
     assert "ValidateSet(\"enable\", \"status\")" in zrok
+    assert 'Test-Path "Z:\\"' in sync_ssd
+    assert "SSD_STATE=ABSENT_OR_UNIDENTIFIED" in sync_ssd
 
 
 def test_compose_wires_metrics_secret() -> None:
