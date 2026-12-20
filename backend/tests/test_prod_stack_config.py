@@ -240,6 +240,10 @@ def test_network_failover_and_zrok_scripts_are_fail_closed() -> None:
     repo_root = REPO_ROOT / "deploy" / "home-server"
     network = (repo_root / "network-failover.ps1").read_text(encoding="utf-8")
     zrok = (repo_root / "configure-zrok.ps1").read_text(encoding="utf-8")
+    startup = (repo_root / "start-official.ps1").read_text(encoding="utf-8")
+    assert "start-official.lock" in startup
+    assert "ja esta operacional" in startup
+    assert "Get-Process -Id $lockPid" in startup
     assert "alternateWifiProfiles" in network
     assert "LOCAL_ONLY" in network
     assert "ZROK_STATUS=DISABLED_OR_NOT_CONFIGURED" in zrok
