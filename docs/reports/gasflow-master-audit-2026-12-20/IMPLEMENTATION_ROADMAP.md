@@ -16,11 +16,10 @@ Princípios: preservar o produto single-company e a stack atual; entregar em spr
 - **Testes:** pytest dos contratos de tracking/mobile version; ruff; vulture.
 - **Gate:** nenhuma mudança de dados/credenciais; deploy só com autorização.
 
-### Sprint 1.2 — Guarda de custo zero de IA (requer revisão de segurança)
-- Aplicar em `get_llm_provider()` e `get_renamer_provider()` os mesmos bloqueios de `AI_ZERO_COST_ONLY`/`AI_ALLOW_PAID_MODELS` usados em `build_openrouter_provider()`/`build_multi_provider()`; nunca construir provider pago quando flags seguras.
-- Adicionar testes para `AI_PROVIDER=openai`, `AI_PROVIDER=hf`, `RENOMEADOR_IA_PROVIDER=hf` com flags padrão e com flags alteradas.
-- **Testes:** `tests/test_ai_openrouter_core.py` + novos testes; ruff/vulture; confirmar ausência de Ollama/fallback pago.
-- **Gate:** manter orçamento US$ 0,00; não alterar chaves nem provider configurado em produção.
+### Sprint 1.2 — Guarda de custo zero de IA (concluída em 2026-12-20)
+- **Entregue:** helper único `paid_providers_explicitly_authorized()` em `provider_factory.py` aplicado em `openai`, `hf` e renomeador `hf`; testes herméticos em `tests/test_ai_paid_provider_guard.py`; correção dos 3 erros de mypy preexistentes em `openrouter_client.py`/`openrouter_provider.py`.
+- **Evidências:** 102 testes específicos e 3270 testes da suíte completa passando; ruff/mypy/vulture ok; commits `0eec88e` e `527aa8e`; relatório `SPRINT_1_2_AI_ZERO_COST_GUARD.md`.
+- **Gate:** orçamento US$ 0,00 mantido; flags operacionais `AI_ZERO_COST_ONLY=true`/`AI_ALLOW_PAID_MODELS=false` inalterados; sem alteração de chaves ou provider em produção.
 
 ### Sprint 1.3 — Headers, rate limit e observabilidade (requer autorização por tocar segurança)
 - Corrigir ordem/comentário dos middlewares para que headers de segurança cubram respostas de CORS/rate limit; adicionar teste de preflight/429.
