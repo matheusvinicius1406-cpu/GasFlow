@@ -29,7 +29,9 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = REPO_ROOT / "docker-compose.prod.yml"
+OFFICIAL_COMPOSE = REPO_ROOT / "docker-compose.home-server.yml"
 ENV_EXAMPLE = REPO_ROOT / ".env.production.example"
+CADDYFILE = REPO_ROOT / "deploy" / "home-server" / "Caddyfile"
 PROMETHEUS = REPO_ROOT / "monitoring" / "prometheus.yml"
 ALERTMANAGER = REPO_ROOT / "monitoring" / "alertmanager.yml"
 NGINX_CONF = REPO_ROOT / "frontend" / "nginx.conf"
@@ -127,13 +129,86 @@ def test_backend_receives_ai_configuration() -> None:
         "AI_ZERO_COST_ONLY",
         "AI_ALLOW_PAID_MODELS",
         "AI_PROVIDER_PRIORITY",
+        "AI_MAX_OUTPUT_TOKENS",
+        "AI_REASONING_MAX_TOKENS",
+        "AI_GLOBAL_DAILY_LIMIT",
+        "AI_USER_DAILY_LIMIT",
+        "AI_GLOBAL_RPM_LIMIT",
+        "AI_MAX_CONCURRENT_REQUESTS",
+        "AI_MAX_TOOL_ROUNDS",
+        "AI_MAX_TOOLS_PER_REQUEST",
+        "AI_CROSS_MODEL_REVIEW",
+        "AI_HISTORY_RETENTION_DAYS",
+        "AI_CIRCUIT_FAILURE_THRESHOLD",
+        "AI_CIRCUIT_COOLDOWN_SECONDS",
+        "OPENROUTER_BASE_URL",
+        "OPENROUTER_API_KEY",
+        "OPENROUTER_PRIMARY_MODEL",
+        "OPENROUTER_ADVANCED_MODEL",
+        "OPENROUTER_FREE_FALLBACK_MODELS",
+        "OPENROUTER_REFERER",
+        "OPENROUTER_APP_TITLE",
+        "GEMINI_ENABLED",
+        "GEMINI_FREE_VERIFIED",
+        "GEMINI_API_KEY",
+        "GEMINI_MODEL",
+        "GEMINI_BASE_URL",
+        "GEMINI_DAILY_LIMIT",
+        "GEMINI_SUPPORTS_VISION",
+        "CLOUDFLARE_ENABLED",
+        "CLOUDFLARE_FREE_VERIFIED",
+        "CLOUDFLARE_API_TOKEN",
+        "CLOUDFLARE_ACCOUNT_ID",
+        "CLOUDFLARE_AI_MODEL",
+        "CLOUDFLARE_AI_WORKER_URL",
+        "CLOUDFLARE_DAILY_LIMIT",
+        "SAMBANOVA_ENABLED",
+        "SAMBANOVA_FREE_VERIFIED",
+        "SAMBANOVA_API_KEY",
+        "SAMBANOVA_MODEL",
+        "SAMBANOVA_BASE_URL",
+        "SAMBANOVA_DAILY_LIMIT",
+        "GROQ_ENABLED",
+        "GROQ_FREE_VERIFIED",
+        "GROQ_API_KEY",
+        "GROQ_MODEL",
+        "GROQ_BASE_URL",
+        "GROQ_DAILY_LIMIT",
+        "GROQ_RPM_LIMIT",
+        "ZAI_ENABLED",
+        "ZAI_FREE_VERIFIED",
+        "ZAI_API_KEY",
+        "ZAI_MODEL",
+        "ZAI_BASE_URL",
+        "ZAI_DAILY_LIMIT",
+        "COHERE_ENABLED",
+        "COHERE_FREE_VERIFIED",
+        "COHERE_API_KEY",
+        "COHERE_MODEL",
+        "COHERE_BASE_URL",
+        "COHERE_DAILY_LIMIT",
+        "COHERE_TRIAL_EXPIRATION",
     ):
         assert f"- {var}=${{{var}" in backend, f"backend não recebe {var} via environment do Compose"
 
 
 def test_env_example_declares_ai_configuration() -> None:
     env = _env_vars(_read(ENV_EXAMPLE))
-    for var in ("AI_PROVIDER", "AI_ENABLED", "AI_ZERO_COST_ONLY", "AI_PROVIDER_PRIORITY"):
+    for var in (
+        "AI_PROVIDER",
+        "AI_ENABLED",
+        "AI_ZERO_COST_ONLY",
+        "AI_ALLOW_PAID_MODELS",
+        "AI_PROVIDER_PRIORITY",
+        "AI_MAX_OUTPUT_TOKENS",
+        "AI_REASONING_MAX_TOKENS",
+        "OPENROUTER_PRIMARY_MODEL",
+        "OPENROUTER_ADVANCED_MODEL",
+        "GROQ_ENABLED",
+        "GROQ_FREE_VERIFIED",
+        "ZAI_ENABLED",
+        "ZAI_FREE_VERIFIED",
+    ):
         assert var in env, f"{var} ausente no .env.production.example"
 
 
@@ -146,6 +221,19 @@ def test_compose_does_not_wire_paid_ai_providers() -> None:
     compose = _read(COMPOSE)
     assert "OPENAI_API_KEY" not in compose, "credencial de provedor pago não pode ser propagada"
     assert "HF_TOKEN" not in compose, "credencial de provedor pago não pode ser propagada"
+
+
+def test_official_compose_has_caddy_and_official_volumes() -> None:
+    compose = _read(OFFICIAL_COMPOSE)
+    caddyfile = _read(CADDYFILE)
+    assert "container_name: gasflow-caddy" in compose
+    assert "0.0.0.0:80->80" not in compose
+    assert "- \"80:80\"" in compose
+    assert "- \"443:443\"" in compose
+    assert "name: gasflow-home-server_postgres_data" in compose
+    assert "name: gasflow-home-server_caddy_data" in compose
+    assert "tls internal" in caddyfile
+    assert "redir https://{host}{uri} permanent" in caddyfile
 
 
 def test_compose_wires_metrics_secret() -> None:
