@@ -16,7 +16,7 @@ export const APP_VERSION = {
    * de producao; usado apenas quando o endpoint publico estiver indisponivel.
    */
   lanFallbackBaseUrl: "",
-  publicBaseUrl: "",
+  publicBaseUrl: "https://gasflow-server.shares.zrok.io",
 } as const;
 
 export type AppVersion = typeof APP_VERSION;

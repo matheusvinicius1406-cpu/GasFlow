@@ -27,6 +27,7 @@
 # ═══════════════════════════════════════════════════════════════
 {
 	local_certs
+	auto_https disable_redirects
 	# Navegador/Android que abre `https://<ip>` NÃO envia SNI (RFC 6066
 	# proíbe IP em SNI). Sem um SNI padrão o Caddy não escolhe certificado
 	# e aborta o handshake (TLSV1_ALERT_INTERNAL_ERROR). Com isto, quem
@@ -36,6 +37,36 @@
 
 http://gasflow.home, http://{$GASFLOW_LAN_IP} {
 	redir https://{host}{uri} permanent
+}
+
+http://gasflow-server.shares.zrok.io {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+	reverse_proxy frontend:80 {
+		header_up X-GasFlow-Client-IP {remote_host}
+		header_up X-Forwarded-Proto https
+		header_up -X-Forwarded-For
+	}
+	log {
+		output stdout
+		format filter {
+			wrap console
+			fields {
+				request>uri regexp "\?.*$" ""
+				request>headers>Authorization delete
+				request>headers>Cookie delete
+				request>headers>Set-Cookie delete
+				request>headers>Referer delete
+				resp_headers>Location delete
+			}
+		}
+		level INFO
+	}
 }
 
 gasflow.home, {$GASFLOW_LAN_IP} {

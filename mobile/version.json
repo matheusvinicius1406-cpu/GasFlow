@@ -8,5 +8,5 @@
   "minimumSupportedVersionName": "1.2.1",
   "minimumSupportedAndroid": 24,
   "lanFallbackBaseUrl": "",
-  "publicBaseUrl": ""
+  "publicBaseUrl": "https://gasflow-server.shares.zrok.io"
 }
