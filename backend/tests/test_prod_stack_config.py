@@ -253,6 +253,76 @@ def test_network_failover_and_zrok_scripts_are_fail_closed() -> None:
     assert "SSD_STATE=ABSENT_OR_UNIDENTIFIED" in sync_ssd
 
 
+def test_zrok_supervisor_is_single_instance_foreground_and_never_deletes_share() -> None:
+    repo_root = REPO_ROOT / "deploy" / "home-server"
+    supervisor = (repo_root / "start-zrok-share.ps1").read_text(encoding="utf-8")
+    assert "#requires -Version 5.1" in supervisor
+    assert "http://127.0.0.1:80" in supervisor
+    assert "public:gasflow-server" in supervisor
+    for flag in (
+        "--headless",
+        "--subordinate",
+        "--share-token",
+        "--backend-mode",
+        "proxy",
+        "--name-selection",
+    ):
+        assert flag in supervisor
+    # Reaproveita o share ativo do controller via worker --subordinate --share-token.
+    assert "list shares --json" in supervisor
+    assert "ATTACH_EXISTING_SHARE" in supervisor
+    assert "NO_EXISTING_SHARE_CREATE" in supervisor
+    assert "RedirectStandardInput = $true" in supervisor
+    # Lock atomico com identidade do dono e recuperacao de lock obsoleto.
+    assert "FileMode]::CreateNew" in supervisor
+    assert "processStartFileTimeUtc" in supervisor
+    assert "STALE_LOCK_RECOVERED" in supervisor
+    # Inspeciona linha de comando e arvore de processos (nao apenas Get-Process).
+    assert "Win32_Process" in supervisor
+    assert "ParentProcessId" in supervisor
+    assert "Get-DescendantProcessIds" in supervisor
+    assert "DUPLICATE_DETECTED" in supervisor
+    # zrok permanece como filho direto do supervisor (sem Start-Process destacado).
+    assert "System.Diagnostics.ProcessStartInfo" in supervisor
+    assert "Start-Process" not in supervisor
+    # Nunca remove/recria o share nem a reserva do nome.
+    assert " delete " not in supervisor.lower()
+    assert "delete share" not in supervisor.lower()
+    assert "--force-agent" not in supervisor
+    # Recuperacao controlada com backoff e log rotativo.
+    assert "MaxRestartDelaySeconds" in supervisor
+    assert "RECOVERY_SCHEDULED" in supervisor
+    assert "Invoke-LogRotation" in supervisor
+    assert "MaxLogBytes" in supervisor
+
+
+def test_zrok_task_installer_is_persistent_single_instance() -> None:
+    installer = (REPO_ROOT / "deploy" / "home-server" / "install-zrok-share-task.ps1").read_text(encoding="utf-8")
+    assert "GasFlow Official Zrok Share" in installer
+    assert "-AtLogOn" in installer
+    assert "MultipleInstances IgnoreNew" in installer
+    assert "ExecutionTimeLimit ([TimeSpan]::Zero)" in installer
+    assert "RestartCount 3" in installer
+    assert "RestartInterval (New-TimeSpan -Minutes 1)" in installer
+    assert "RepetitionInterval" not in installer
+    assert "New-ScheduledTaskTrigger -Once" not in installer
+    assert "start-zrok-share.ps1" in installer
+    assert "Register-ScheduledTask" in installer
+
+
+def test_caddy_public_zrok_block_terminates_tls_without_redirect_loop() -> None:
+    caddyfile = _read(CADDYFILE)
+    assert "auto_https disable_redirects" in caddyfile
+    match = re.search(r"http://gasflow-server\.shares\.zrok\.io\s*\{(.*?)\n\}", caddyfile, re.S)
+    assert match, "bloco publico do zrok ausente no Caddyfile"
+    block = match.group(1)
+    assert "redir" not in block
+    assert "reverse_proxy frontend:80" in block
+    assert "header_up X-Forwarded-Proto https" in block
+    assert "header_up -X-Forwarded-For" in block
+    assert ":443" not in block
+
+
 def test_compose_wires_metrics_secret() -> None:
     compose = _read(COMPOSE)
     secrets = compose[compose.index("\nsecrets:") :]
