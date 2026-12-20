@@ -314,7 +314,7 @@ class OpenRouterProvider(LLMProvider):
         disponível ao conteúdo. Sem essa prova, mantém o teto de tokens
         histórica e conservadoramente.
         """
-        configured = self._reasoning_max_tokens
+        configured = self._reasoning_max_tokens or 0
         tight_budget = bool(configured) and effective_max_tokens <= configured * 2
         if tight_budget and reasoning_optional:
             return None, False

@@ -122,7 +122,7 @@ class OpenRouterClient:
 
         status_error = classify_http_status(response.status_code)
         if status_error:
-            messages = {
+            error_messages = {
                 "AI_RATE_LIMITED": "limite do provedor atingido",
                 "AI_AUTH_FAILED": "credencial da OpenRouter recusada",
                 "AI_PAYMENT_REQUIRED": "provedor exigiu crédito pago",
@@ -131,7 +131,7 @@ class OpenRouterClient:
             }
             raise OpenRouterError(
                 status_error,
-                messages.get(status_error, "erro do provedor"),
+                error_messages.get(status_error, "erro do provedor"),
                 response.status_code,
             )
 
