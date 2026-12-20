@@ -14,8 +14,17 @@ if (-not (Test-Path $zrok)) {
 
 switch ($Action) {
     "status" {
-        & $zrok status
-        exit $LASTEXITCODE
+        $environmentFiles = @(
+            (Join-Path $env:USERPROFILE ".zrok\environment.json"),
+            "C:\Users\mathe\.zrok\environment.json",
+            "C:\Users\marcos_gas\.zrok\environment.json"
+        )
+        if (-not ($environmentFiles | Where-Object { Test-Path $_ })) {
+            Write-Output "ZROK_STATUS=DISABLED_OR_NOT_CONFIGURED"
+            exit 0
+        }
+        Write-Output "ZROK_STATUS=ENVIRONMENT_PRESENT"
+        exit 0
     }
     "enable" {
         if (-not (Test-Path $TokenFile)) {

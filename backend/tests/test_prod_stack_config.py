@@ -236,6 +236,16 @@ def test_official_compose_has_caddy_and_official_volumes() -> None:
     assert "redir https://{host}{uri} permanent" in caddyfile
 
 
+def test_network_failover_and_zrok_scripts_are_fail_closed() -> None:
+    repo_root = REPO_ROOT / "deploy" / "home-server"
+    network = (repo_root / "network-failover.ps1").read_text(encoding="utf-8")
+    zrok = (repo_root / "configure-zrok.ps1").read_text(encoding="utf-8")
+    assert "alternateWifiProfiles" in network
+    assert "LOCAL_ONLY" in network
+    assert "ZROK_STATUS=DISABLED_OR_NOT_CONFIGURED" in zrok
+    assert "ValidateSet(\"enable\", \"status\")" in zrok
+
+
 def test_compose_wires_metrics_secret() -> None:
     compose = _read(COMPOSE)
     secrets = compose[compose.index("\nsecrets:") :]
