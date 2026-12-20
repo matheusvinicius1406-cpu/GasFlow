@@ -54,6 +54,10 @@ router = APIRouter(prefix="/ai", tags=["ai"])
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=2000)
     conversation_id: Optional[str] = None
+    # Teto opcional de tokens de saída para esta requisição (o provedor ainda
+    # aplica o limite global AI_MAX_OUTPUT_TOKENS). Ausente = comportamento
+    # anterior; usado em sondas de homologação para limitar o gasto.
+    max_tokens: Optional[int] = Field(default=None, ge=1, le=2048)
     # Contexto de tela (Fase 2). Só é aceito se o registro passar pelas
     # permissões do usuário; o cliente não escolhe o que entra no prompt.
     module: Optional[str] = Field(default=None, max_length=40)
@@ -544,6 +548,7 @@ def chat(request: ChatRequest, db: Session = Depends(get_db), ctx: TenantContext
             conversation_id=conv_id,
             permission_level=permission_level,
             system_context=system_context,
+            max_tokens=request.max_tokens,
         )
 
         return ChatResponse(

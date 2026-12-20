@@ -39,6 +39,11 @@ class ValidatedModel:
     supports_images: bool
     validated_at: float
     spec: ModelSpec = field(compare=False)
+    request_price: str = "0"
+    # Metadados oficiais `reasoning.mandatory=false` permitem desligar o
+    # raciocínio via `reasoning.enabled=false`. Sem essa prova explícita fica
+    # False (fail-closed) e o provider continua só com teto de tokens.
+    reasoning_optional: bool = False
 
 
 @dataclass
@@ -119,11 +124,42 @@ class ModelCatalog:
                         completion,
                     )
                     continue
+                # Taxas por requisição (ex.: `pricing.request` das músicas
+                # Lyria) ou qualquer outro campo de preço não-zero tornam o
+                # modelo incompatível com o orçamento US$ 0. Campo extra
+                # ausente/vazio = sem taxa; valor presente precisa ser zero e
+                # parseável (fail-closed).
+                request_fee = "0"
+                extra_fee_blocked = False
+                for field_name, raw_value in pricing.items():
+                    if field_name in ("prompt", "completion"):
+                        continue
+                    if raw_value is None or (isinstance(raw_value, str) and not raw_value.strip()):
+                        continue
+                    fee = _to_decimal(raw_value)
+                    if fee is None or not fee.is_finite() or fee != 0:
+                        logger.warning(
+                            "ai.catalog.nonzero_or_invalid_fee_blocked model=%s field=%s value=%s",
+                            model_id,
+                            field_name,
+                            raw_value,
+                        )
+                        extra_fee_blocked = True
+                        break
+                    if field_name == "request":
+                        request_fee = str(fee)
+                if extra_fee_blocked:
+                    continue
                 architecture = raw.get("architecture") or {}
                 modalities = architecture.get("input_modalities") if isinstance(architecture, dict) else None
                 supports_images = (
                     bool(isinstance(modalities, list) and "image" in modalities)
                     or get_model_spec(model_id).supports_images
+                )
+                reasoning_info = raw.get("reasoning")
+                reasoning_optional = (
+                    isinstance(reasoning_info, dict)
+                    and reasoning_info.get("mandatory") is False
                 )
                 validated[model_id] = ValidatedModel(
                     id=model_id,
@@ -132,6 +168,8 @@ class ModelCatalog:
                     supports_images=supports_images,
                     validated_at=self._clock(),
                     spec=get_model_spec(model_id),
+                    request_price=request_fee,
+                    reasoning_optional=reasoning_optional,
                 )
 
             entry = self._entry()
@@ -193,7 +231,9 @@ class ModelCatalog:
                 model_id: {
                     "prompt": m.prompt_price,
                     "completion": m.completion_price,
+                    "request": m.request_price,
                     "supports_images": m.supports_images,
+                    "reasoning_optional": m.reasoning_optional,
                 }
                 for model_id, m in entry.models.items()
             }

@@ -118,6 +118,14 @@ function readVersion() {
   ) {
     fail("lanFallbackBaseUrl deve ser vazio ou uma URL http(s) valida");
   }
+  if (
+    parsed.publicBaseUrl !== undefined &&
+    parsed.publicBaseUrl !== "" &&
+    (typeof parsed.publicBaseUrl !== "string" ||
+      !/^https:\/\/[^\s]+$/i.test(parsed.publicBaseUrl))
+  ) {
+    fail("publicBaseUrl deve ser vazio ou uma URL HTTPS valida");
+  }
   return parsed;
 }
 
@@ -140,6 +148,7 @@ export const APP_VERSION = {
    * de producao; usado apenas quando o endpoint publico estiver indisponivel.
    */
   lanFallbackBaseUrl: ${JSON.stringify(version.lanFallbackBaseUrl ?? "")},
+  publicBaseUrl: ${JSON.stringify(version.publicBaseUrl ?? "")},
 } as const;
 
 export type AppVersion = typeof APP_VERSION;

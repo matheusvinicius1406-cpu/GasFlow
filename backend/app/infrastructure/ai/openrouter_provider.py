@@ -14,7 +14,7 @@ import time
 from dataclasses import replace
 from typing import List, Optional
 
-from app.application.ai.model_catalog import ModelCatalog, ModelPriceError
+from app.application.ai.model_catalog import ModelCatalog, ModelPriceError, ValidatedModel
 from app.application.ai.model_router import ModelRouter, RoutingContext
 from app.application.ai.privacy_guard import AIPrivacyGuard, PrivacyBlockedError
 from app.application.ai.quota_service import AIQuotaExceeded, AIQuotaService, circuit_snapshot
@@ -88,16 +88,19 @@ class OpenRouterProvider(LLMProvider):
         # Valida a allowlist/preço sem enviar prompt. Cache de 6h.
         return self._catalog.ensure_loaded()
 
-    def _ensure_validated(self, decision: RoutingDecision) -> tuple[Optional[RoutingDecision], Optional[str]]:
+    def _ensure_validated(
+        self, decision: RoutingDecision
+    ) -> tuple[Optional[RoutingDecision], Optional[str], Optional[ValidatedModel]]:
         """Garante um modelo com preço zero comprovado.
 
         Ordem: o modelo roteado; depois os demais da allowlist configurada
         (principal, avançado e fallbacks gratuitos). Devolve a decisão
-        substituída ou ``(None, código)`` quando nada é elegível.
+        substituída e os metadados validados ou ``(None, código, None)``
+        quando nada é elegível.
         """
         try:
-            self._catalog.validated(decision.model_id)
-            return decision, None
+            model = self._catalog.validated(decision.model_id)
+            return decision, None, model
         except ModelPriceError as exc:
             first_error = exc
             logger.warning("ai.model_blocked code=%s model=%s", exc.code, exc.model_id)
@@ -106,7 +109,7 @@ class OpenRouterProvider(LLMProvider):
             if model_id == decision.model_id:
                 continue
             try:
-                self._catalog.validated(model_id)
+                model = self._catalog.validated(model_id)
             except ModelPriceError as exc:
                 logger.warning("ai.model_blocked code=%s model=%s", exc.code, exc.model_id)
                 continue
@@ -118,8 +121,9 @@ class OpenRouterProvider(LLMProvider):
                     reason=f"{decision.reason}|fallback_validated",
                 ),
                 None,
+                model,
             )
-        return None, first_error.code
+        return None, first_error.code, None
 
     # ── núcleo ───────────────────────────────────────────
     def _call(
@@ -155,8 +159,8 @@ class OpenRouterProvider(LLMProvider):
         # sem que a configuração mude. Isso não deve derrubar toda a IA: tenta
         # os outros modelos configurados, sempre com preço zero comprovado.
         # Sem candidato válido continua fail-closed.
-        validated, blocked_code = self._ensure_validated(decision)
-        if validated is None:
+        validated, blocked_code, model_info = self._ensure_validated(decision)
+        if validated is None or model_info is None:
             return LLMResponse(content="", error=blocked_code or "AI_MODEL_PRICE_UNVERIFIED")
         decision = validated
         self._last_model = decision.model_id
@@ -206,17 +210,22 @@ class OpenRouterProvider(LLMProvider):
             return LLMResponse(content="", error=exc.code)
 
         started = time.time()
+        effective_max_tokens = min(max_tokens, self._max_output_tokens)
+        reasoning_budget, reasoning_enabled = self._reasoning_plan(
+            decision.tier,
+            effective_max_tokens,
+            reasoning_optional=model_info.reasoning_optional,
+        )
         try:
             try:
                 result = self._client.chat(
                     model=decision.model_id,
                     messages=[{"role": role, "content": content} for role, content in safe_messages],
                     temperature=temperature,
-                    max_tokens=min(max_tokens, self._max_output_tokens),
+                    max_tokens=effective_max_tokens,
                     response_format={"type": "json_object"} if structured else None,
-                    # Só no tier rápido: o avançado (visão/análise) precisa do
-                    # orçamento de raciocínio inteiro para não degradar.
-                    reasoning_max_tokens=(self._reasoning_max_tokens if decision.tier is ModelTier.FAST else None),
+                    reasoning_max_tokens=reasoning_budget,
+                    reasoning_enabled=reasoning_enabled,
                 )
                 latency_ms = int((time.time() - started) * 1000)
             except OpenRouterError as exc:
@@ -255,6 +264,14 @@ class OpenRouterProvider(LLMProvider):
                 )
                 return LLMResponse(content="", error=invalid)
 
+            logger.info(
+                "ai.openrouter_success model=%s cost=%s input_tokens=%s output_tokens=%s finish_reason=%s",
+                decision.model_id,
+                result.cost,
+                result.input_tokens,
+                result.output_tokens,
+                result.finish_reason,
+            )
             self._quota.record(
                 reservation,
                 requested_model=decision.model_id,
@@ -282,12 +299,56 @@ class OpenRouterProvider(LLMProvider):
             # inesperado de transporte/validação.
             self._quota.release(reservation)
 
+    def _reasoning_plan(
+        self,
+        tier: ModelTier,
+        effective_max_tokens: int,
+        *,
+        reasoning_optional: bool,
+    ) -> tuple[Optional[int], Optional[bool]]:
+        """Decide entre desligar o raciocínio ou limitar seus tokens.
+
+        Em orçamento apertado, e somente quando os metadados oficiais do
+        modelo garantem ``reasoning.mandatory=false``, desliga o raciocínio
+        (``reasoning.enabled=false``) para o orçamento inteiro ficar
+        disponível ao conteúdo. Sem essa prova, mantém o teto de tokens
+        histórica e conservadoramente.
+        """
+        configured = self._reasoning_max_tokens
+        tight_budget = bool(configured) and effective_max_tokens <= configured * 2
+        if tight_budget and reasoning_optional:
+            return None, False
+        return self._reasoning_budget(tier, effective_max_tokens), None
+
+    def _reasoning_budget(self, tier: ModelTier, effective_max_tokens: int) -> Optional[int]:
+        """Teto de raciocínio compatível com o orçamento total da resposta.
+
+        O tier rápido sempre usa o teto configurado (modelos de raciocínio
+        gastam todo o ``max_tokens`` pensando e devolvem conteúdo vazio). O
+        tier avançado fica sem teto quando há orçamento amplo, mas quando o
+        chamador aperta o ``max_tokens`` (ex.: teste/homologação com 64 tokens)
+        um teto de raciocínio maior/igual ao total também produziria resposta
+        vazia; nesse caso reserva ao menos metade do orçamento para conteúdo.
+        """
+        configured = self._reasoning_max_tokens
+        if not configured or configured <= 0:
+            return None
+        if tier is not ModelTier.FAST and effective_max_tokens > configured * 2:
+            return None
+        if effective_max_tokens <= configured * 2:
+            return max(1, min(configured, effective_max_tokens // 2))
+        return configured
+
     def _response_error(self, result, requested: str) -> Optional[str]:
         """Devolve o código de erro da resposta ou ``None`` se ela é válida."""
         if not self._same_model(result.model, requested):
             return "AI_MODEL_MISMATCH"
         if result.cost is not None and result.cost > 0:
             return "AI_PAID_USAGE_DETECTED"
+        if str(result.finish_reason or "").lower() == "length":
+            # Resposta cortada no teto de tokens não é resposta funcional:
+            # recusa o conteúdo parcial como sucesso (nunca homologar truncado).
+            return "AI_RESPONSE_TRUNCATED"
         if not (result.content or "").strip():
             return "AI_EMPTY_RESPONSE"
         return None

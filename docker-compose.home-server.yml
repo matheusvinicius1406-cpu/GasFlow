@@ -1,0 +1,88 @@
+# Permanent production overlay for the GasFlow Home Server.
+# Canonical stack: docker-compose.prod.yml + docker-compose.homeserver.yml
+# + docker-compose.home-server.yml
+
+name: gasflow-home-server
+
+services:
+  frontend:
+    ports: !override []
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: gasflow-caddy
+    restart: unless-stopped
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    sysctls:
+      - net.ipv4.ip_unprivileged_port_start=0
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      GASFLOW_LAN_IP: ${GASFLOW_LAN_IP:?Defina GASFLOW_LAN_IP no .env.production}
+      GASFLOW_EDGE_CIDR: ${GASFLOW_EDGE_CIDR:-172.30.0.0/24}
+    volumes:
+      - ./deploy/home-server/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      frontend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:2019/config/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 96M
+          cpus: "0.5"
+    networks:
+      - internal
+      - edge
+
+volumes:
+  postgres_data:
+    name: gasflow-home-server_postgres_data
+  backups_data:
+    name: gasflow-home-server_backups_data
+  gasflow_secrets:
+    name: gasflow-home-server_gasflow_secrets
+  whatsapp_data:
+    name: gasflow-home-server_whatsapp_data
+  whatsapp_auth:
+    name: gasflow-home-server_whatsapp_auth
+  baileys_auth:
+    name: gasflow-home-server_baileys_auth
+  whatsapp_uploads:
+    name: gasflow-home-server_whatsapp_uploads
+  whatsapp_export:
+    name: gasflow-home-server_whatsapp_export
+  caddy_data:
+    name: gasflow-home-server_caddy_data
+  caddy_config:
+    name: gasflow-home-server_caddy_config
+
+networks:
+  internal:
+    driver: bridge
+  edge:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24

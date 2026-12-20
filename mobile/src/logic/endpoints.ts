@@ -13,7 +13,7 @@ import { APP_VERSION } from "../generated/version.ts";
 import type { ConnectionCandidate } from "./connection";
 
 /** Endpoint público oficial do Home Server (HTTPS + certificado válido). */
-export const PUBLIC_BASE_URL = "https://gasflow-server.shares.zrok.io";
+export const PUBLIC_BASE_URL = (APP_VERSION.publicBaseUrl ?? "").trim();
 
 /**
  * Fallback LAN opcional (ex.: Home Server na mesma rede do depósito).
@@ -34,9 +34,10 @@ function isLoopback(url: string): boolean {
  * antigo os tenha deixado no version.json.
  */
 export function getConnectionCandidates(): ConnectionCandidate[] {
-  const candidates: ConnectionCandidate[] = [
-    { baseUrl: PUBLIC_BASE_URL, mode: "cloud" },
-  ];
+  const candidates: ConnectionCandidate[] = [];
+  if (/^https:\/\/[^\s]+$/i.test(PUBLIC_BASE_URL)) {
+    candidates.push({ baseUrl: PUBLIC_BASE_URL, mode: "cloud" });
+  }
 
   const lan = LAN_FALLBACK_BASE_URL.replace(/\/+$/, "");
   if (lan && !isLoopback(lan) && lan !== PUBLIC_BASE_URL) {

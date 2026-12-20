@@ -12,17 +12,14 @@ import {
 } from "../src/logic/endpoints.ts";
 import { resolveCandidates } from "../src/logic/connection.ts";
 
-test("endpoint público é HTTPS e não é loopback", () => {
-  assert.equal(PUBLIC_BASE_URL, "https://gasflow-server.shares.zrok.io");
-  assert.match(PUBLIC_BASE_URL, /^https:\/\//);
-  assert.doesNotMatch(PUBLIC_BASE_URL, /localhost|127\.0\.0\.1|10\.0\.2\.2/);
+test("endpoint público vazio não cria candidato cloud falso", () => {
+  assert.equal(PUBLIC_BASE_URL, "");
+  assert.deepEqual(getConnectionCandidates(), []);
 });
 
 test("candidatos: público primeiro, nenhum loopback", () => {
   const candidates = getConnectionCandidates();
-  assert.ok(candidates.length >= 1);
-  assert.equal(candidates[0].baseUrl, PUBLIC_BASE_URL);
-  assert.equal(candidates[0].mode, "cloud");
+  assert.equal(candidates.length, 0);
   for (const candidate of candidates) {
     assert.doesNotMatch(candidate.baseUrl, /localhost|127\.0\.0\.1|0\.0\.0\.0|10\.0\.2\.2/);
   }

@@ -88,6 +88,27 @@ _OPERATIONAL_ENV_KEYS = (
 for _key in _OPERATIONAL_ENV_KEYS:
     os.environ.pop(_key, None)
 
+# Credenciais de IA nunca vêm do `.env` da máquina para a suíte: `config.py`
+# chama `load_dotenv(override=False)`, então uma chave AUSENTE seria preenchida
+# pela raiz do repositório e um teste rotulado hermético faria chamada real a
+# provedor (e poderia gastar cota). Presença com valor vazio bloqueia o
+# carregamento e mantém o caminho "sem credencial" fail-closed.
+_AI_CREDENTIAL_ENV_KEYS = (
+    "OPENROUTER_API_KEY",
+    "GEMINI_API_KEY",
+    "GROQ_API_KEY",
+    "ZAI_API_KEY",
+    "COHERE_API_KEY",
+    "SAMBANOVA_API_KEY",
+    "CLOUDFLARE_API_TOKEN",
+    "CLOUDFLARE_ACCOUNT_ID",
+    "CLOUDFLARE_AI_WORKER_URL",
+    "HF_TOKEN",
+    "OPENAI_API_KEY",
+)
+for _key in _AI_CREDENTIAL_ENV_KEYS:
+    os.environ[_key] = ""
+
 # Pinned after the purge: forced (not `setdefault`) so no ambient value wins.
 _TEST_ADMIN_PASSWORD = "test_password_123"
 os.environ["ADMIN_PASSWORD"] = _TEST_ADMIN_PASSWORD

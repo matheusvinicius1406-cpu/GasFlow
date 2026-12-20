@@ -91,6 +91,7 @@ class AIEngine:
         permission_level: str = "OPERATOR",
         request_id: Optional[str] = None,
         system_context: Optional[str] = None,
+        max_tokens: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Process a user message through the AI pipeline."""
         start_time = time.time()
@@ -117,7 +118,9 @@ class AIEngine:
         # 3. Classify intent — degrada com mensagem clara se o LLM cair
         # entre o health check e a chamada.
         try:
-            intent = self._classify_intent(message, conv_messages, system_context=system_context)
+            intent = self._classify_intent(
+                message, conv_messages, system_context=system_context, max_tokens=max_tokens
+            )
         except LLMUnavailableError as exc:
             return {
                 "message": (
@@ -150,7 +153,14 @@ class AIEngine:
             tool_result = self._execute_tool(intent, permission_level=permission_level)
 
         # 6. Build response
-        response = self._build_response(message, intent, tool_result, conv_messages, system_context=system_context)
+        response = self._build_response(
+            message,
+            intent,
+            tool_result,
+            conv_messages,
+            system_context=system_context,
+            max_tokens=max_tokens,
+        )
 
         # 7. Audit log
         latency_ms = (time.time() - start_time) * 1000
@@ -166,6 +176,7 @@ class AIEngine:
         message: str,
         _conversation_history: Optional[List[Dict]] = None,
         system_context: Optional[str] = None,
+        max_tokens: Optional[int] = None,
     ) -> Intent:
         """Classify user message into an intent using LLM."""
         from app.domain.ai.intent import IntentType
@@ -179,8 +190,12 @@ class AIEngine:
             LLMMessage(role=LLMRole.SYSTEM, content="You are an intent classifier. Respond only with valid JSON."),
             LLMMessage(role=LLMRole.USER, content=prompt),
         ]
-
-        response = self.llm.generate(messages, temperature=0.1, max_tokens=256)
+        # O teto da requisição vale para cada chamada externa (política de
+        # homologação). O classificador precisa caber nesse teto: o prompt
+        # compacto acima evita o JSON truncado que um modelo de raciocínio
+        # devolvia quando o campo "reasoning" longo consumia os tokens.
+        classification_budget = 256 if max_tokens is None else min(256, max_tokens)
+        response = self.llm.generate(messages, temperature=0.1, max_tokens=classification_budget)
 
         # LLM caiu entre o health check e a chamada (ou timeout): sinaliza
         # via exceção — o método é tipado como Intent, devolver dict aqui
@@ -251,6 +266,7 @@ class AIEngine:
         tool_result: Optional[ToolResult],
         conversation_history: Optional[List[Dict]] = None,
         system_context: Optional[str] = None,
+        max_tokens: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Build final response for the user."""
         # Escrita exige confirmação ANTES de qualquer resposta direta: um
@@ -280,7 +296,11 @@ class AIEngine:
                     + f"Contexto:\n{context}\n\nPergunta: {user_message}",
                 ),
             ]
-            response = self.llm.generate(messages, temperature=0.3)
+            response = self.llm.generate(
+                messages,
+                temperature=0.3,
+                **({"max_tokens": max_tokens} if max_tokens is not None else {}),
+            )
             if response.error or not response.content.strip():
                 return {
                     "message": "Não consegui gerar a resposta agora (serviço de IA indisponível). Tente novamente.",
@@ -332,7 +352,11 @@ class AIEngine:
                         ),
                     ),
                 ]
-                response = self.llm.generate(messages, temperature=0.3)
+                response = self.llm.generate(
+                    messages,
+                    temperature=0.3,
+                    **({"max_tokens": max_tokens} if max_tokens is not None else {}),
+                )
                 if response.error or not response.content.strip():
                     return {
                         "message": "A operação foi executada, mas não consegui formatar a resposta (IA indisponível).",

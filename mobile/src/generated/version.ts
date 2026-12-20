@@ -16,6 +16,7 @@ export const APP_VERSION = {
    * de producao; usado apenas quando o endpoint publico estiver indisponivel.
    */
   lanFallbackBaseUrl: "",
+  publicBaseUrl: "",
 } as const;
 
 export type AppVersion = typeof APP_VERSION;

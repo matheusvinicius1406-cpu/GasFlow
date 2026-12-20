@@ -68,15 +68,15 @@ INTENT_CLASSIFICATION_PROMPT = """Classify the user message into one of these in
 
 User message: "{message}"
 
-Respond with ONLY a JSON object:
+Respond with ONLY one compact JSON object and no prose:
 {{
   "intent": "<INTENT_NAME>",
   "confidence": <0.0 to 1.0>,
-  "entities": {{}},
-  "reasoning": "<brief explanation>"
+  "entities": {{}}
 }}
 
-Entities to extract (if applicable):
+Do not include explanations or any other keys.
+Entities to extract (only when applicable, otherwise leave {{}}):
 - customer_name or customer_codigo
 - order_codigo
 - product_codigo or product_name

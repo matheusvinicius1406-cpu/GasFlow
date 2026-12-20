@@ -7,5 +7,6 @@
   "minimumSupportedVersionCode": 4,
   "minimumSupportedVersionName": "1.2.1",
   "minimumSupportedAndroid": 24,
-  "lanFallbackBaseUrl": ""
+  "lanFallbackBaseUrl": "",
+  "publicBaseUrl": ""
 }

@@ -461,6 +461,87 @@ def test_cloudflare_not_configured_without_worker_or_account():
     assert not CloudflareAIProvider(api_token="x", account_id="", model="m").health_check()
 
 
+@pytest.mark.parametrize(
+    ("status_code", "expected"),
+    [
+        (401, "AI_AUTH_FAILED"),
+        (402, "AI_PAYMENT_REQUIRED"),
+        (403, "AI_PROVIDER_REFUSED"),
+        (404, "AI_HTTP_ERROR:404"),
+        (429, "AI_RATE_LIMITED"),
+        (500, "AI_PROVIDER_UNAVAILABLE"),
+        (503, "AI_PROVIDER_UNAVAILABLE"),
+    ],
+)
+@pytest.mark.parametrize("adapter", ["openai_compatible", "gemini", "cloudflare"])
+def test_adapters_classify_http_status_without_retry(adapter, status_code, expected):
+    calls = {"n": 0}
+
+    def transport(url, *, headers, payload, timeout):
+        calls["n"] += 1
+        return status_code, {"error": {"message": "erro simulado"}}
+
+    if adapter == "openai_compatible":
+        provider = OpenAICompatibleProvider(
+            provider_name="groq",
+            base_url="https://provider.test/v1",
+            api_key="test-key",
+            model="test-model",
+            transport=transport,
+        )
+    elif adapter == "gemini":
+        provider = GeminiProvider(
+            api_key="test-key",
+            model="test-model",
+            transport=transport,
+        )
+    else:
+        provider = CloudflareAIProvider(
+            api_token="test-key",
+            account_id="acc",
+            model="@cf/test",
+            transport=transport,
+        )
+
+    result = provider.generate([LLMMessage(role=LLMRole.USER, content="oi")])
+
+    assert result.error == expected
+    assert calls["n"] == 1
+
+
+def test_post_json_preserves_http_status_for_non_json_error_without_retry(monkeypatch):
+    from app.infrastructure.ai import http_transport as mod
+
+    calls = {"n": 0}
+
+    class _Response:
+        status_code = 503
+
+        def json(self):
+            raise ValueError("corpo HTML de erro")
+
+    class _FakeHttpClient:
+        def __init__(self, timeout):
+            self.timeout = timeout
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def post(self, *args, **kwargs):
+            calls["n"] += 1
+            return _Response()
+
+    monkeypatch.setattr(mod.httpx, "Client", _FakeHttpClient)
+
+    status, data = mod.post_json("https://provider.test/chat", headers={}, payload={}, timeout=1)
+
+    assert (status, data) == (503, {})
+    assert calls["n"] == 1
+
+
 # ── Z.AI (sétimo provedor) ──────────────────────────────────
 
 

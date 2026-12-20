@@ -1,0 +1,42 @@
+# Optional Cloudflare Tunnel for the official Home Server.
+# Not started by default. Requires a protected token file and a public DNS route.
+
+services:
+  cloudflared:
+    image: cloudflare/cloudflared:2026.11.0
+    container_name: gasflow-cloudflared
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: >
+      tunnel --no-autoupdate
+      --origin-ca-pool /caddy-data/caddy/pki/authorities/local/root.crt
+      run --token-file /run/secrets/cloudflared-token
+    volumes:
+      - caddy_data:/caddy-data:ro
+      - C:/etc/gasflow/tunnel-token:/run/secrets/cloudflared-token:ro
+    dns:
+      - 1.1.1.1
+      - 1.0.0.1
+    networks:
+      - edge
+      - tunnel_egress
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.5"
+
+networks:
+  tunnel_egress:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.31.0.0/24

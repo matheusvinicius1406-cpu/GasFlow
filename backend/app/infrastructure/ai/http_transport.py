@@ -34,6 +34,11 @@ def post_json(
     try:
         data = response.json()
     except ValueError as exc:
+        # Num erro HTTP o status é a informação confiável para o adaptador
+        # classificar (401/402/403/429/5xx); corpo vazio/não-JSON não pode
+        # virar AI_INVALID_RESPONSE e esconder o código real.
+        if response.status_code >= 400:
+            return response.status_code, {}
         raise ProviderTransportError("AI_INVALID_RESPONSE", f"HTTP {response.status_code} sem JSON") from exc
     return response.status_code, data if isinstance(data, dict) else {"data": data}
 

@@ -11,6 +11,8 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
+from app.infrastructure.ai.http_transport import classify_http_status
+
 logger = logging.getLogger("gasflow.ai.openrouter")
 
 
@@ -36,6 +38,7 @@ class OpenRouterChatResult:
 def _optional_fields(
     response_format: Optional[Dict[str, Any]],
     reasoning_max_tokens: Optional[int],
+    reasoning_enabled: Optional[bool],
 ) -> Dict[str, Any]:
     """Campos opcionais do payload, só quando aplicáveis.
 
@@ -43,11 +46,17 @@ def _optional_fields(
     Lightning) sem teto consome TODO o `max_tokens` em `reasoning` e devolve
     `finish_reason=length` com `content` vazio. Medido em 2026-12-10: com o
     teto, o modelo para de raciocinar e entrega a resposta.
+
+    Em orçamento apertado, quando os metadados oficiais garantem
+    `reasoning.mandatory=false`, `reasoning.enabled=false` desliga o
+    raciocínio para que todo o `max_tokens` fique disponível ao conteúdo.
     """
     fields: Dict[str, Any] = {}
     if response_format:
         fields["response_format"] = response_format
-    if reasoning_max_tokens:
+    if reasoning_enabled is not None:
+        fields["reasoning"] = {"enabled": bool(reasoning_enabled)}
+    elif reasoning_max_tokens:
         fields["reasoning"] = {"max_tokens": int(reasoning_max_tokens)}
     return fields
 
@@ -85,6 +94,7 @@ class OpenRouterClient:
         max_tokens: int = 800,
         response_format: Optional[Dict[str, Any]] = None,
         reasoning_max_tokens: Optional[int] = None,
+        reasoning_enabled: Optional[bool] = None,
     ) -> OpenRouterChatResult:
         if not self.api_key:
             raise OpenRouterError("AI_NOT_CONFIGURED", "OPENROUTER_API_KEY ausente")
@@ -96,7 +106,7 @@ class OpenRouterClient:
             "max_tokens": max_tokens,
             "usage": {"include": True},
         }
-        payload.update(_optional_fields(response_format, reasoning_max_tokens))
+        payload.update(_optional_fields(response_format, reasoning_max_tokens, reasoning_enabled))
 
         try:
             with httpx.Client(timeout=self.timeout) as client:
@@ -110,16 +120,18 @@ class OpenRouterClient:
         except (httpx.HTTPError, OSError) as exc:
             raise OpenRouterError("AI_PROVIDER_UNAVAILABLE", type(exc).__name__) from exc
 
-        if response.status_code == 429:
-            raise OpenRouterError("AI_RATE_LIMITED", "limite do provedor atingido", 429)
-        if response.status_code == 401:
-            raise OpenRouterError("AI_AUTH_FAILED", "credencial da OpenRouter recusada", 401)
-        if response.status_code == 402:
-            raise OpenRouterError("AI_PAYMENT_REQUIRED", "provedor exigiu crédito pago", 402)
-        if response.status_code >= 400:
+        status_error = classify_http_status(response.status_code)
+        if status_error:
+            messages = {
+                "AI_RATE_LIMITED": "limite do provedor atingido",
+                "AI_AUTH_FAILED": "credencial da OpenRouter recusada",
+                "AI_PAYMENT_REQUIRED": "provedor exigiu crédito pago",
+                "AI_PROVIDER_REFUSED": "provedor recusou a requisição",
+                "AI_PROVIDER_UNAVAILABLE": "provedor indisponível",
+            }
             raise OpenRouterError(
-                f"AI_HTTP_ERROR:{response.status_code}",
-                "erro do provedor",
+                status_error,
+                messages.get(status_error, "erro do provedor"),
                 response.status_code,
             )
 

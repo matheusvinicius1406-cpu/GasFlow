@@ -26,7 +26,11 @@ from app.application.ai.quota_service import (
 from app.domain.ai.model_policy import ModelNotAllowedError, TaskKind
 from app.domain.ai.provider import LLMMessage, LLMRole
 from app.infrastructure.ai.models import AIUsageEventModel  # noqa: F401 — registra a tabela no metadata
-from app.infrastructure.ai.openrouter_client import OpenRouterChatResult, OpenRouterError
+from app.infrastructure.ai.openrouter_client import (
+    OpenRouterChatResult,
+    OpenRouterClient,
+    OpenRouterError,
+)
 from app.infrastructure.ai.openrouter_provider import OpenRouterProvider
 
 ERNIE = "baidu/ernie-5.5-flash-preview:free"
@@ -80,11 +84,12 @@ def _catalog(metadata=None, *, model_ids=(ERNIE, NEMOTRON)):
 class _FakeClient:
     api_key = "test-key"
 
-    def __init__(self, *, model=ERNIE, content="olá", cost=None, error=None):
+    def __init__(self, *, model=ERNIE, content="olá", cost=None, error=None, finish_reason="stop"):
         self.model = model
         self.content = content
         self.cost = cost
         self.error = error
+        self.finish_reason = finish_reason
         self.calls = []
 
     def chat(self, **kwargs):
@@ -96,6 +101,7 @@ class _FakeClient:
             model=self.model,
             input_tokens=11,
             output_tokens=7,
+            finish_reason=self.finish_reason,
             cost=self.cost,
         )
 
@@ -160,12 +166,51 @@ def test_catalog_blocks_when_pricing_is_missing_or_metadata_unavailable():
     assert exc.value.code == "AI_MODEL_PRICE_UNVERIFIED"
 
 
+@pytest.mark.parametrize(
+    ("pricing", "expected_free"),
+    [
+        # Lyria cobra por requisição mesmo com prompt/completion zerados.
+        ({"prompt": "0", "completion": "0", "request": "0.1"}, False),
+        ({"prompt": "0", "completion": "0", "request": "0"}, True),
+        (
+            {"prompt": "0", "completion": "0", "request": "0", "image": "0", "web_search": "0"},
+            True,
+        ),
+        ({"prompt": "0", "completion": "0", "image": "0.001"}, False),
+        ({"prompt": "0", "completion": "0", "request": "nao-numero"}, False),
+    ],
+)
+def test_catalog_requires_every_fee_field_to_be_zero(pricing, expected_free):
+    catalog = _catalog([{"id": ERNIE, "pricing": pricing}], model_ids=(ERNIE,))
+    assert catalog.is_validated_free(ERNIE) is expected_free
+    if expected_free:
+        snapshot = catalog.snapshot()
+        assert snapshot["validated_models"][ERNIE]["request"] == "0"
+
+
 def test_catalog_reports_only_validated_free_models():
     catalog = _catalog()
     assert catalog.ensure_loaded()
     snapshot = catalog.snapshot()
     assert set(snapshot["validated_models"]) == {ERNIE, NEMOTRON}
     assert snapshot["validated_models"][ERNIE]["prompt"] == "0"
+
+
+def test_catalog_enables_disable_reasoning_only_with_explicit_optional_metadata():
+    metadata = [
+        {
+            "id": ERNIE,
+            "pricing": {"prompt": "0", "completion": "0"},
+            "reasoning": {"mandatory": False},
+        },
+        # Sem metadados de reasoning: não presume que pode desligar.
+        {"id": NEMOTRON, "pricing": {"prompt": "0", "completion": "0"}},
+    ]
+    catalog = _catalog(metadata)
+
+    assert catalog.validated(ERNIE).reasoning_optional is True
+    assert catalog.validated(NEMOTRON).reasoning_optional is False
+    assert catalog.snapshot()["validated_models"][ERNIE]["reasoning_optional"] is True
 
 
 # ── Roteador ────────────────────────────────────────────────
@@ -386,6 +431,137 @@ def test_reasoning_cap_is_absent_when_disabled(session_factory):
     assert client.calls[0]["reasoning_max_tokens"] is None
 
 
+def test_advanced_tier_has_no_reasoning_cap_with_wide_budget(session_factory):
+    client = _FakeClient(model=NEMOTRON)
+    provider = OpenRouterProvider(
+        client=client,
+        router=ModelRouter(primary=ERNIE, advanced=NEMOTRON),
+        catalog=_catalog(),
+        quota=_quota(session_factory),
+        max_output_tokens=500,
+        reasoning_max_tokens=128,
+    )
+
+    response = provider.generate(
+        [LLMMessage(role=LLMRole.USER, content="analise e compare as vendas")],
+        max_tokens=500,
+    )
+
+    assert response.error is None
+    assert client.calls[0]["reasoning_max_tokens"] is None
+
+
+def test_tight_output_budget_reserves_content_tokens_for_both_tiers(session_factory):
+    for prompt, client_model in (
+        ("bom dia", ERNIE),
+        ("analise e compare as vendas", NEMOTRON),
+    ):
+        client = _FakeClient(model=client_model)
+        provider = OpenRouterProvider(
+            client=client,
+            router=ModelRouter(primary=ERNIE, advanced=NEMOTRON),
+            catalog=_catalog(),
+            quota=_quota(session_factory),
+            max_output_tokens=500,
+            reasoning_max_tokens=128,
+        )
+
+        response = provider.generate(
+            [LLMMessage(role=LLMRole.USER, content=prompt)],
+            max_tokens=64,
+        )
+
+        assert response.error is None
+        assert client.calls[0]["reasoning_max_tokens"] == 32
+        assert client.calls[0]["reasoning_enabled"] is None
+
+
+def test_tight_budget_disables_reasoning_when_metadata_allows_for_both_tiers(session_factory):
+    metadata = [
+        {
+            "id": ERNIE,
+            "pricing": {"prompt": "0", "completion": "0"},
+            "reasoning": {"mandatory": False},
+        },
+        {
+            "id": NEMOTRON,
+            "pricing": {"prompt": "0", "completion": "0"},
+            "reasoning": {"mandatory": False},
+        },
+    ]
+    for prompt, client_model in (
+        ("bom dia", ERNIE),
+        ("analise e compare as vendas", NEMOTRON),
+    ):
+        client = _FakeClient(model=client_model)
+        provider = OpenRouterProvider(
+            client=client,
+            router=ModelRouter(primary=ERNIE, advanced=NEMOTRON),
+            catalog=_catalog(metadata),
+            quota=_quota(session_factory),
+            max_output_tokens=500,
+            reasoning_max_tokens=128,
+        )
+
+        response = provider.generate(
+            [LLMMessage(role=LLMRole.USER, content=prompt)],
+            max_tokens=64,
+        )
+
+        assert response.error is None
+        assert client.calls[0]["reasoning_enabled"] is False
+        assert client.calls[0]["reasoning_max_tokens"] is None
+
+
+def test_wide_budget_keeps_reasoning_budget_even_when_optional(session_factory):
+    metadata = [
+        {
+            "id": ERNIE,
+            "pricing": {"prompt": "0", "completion": "0"},
+            "reasoning": {"mandatory": False},
+        },
+        {
+            "id": NEMOTRON,
+            "pricing": {"prompt": "0", "completion": "0"},
+            "reasoning": {"mandatory": False},
+        },
+    ]
+    fast_client = _FakeClient(model=ERNIE)
+    fast_provider = OpenRouterProvider(
+        client=fast_client,
+        router=ModelRouter(primary=ERNIE, advanced=NEMOTRON),
+        catalog=_catalog(metadata),
+        quota=_quota(session_factory),
+        max_output_tokens=500,
+        reasoning_max_tokens=128,
+    )
+
+    response = fast_provider.generate([LLMMessage(role=LLMRole.USER, content="bom dia")], max_tokens=500)
+
+    assert response.error is None
+    assert fast_client.calls[0]["reasoning_max_tokens"] == 128
+    assert fast_client.calls[0]["reasoning_enabled"] is None
+
+    advanced_client = _FakeClient(model=NEMOTRON)
+    advanced_provider = OpenRouterProvider(
+        client=advanced_client,
+        router=ModelRouter(primary=ERNIE, advanced=NEMOTRON),
+        catalog=_catalog(metadata),
+        quota=_quota(session_factory),
+        max_output_tokens=500,
+        reasoning_max_tokens=128,
+    )
+
+    response = advanced_provider.generate(
+        [LLMMessage(role=LLMRole.USER, content="analise e compare as vendas")],
+        max_tokens=500,
+    )
+
+    assert response.error is None
+    assert advanced_client.calls[0]["reasoning_max_tokens"] is None
+    assert advanced_client.calls[0]["reasoning_enabled"] is None
+
+
 def test_provider_blocks_before_call_when_price_is_unverified(session_factory):
     client = _FakeClient()
     catalog = ModelCatalog(lambda: (_ for _ in ()).throw(RuntimeError("offline")), model_ids=(ERNIE, NEMOTRON))
@@ -452,6 +628,18 @@ def test_provider_rejects_any_positive_cost(session_factory):
     assert response.error == "AI_PAID_USAGE_DETECTED"
 
 
+@pytest.mark.parametrize("content", ["texto parcial cortado no meio", ""])
+def test_provider_rejects_truncated_finish_reason_length(session_factory, content):
+    client = _FakeClient(content=content, finish_reason="length")
+    provider = _provider(client, _catalog(), _quota(session_factory))
+
+    response = provider.generate([LLMMessage(role=LLMRole.USER, content="oi")])
+
+    assert response.error == "AI_RESPONSE_TRUNCATED"
+    assert response.content == ""
+    assert _quota(session_factory).snapshot()["failed"] >= 1
+
+
 def test_provider_routes_analysis_to_advanced_model(session_factory):
     client = _FakeClient(model=NEMOTRON)
     provider = _provider(client, _catalog(), _quota(session_factory))
@@ -469,6 +657,148 @@ def test_provider_without_api_key_fails_closed(session_factory):
 
     assert provider.generate([LLMMessage(role=LLMRole.USER, content="oi")]).error == "AI_NOT_CONFIGURED"
     assert provider.health_check() is False
+
+
+# ── Cliente OpenRouter: HTTP seguro, sem retry ─────────────
+
+
+class _FakeErrorResponse:
+    def __init__(self, status_code: int) -> None:
+        self.status_code = status_code
+
+    def json(self):
+        return {"error": {"message": "erro simulado"}}
+
+
+@pytest.mark.parametrize(
+    ("status_code", "expected"),
+    [
+        (401, "AI_AUTH_FAILED"),
+        (402, "AI_PAYMENT_REQUIRED"),
+        (403, "AI_PROVIDER_REFUSED"),
+        (404, "AI_HTTP_ERROR:404"),
+        (429, "AI_RATE_LIMITED"),
+        (500, "AI_PROVIDER_UNAVAILABLE"),
+        (503, "AI_PROVIDER_UNAVAILABLE"),
+    ],
+)
+def test_openrouter_client_maps_http_status_without_retry(monkeypatch, status_code, expected):
+    from app.infrastructure.ai import openrouter_client as mod
+
+    calls = {"n": 0}
+
+    class _FakeHttpClient:
+        def __init__(self, timeout):
+            self.timeout = timeout
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def post(self, *args, **kwargs):
+            calls["n"] += 1
+            return _FakeErrorResponse(status_code)
+
+    monkeypatch.setattr(mod.httpx, "Client", _FakeHttpClient)
+    client = OpenRouterClient(api_key="test-key")
+
+    with pytest.raises(OpenRouterError) as exc:
+        client.chat(model=ERNIE, messages=[{"role": "user", "content": "oi"}], max_tokens=1)
+
+    assert exc.value.code == expected
+    assert exc.value.status_code == status_code
+    assert calls["n"] == 1
+
+
+def test_openrouter_client_disables_reasoning_in_payload_without_retry(monkeypatch):
+    from app.infrastructure.ai import openrouter_client as mod
+
+    captured = []
+    calls = {"n": 0}
+
+    class _FakeOkResponse:
+        status_code = 200
+
+        def json(self):
+            return {
+                "model": ERNIE,
+                "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 2, "cost": 0},
+            }
+
+    class _FakeHttpClient:
+        def __init__(self, timeout):
+            self.timeout = timeout
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def post(self, *args, **kwargs):
+            calls["n"] += 1
+            captured.append(kwargs["json"])
+            return _FakeOkResponse()
+
+    monkeypatch.setattr(mod.httpx, "Client", _FakeHttpClient)
+    client = OpenRouterClient(api_key="test-key")
+
+    result = client.chat(
+        model=ERNIE,
+        messages=[{"role": "user", "content": "oi"}],
+        max_tokens=64,
+        reasoning_enabled=False,
+    )
+
+    assert result.content == "ok"
+    assert calls["n"] == 1
+    assert captured[0]["reasoning"] == {"enabled": False}
+    assert captured[0]["max_tokens"] == 64
+
+
+def test_openrouter_client_sends_reasoning_cap_when_enabled_flag_absent(monkeypatch):
+    from app.infrastructure.ai import openrouter_client as mod
+
+    captured = []
+
+    class _FakeOkResponse:
+        status_code = 200
+
+        def json(self):
+            return {
+                "model": ERNIE,
+                "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 2, "cost": 0},
+            }
+
+    class _FakeHttpClient:
+        def __init__(self, timeout):
+            self.timeout = timeout
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def post(self, *args, **kwargs):
+            captured.append(kwargs["json"])
+            return _FakeOkResponse()
+
+    monkeypatch.setattr(mod.httpx, "Client", _FakeHttpClient)
+    client = OpenRouterClient(api_key="test-key")
+
+    client.chat(
+        model=ERNIE,
+        messages=[{"role": "user", "content": "oi"}],
+        max_tokens=500,
+        reasoning_max_tokens=128,
+    )
+
+    assert captured[0]["reasoning"] == {"max_tokens": 128}
 
 
 # ── Factory ─────────────────────────────────────────────────

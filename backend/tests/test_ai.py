@@ -291,6 +291,65 @@ class TestAIEngine:
         log = engine.get_audit_log()
         assert log[0]["model"] == "mock-model-v1"
 
+    def test_chat_max_tokens_caps_intent_and_response(self, tool_registry):
+        calls = []
+
+        class _CapturingProvider(MockLLMProvider):
+            def generate(self, messages, temperature=0.3, max_tokens=2048):
+                calls.append(max_tokens)
+                return super().generate(messages, temperature=temperature, max_tokens=max_tokens)
+
+        provider = _CapturingProvider()
+        eng = AIEngine(llm_provider=provider, tool_registry=tool_registry)
+        eng.chat("Quanto temos de P13?", max_tokens=64)
+
+        assert calls
+        assert all(call <= 64 for call in calls)
+
+    def test_chat_with_tight_cap_answers_instead_of_falling_back(self, tool_registry):
+        from app.domain.ai.provider import LLMResponse
+
+        calls = []
+
+        class _TightCapProvider(MockLLMProvider):
+            def generate(self, messages, temperature=0.3, max_tokens=2048):
+                prompt = messages[-1].content
+                calls.append((max_tokens, prompt))
+                if "Classify the user message" in prompt:
+                    # O classificador compacto precisa caber no teto de saída
+                    # da sonda (antes o campo "reasoning" truncava o JSON e o
+                    # engine caía no fallback sem gerar resposta).
+                    assert max_tokens <= 64
+                    assert '"reasoning"' not in prompt
+                    return LLMResponse(
+                        content='{"intent":"GENERAL_QUESTION","confidence":0.95,"entities":{}}',
+                        usage=super().generate(messages, temperature, max_tokens).usage,
+                    )
+                assert max_tokens == 64
+                return LLMResponse(content="Brasília.", usage=super().generate(messages, temperature, max_tokens).usage)
+
+        eng = AIEngine(llm_provider=_TightCapProvider(), tool_registry=tool_registry)
+        result = eng.chat("Qual é a capital do Brasil?", max_tokens=64)
+
+        assert result["message"] == "Brasília."
+        assert result["intent"] == "GENERAL_QUESTION"
+        assert "error" not in result
+        assert calls and all(budget <= 64 for budget, _ in calls)
+
+    def test_chat_without_cap_keeps_previous_defaults(self, tool_registry):
+        calls = []
+
+        class _CapturingProvider(MockLLMProvider):
+            def generate(self, messages, temperature=0.3, max_tokens=2048):
+                calls.append(max_tokens)
+                return super().generate(messages, temperature=temperature, max_tokens=max_tokens)
+
+        provider = _CapturingProvider()
+        eng = AIEngine(llm_provider=provider, tool_registry=tool_registry)
+        eng.chat("Quanto temos de P13?")
+
+        assert calls and calls[0] == 256
+
 
 # ═══════════════════════════════════════════════════════════
 # 6. GROUNDING (No Hallucination)
