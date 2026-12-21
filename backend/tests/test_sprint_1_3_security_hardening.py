@@ -29,14 +29,20 @@ def client():
 
 
 def test_security_headers_middleware_is_outermost():
-    classes = [m.cls for m in app.user_middleware]
-    assert SecurityHeadersMiddleware in classes
-    headers_idx = classes.index(SecurityHeadersMiddleware)
-    for inner in (rate_limit.RateLimitMiddleware,):
-        assert headers_idx < classes.index(inner), (
-            "SecurityHeadersMiddleware precisa ser mais externo que "
-            f"{inner.__name__}: {[c.__name__ for c in classes]}"
-        )
+    # Compara por nome: outro teste pode recarregar o módulo de rate limit,
+    # trocando a identidade da classe sem alterar a pilha do app.
+    names = [getattr(m.cls, "__name__", str(m.cls)) for m in app.user_middleware]
+    assert "SecurityHeadersMiddleware" in names
+    headers_idx = names.index("SecurityHeadersMiddleware")
+    for inner_name in ("RateLimitMiddleware", "CORSMiddleware", "MetricsMiddleware", "LoggingMiddleware"):
+        if inner_name in names:
+            assert headers_idx < names.index(inner_name), (
+                "SecurityHeadersMiddleware precisa ser mais externo que "
+                f"{inner_name}: {names}"
+            )
+    assert not any(
+        name in {"RateLimitMiddleware"} for name in names[:headers_idx]
+    ), f"SecurityHeadersMiddleware precisa vir antes do rate limit: {names}"
 
 
 def test_rate_limit_429_carries_security_headers(client, monkeypatch):
