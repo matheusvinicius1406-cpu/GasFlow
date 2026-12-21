@@ -115,8 +115,26 @@ class CreateOrderUseCase:
         # Soma exata em Decimal (10 itens de 0.10 == 1.00, sem drift float).
         return order_items, sum_money(item.subtotal for item in order_items)
 
+    def validate_items(self, items_data: list) -> None:
+        """Pré-valida existência/atividade/quantidade/estoque sem persistir.
+
+        Usado por fluxos que precisam falhar antes de criar efeitos colaterais
+        (ex.: cadastrar cliente público); `execute` revalida com o segmento
+        real do cliente antes de gravar.
+        """
+        if not items_data:
+            raise ValueError("Pedido deve ter pelo menos um item")
+        for item_data in items_data:
+            self._build_item(item_data, "000000")
+
     def _build_address_snapshot(self, client, data: dict) -> str:
-        address = data.get("address_snapshot") or f"{client.rua}, {client.numero} - {client.bairro}"
+        # Snapshot explícito (ex.: pedido público com endereço informado na
+        # hora) é usado como veio — não mistura complemento/referência salvos
+        # no cadastro do cliente, que podem ser de outro endereço.
+        explicit = data.get("address_snapshot")
+        if explicit:
+            return str(explicit)
+        address = f"{client.rua}, {client.numero} - {client.bairro}"
         if client.complemento:
             address += f" ({client.complemento})"
         if client.referencia:

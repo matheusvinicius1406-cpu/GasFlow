@@ -1304,7 +1304,14 @@ class SQLAlchemyIdempotencyRepository:
 
     def get_result(self, key: str, tenant_id: str) -> Optional[Dict]:
         """Resultado original da operação já processada, se houver."""
-        record = (
+        record = self.get_record(key, tenant_id)
+        if record is None:
+            return None
+        return record.result_json if isinstance(record.result_json, dict) else None
+
+    def get_record(self, key: str, tenant_id: str) -> Optional[IdempotencyKeyRecord]:
+        """Registro completo da chave (inclui `expires_at`/`created_at`)."""
+        return (
             self.db.query(IdempotencyKeyRecord)
             .filter(
                 IdempotencyKeyRecord.key == key,
@@ -1312,9 +1319,6 @@ class SQLAlchemyIdempotencyRepository:
             )
             .first()
         )
-        if record is None:
-            return None
-        return record.result_json if isinstance(record.result_json, dict) else None
 
     def record(
         self,
@@ -1330,6 +1334,56 @@ class SQLAlchemyIdempotencyRepository:
             result_json=result_json,
         )
         self.db.add(record)
+        self.db.commit()
+
+    def reserve(
+        self,
+        key: str,
+        tenant_id: str,
+        result_json: Optional[Dict],
+        expires_at: Optional[datetime] = None,
+    ) -> bool:
+        """Reserva a chave atomicamente (INSERT + commit).
+
+        Devolve ``False`` quando outra requisição já detém `(tenant_id, key)`
+        (corrida de unicidade) — o chamador relê o registro vencedor.
+        """
+        from sqlalchemy.exc import IntegrityError
+
+        record = IdempotencyKeyRecord(
+            key=key,
+            tenant_id=tenant_id,
+            result_json=result_json,
+            expires_at=expires_at,
+        )
+        self.db.add(record)
+        try:
+            self.db.commit()
+            return True
+        except IntegrityError:
+            self.db.rollback()
+            return False
+
+    def update_result(
+        self,
+        key: str,
+        tenant_id: str,
+        result_json: Optional[Dict],
+    ) -> bool:
+        """Atualiza `result_json` do registro reservado."""
+        record = self.get_record(key, tenant_id)
+        if record is None:
+            return False
+        record.result_json = result_json
+        self.db.commit()
+        return True
+
+    def delete(self, key: str, tenant_id: str) -> None:
+        """Remove a chave (expiração/rollback de reserva pública)."""
+        self.db.query(IdempotencyKeyRecord).filter(
+            IdempotencyKeyRecord.key == key,
+            IdempotencyKeyRecord.tenant_id == tenant_id,
+        ).delete()
         self.db.commit()
 
     def cleanup_old(self, days: int = 7):

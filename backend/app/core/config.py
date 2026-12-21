@@ -108,6 +108,9 @@ class Settings(BaseModel):
     public_signup_origins: List[str] = [
         o.strip() for o in os.getenv("PUBLIC_SIGNUP_ORIGINS", "").split(",") if o.strip()
     ]
+    # Sprint 2.1: link opcional de WhatsApp exibido em /atendimento. Vazio =
+    # não exibe botão (nunca inventa número); aceita somente https://.
+    public_contact_whatsapp_url: str = os.getenv("PUBLIC_CONTACT_WHATSAPP_URL", "").strip()
 
     # External Services
     whatsapp_service_url: str = os.getenv("WHATSAPP_SERVICE_URL", "http://localhost:3000")
@@ -469,6 +472,7 @@ class Settings(BaseModel):
             # F10.4: mesmo campo documentado acima — explícito aqui para o
             # valor seguir CORS_ORIGINS no from_env (e não só no default).
             public_signup_origins=[o.strip() for o in os.getenv("PUBLIC_SIGNUP_ORIGINS", "").split(",") if o.strip()],
+            public_contact_whatsapp_url=os.getenv("PUBLIC_CONTACT_WHATSAPP_URL", "").strip(),
             whatsapp_service_url=os.getenv("WHATSAPP_SERVICE_URL", "http://localhost:3000"),
             log_level=os.getenv("LOG_LEVEL", "INFO"),
             session_ttl_minutes=int(os.getenv("SESSION_TTL_MINUTES", "60")),
