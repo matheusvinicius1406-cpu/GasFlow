@@ -14,6 +14,9 @@ import type { Request, Response, NextFunction } from 'express';
 import { logger } from './log.js';
 
 const API_KEY = process.env.MARCOS_GAS_API_KEY;
+// Credencial dedicada de /metrics (mesma política do backend: precedência
+// sobre a chave compartilhada; vazia mantém compatibilidade).
+const METRICS_KEY = (process.env.METRICS_KEY ?? '').trim();
 const ALLOW_INSECURE_AUTH = process.env.ALLOW_INSECURE_AUTH === 'true'
   && process.env.ENVIRONMENT !== 'production';
 
@@ -81,4 +84,17 @@ export function hasValidApiKey(req: Request): boolean {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
   return safeEqual(authHeader.slice(7), API_KEY);
+}
+
+/**
+ * Credencial de /metrics: METRICS_KEY (dedicada, quando definida) com
+ * precedência; sem ela, mantém a chave compartilhada. Fail-closed.
+ */
+export function hasValidMetricsKey(req: Request): boolean {
+  const expected = METRICS_KEY || API_KEY;
+  if (!expected && ALLOW_INSECURE_AUTH) return true;
+  if (!expected) return false;
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
+  return safeEqual(authHeader.slice(7), expected);
 }

@@ -426,6 +426,64 @@ def require_service(scope: str):
     return dependency
 
 
+def require_service_or_permission(scope: str, permission: str):
+    """Aceita credencial de serviço COM `scope` (X-GasFlow-Key) OU usuário
+    autenticado com `permission` (Bearer).
+
+    Usado pelo agente de integrações: a credencial de serviço é a identidade
+    própria de menor privilégio; o caminho de usuário mantém compatibilidade.
+    Se `X-GasFlow-Key` vier no request, NUNCA há fallback para Bearer: chave
+    inválida, vazia ou sem escopo é recusada (401/403).
+    """
+    from app.domain.security.service_credential import KNOWN_SCOPES
+
+    if scope not in KNOWN_SCOPES:
+        raise ValueError(f"escopo de serviço desconhecido: {scope}")
+
+    log = logging.getLogger("gasflow.service.auth")
+
+    def dependency(
+        request: Request,
+        authorization: Optional[str] = Header(None),
+        x_gasflow_key: Optional[str] = Header(None),
+        db: "Session" = Depends(_get_request_db),
+    ) -> TenantContext:
+        if x_gasflow_key is not None:
+            presented = x_gasflow_key.strip()
+            if not presented:
+                raise HTTPException(status_code=401, detail="Service credential required")
+            from app.infrastructure.repositories.service_credential_repository import (
+                SQLAlchemyServiceCredentialRepository,
+            )
+
+            credential, reason = SQLAlchemyServiceCredentialRepository(db).resolve_credential(presented)
+            if credential is None:
+                log.warning("service.auth.rejected service=<desconhecida> scope=%s reason=%s", scope, reason)
+                raise HTTPException(status_code=401, detail="Service credential required")
+            if not credential.allows(scope):
+                log.warning(
+                    "service.auth.denied service=%s tenant=%s scope=%s reason=insufficient_scope",
+                    credential.name,
+                    credential.tenant_id,
+                    scope,
+                )
+                raise HTTPException(status_code=403, detail="Insufficient service scope")
+            log.info(
+                "service.auth.ok service=%s tenant=%s scope=%s",
+                credential.name,
+                credential.tenant_id,
+                scope,
+            )
+            return _service_credential_context(credential)
+
+        ctx = get_tenant_context(request, authorization)
+        if not ctx.has_permission(permission) and ctx.role != SystemRole.ADMIN:
+            raise HTTPException(status_code=403, detail=f"Permission '{permission}' required")
+        return ctx
+
+    return dependency
+
+
 def validate_account_scope(db: "Session", ctx: TenantContext, account_id: Optional[str]) -> None:
     """Recusa `account_id` de outra empresa (IDOR) para identidades de usuário.
 

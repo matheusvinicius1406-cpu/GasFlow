@@ -1,7 +1,7 @@
 import type { Express, Request, Response } from 'express';
 import { CONNECT_PAGE_HTML } from './connect-page.js';
 import { providerManager } from './provider/provider-manager.js';
-import { hasValidApiKey } from './auth.js';
+import { hasValidApiKey, hasValidMetricsKey } from './auth.js';
 import { renderMetrics, METRICS_CONTENT_TYPE } from './metrics.js';
 
 /**
@@ -51,7 +51,7 @@ export function registerInfrastructureRoutes(app: Express, startedAt: number): v
 
   // ── Prometheus metrics ─────────────────────────────────
   app.get('/metrics', (req: Request, res: Response) => {
-    if (!isMetricsPublic() && !hasValidApiKey(req)) {
+    if (!isMetricsPublic() && !hasValidMetricsKey(req)) {
       res.status(401).json({ error: 'Token de autenticação ausente. Use: Authorization: Bearer <API_KEY>' });
       return;
     }

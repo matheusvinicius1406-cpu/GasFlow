@@ -32,6 +32,9 @@ export const SECRET_FIELDS = [
   // o agente de impressão e o relay de localização não herdam `waApiKey`.
   "printServiceKey",
   "relayServiceKey",
+  // Credencial de serviço do AGENTE de integrações (escopo integration.agent):
+  // única identidade que recebe auth_config cifrado do backend para scraping.
+  "agentServiceKey",
   // Credencial de DISPOSITIVO (modo central): emitida pelo administrador do
   // Home Server, nunca gerada nesta máquina. Substitui as chaves locais
   // quando o Desktop é cliente do servidor central.

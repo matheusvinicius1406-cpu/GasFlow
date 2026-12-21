@@ -48,3 +48,11 @@ export interface SyncRunPayload {
   errors: AgentError[];
   trigger: "agent";
 }
+
+/** Lease de credenciais entregue pelo backend ao agente (curta duração). */
+export interface AgentCredentialsLease {
+  integrations: IntegrationConfig[];
+  issued_at: string;
+  expires_at: string;
+  lease_seconds: number;
+}

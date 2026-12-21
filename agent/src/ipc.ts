@@ -95,8 +95,9 @@ async function handleLine(
       case "configure": {
         const apiUrl = str(params.apiUrl).replace(/\/+$/, "") || "http://localhost:8000";
         const token = str(params.token);
-        if (!token) throw new Error("configure: token é obrigatório");
-        state.client = new GasFlowClient({ baseUrl: apiUrl, token });
+        const serviceKey = str(params.serviceKey);
+        if (!token && !serviceKey) throw new Error("configure: token ou serviceKey é obrigatório");
+        state.client = new GasFlowClient({ baseUrl: apiUrl, token, serviceKey });
         state.apiUrl = apiUrl;
         emit({ id, ok: true, data: { configured: true, apiUrl } });
         emit({ event: "log", level: "info", message: `agente configurado — API ${apiUrl}` });
@@ -119,10 +120,7 @@ async function handleLine(
             const targetId = str(params.integrationId);
             let targets: IntegrationConfig[];
             if (targetId) {
-              const all = await client.listIntegrations(true);
-              const found = all.find((i) => i.id === targetId);
-              if (!found) throw new Error(`integração "${targetId}" não encontrada`);
-              targets = [found];
+              targets = [await client.integrationForSync(targetId)];
             } else {
               targets = await client.dueIntegrations();
               emit({ event: "log", level: "info", message: `sincronizando ${targets.length} integração(ões) due…` });

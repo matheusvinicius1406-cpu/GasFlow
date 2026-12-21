@@ -101,6 +101,11 @@ services:
       # _PREVIOUS_KEYS aceita chaves antigas durante a rotação.
       - INTEGRATION_AUTH_CONFIG_KEY=${INTEGRATION_AUTH_CONFIG_KEY:-}
       - INTEGRATION_AUTH_CONFIG_PREVIOUS_KEYS=${INTEGRATION_AUTH_CONFIG_PREVIOUS_KEYS:-}
+      # Identidade de serviço própria do agente de integrações (escopo
+      # integration.agent). Sem a chave, o seed não cria a credencial; o agente
+      # autenticado para scraping exige essa identidade (X-GasFlow-Key).
+      - AGENT_SERVICE_KEY=${AGENT_SERVICE_KEY:-}
+      - INTEGRATION_AGENT_LEASE_SECONDS=${INTEGRATION_AGENT_LEASE_SECONDS:-60}
       # ── GasFlow AI multi-provedor (orçamento US$ 0,00) ──────────────
       # Repassadas do --env-file do Home Server. Vazio = provedor sem
       # credencial. Configurar chave NÃO habilita o provedor: *_ENABLED e
@@ -229,6 +234,7 @@ services:
       - ALLOW_INSECURE_AUTH=false
       # SEC-02: /metrics exige API key por padrão (fail-closed, igual backend)
       - METRICS_PUBLIC=${METRICS_PUBLIC:-false}
+      - METRICS_KEY=${METRICS_KEY:-}
       # Bridge de mensagens recebidas → backend (POST /whatsapp/incoming)
       - GASFLOW_BACKEND_URL=http://backend:8000
       - GASFLOW_SERVICE_KEY=${MARCOS_GAS_API_KEY:?Set MARCOS_GAS_API_KEY}
@@ -376,7 +382,7 @@ networks:
 # user do container, incl. nobody do prom/prometheus e do alertmanager).
 secrets:
   metrics_key:
-    environment: MARCOS_GAS_API_KEY
+    environment: METRICS_KEY
   alerts_secret:
     environment: ALERTS_WEBHOOK_SECRET
 

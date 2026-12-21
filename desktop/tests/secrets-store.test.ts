@@ -155,6 +155,7 @@ describe("secrets-store — migração do texto puro", () => {
     assert.deepEqual(
       [...SECRET_FIELDS].sort(),
       [
+        "agentServiceKey",
         "backendAdminPassword",
         "deviceServiceKey",
         "gasflowToken",

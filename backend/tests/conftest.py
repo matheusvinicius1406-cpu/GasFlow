@@ -46,6 +46,7 @@ if os.path.isdir(_SHM_DIR) and os.access(_SHM_DIR, os.W_OK):
 # Tests must not depend on ambient production state: drop the operational keys
 # and pin the values the suite needs. Production behaviour is untouched.
 _OPERATIONAL_ENV_KEYS = (
+    "AGENT_SERVICE_KEY",
     "ALERTS_WEBHOOK_SECRET",
     "BACKEND_WORKERS",
     "CLIENT_IP_TRUSTED_PROXIES",
@@ -57,6 +58,7 @@ _OPERATIONAL_ENV_KEYS = (
     "GASFLOW_LAN_IP",
     "GASFLOW_SERVICE_KEY",
     "GRAFANA_ADMIN_PASSWORD",
+    "INTEGRATION_AGENT_LEASE_SECONDS",
     "INTEGRATION_AUTH_CONFIG_KEY",
     "INTEGRATION_AUTH_CONFIG_PREVIOUS_KEYS",
     "LOG_LEVEL",

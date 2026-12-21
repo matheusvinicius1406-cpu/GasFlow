@@ -355,7 +355,7 @@ def test_secrets_are_environment_backed_and_project_scoped() -> None:
     homeserver = _homeserver()
     secrets = homeserver.get("secrets") or {}
     assert set(secrets) == {"metrics_key", "alerts_secret"}
-    assert secrets["metrics_key"].get("environment") == "MARCOS_GAS_API_KEY"
+    assert secrets["metrics_key"].get("environment") == "METRICS_KEY"
     assert secrets["alerts_secret"].get("environment") == "ALERTS_WEBHOOK_SECRET"
     assert [item.get("source") for item in homeserver["services"]["prometheus"].get("secrets") or []] == ["metrics_key"]
     assert [item.get("source") for item in homeserver["services"]["alertmanager"].get("secrets") or []] == [

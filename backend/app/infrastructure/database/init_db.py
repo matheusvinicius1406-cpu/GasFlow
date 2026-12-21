@@ -374,6 +374,7 @@ def _seed_service_credentials_if_needed() -> None:
 
     from app.domain.security.service_credential import (
         SCOPE_DRIVER_RELAY,
+        SCOPE_INTEGRATION_AGENT,
         SCOPE_PRINTER_AGENT,
         verify_service_key,
     )
@@ -386,6 +387,7 @@ def _seed_service_credentials_if_needed() -> None:
     wanted = (
         ("print", "PRINTER_SERVICE_KEY", (SCOPE_PRINTER_AGENT,)),
         ("relay", "RELAY_SERVICE_KEY", (SCOPE_DRIVER_RELAY,)),
+        ("agent", "AGENT_SERVICE_KEY", (SCOPE_INTEGRATION_AGENT,)),
     )
     configured = [(name, key, scopes) for name, env, scopes in wanted if (key := os.getenv(env, "").strip())]
     if not configured:

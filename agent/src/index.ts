@@ -27,6 +27,7 @@ interface CliArgs {
   intervalSec: number;
   apiUrl: string;
   token: string;
+  serviceKey: string;
 }
 
 function parseArgs(): CliArgs {
@@ -36,12 +37,14 @@ function parseArgs(): CliArgs {
     intervalSec: Number.parseInt(process.env.AGENT_POLL_INTERVAL_SEC ?? "60", 10),
     apiUrl: process.env.GASFLOW_API_URL ?? "http://localhost:8000",
     token: process.env.GASFLOW_SERVICE_TOKEN ?? "",
+    serviceKey: process.env.GASFLOW_AGENT_SERVICE_KEY ?? "",
   };
   return {
     once: env.once,
     intervalSec: Number.isFinite(env.intervalSec) && env.intervalSec > 5 ? env.intervalSec : 60,
     apiUrl: env.apiUrl,
     token: env.token,
+    serviceKey: env.serviceKey,
   };
 }
 
@@ -81,11 +84,15 @@ async function main(): Promise<void> {
   }
 
   const args = parseArgs();
-  if (!args.token) {
-    console.error("GASFLOW_SERVICE_TOKEN não configurado — abortando.");
+  if (!args.token && !args.serviceKey) {
+    console.error("GASFLOW_AGENT_SERVICE_KEY ou GASFLOW_SERVICE_TOKEN não configurado — abortando.");
     process.exit(2);
   }
-  const client = new GasFlowClient({ baseUrl: args.apiUrl, token: args.token });
+  const client = new GasFlowClient({
+    baseUrl: args.apiUrl,
+    token: args.token,
+    serviceKey: args.serviceKey,
+  });
   log(`agente iniciado — API ${args.apiUrl}, poll ${args.intervalSec}s`);
 
   if (args.once) {

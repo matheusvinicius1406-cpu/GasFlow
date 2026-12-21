@@ -28,6 +28,10 @@ export interface Settings {
   centralUrl: string;
   gasflowApiUrl: string;
   gasflowToken: string;
+  /** Credencial de serviço do agente de integrações (X-GasFlow-Key, escopo
+   * `integration.agent`). Emitida pelo administrador do Home Server; é a única
+   * identidade que recebe `auth_config` pela rota dedicada do agente. */
+  agentServiceKey?: string;
   ollamaBaseUrl: string;
   ollamaTextModel: string;
   ollamaVisionModel: string;
@@ -78,6 +82,7 @@ const DEFAULTS: Settings = {
     centralUrl: "",
     gasflowApiUrl: "http://localhost:8000",
     gasflowToken: "",
+    agentServiceKey: "",
     ollamaBaseUrl: "http://localhost:11434",
     ollamaTextModel: "llama3.2",
     ollamaVisionModel: "llama3.2-vision",
@@ -218,7 +223,7 @@ export function loadSettings(): Settings {
 
     // Segredos vêm do cofre cifrado, quando disponível.
     const stored = readSecrets(userData, secretCrypto, secretIo);
-    for (const field of ["gasflowToken", "waApiKey", "relayToken", "backendAdminPassword", "printServiceKey", "relayServiceKey", "deviceServiceKey"] as const) {
+    for (const field of ["gasflowToken", "waApiKey", "relayToken", "backendAdminPassword", "printServiceKey", "relayServiceKey", "deviceServiceKey", "agentServiceKey"] as const) {
         const value = stored[field];
         if (value) (loaded as unknown as Record<string, unknown>)[field] = value;
     }
@@ -274,6 +279,7 @@ export function persistSecrets(settings: Settings): boolean {
         app.getPath("userData"),
         {
             gasflowToken: settings.gasflowToken,
+            agentServiceKey: settings.agentServiceKey || "",
             backendAdminPassword: settings.backendAdminPassword,
             waApiKey: settings.waApiKey,
             relayToken: settings.relayToken || "",
@@ -300,7 +306,7 @@ export function saveSettings(settings: Settings): void {
     const persisted = persistSecrets(settings);
     const serializable = { ...(settings as unknown as Record<string, unknown>) };
     if (persisted) {
-        for (const field of ["gasflowToken", "backendAdminPassword", "waApiKey", "relayToken", "printServiceKey", "relayServiceKey", "deviceServiceKey"]) {
+        for (const field of ["gasflowToken", "agentServiceKey", "backendAdminPassword", "waApiKey", "relayToken", "printServiceKey", "relayServiceKey", "deviceServiceKey"]) {
             delete serializable[field];
         }
     }

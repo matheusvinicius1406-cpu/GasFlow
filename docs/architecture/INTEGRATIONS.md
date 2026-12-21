@@ -51,12 +51,19 @@ sociais ou anúncios existe hoje — isso é território do módulo Marketing.
   Falta da chave ou adulteração falha fechado. Migration:
   `c4f9a2b7d1e6` (backfill/downgrade; downgrade exige a chave).
 - **O que o agente recebe**: `GET /integrations` não expõe `auth_config`
-  (somente `has_credentials` e `credentials_encrypted`). O teste de conexão e
-  o uso server-side decifram a credencial no backend. O runner do agente
-  (`agent/src/runner.ts`) ainda espera `auth_config` na listagem para scraping
-  autenticado; isso é uma **lacuna conhecida** registrada na auditoria — não
-  foi aberta uma rota de entrega de segredo nesta rodada para não ampliar a
-  superfície de exposição.
+  (somente `has_credentials` e `credentials_encrypted`). O agente tem
+  identidade própria de serviço (`AGENT_SERVICE_KEY`, escopo
+  `integration.agent`, header `X-GasFlow-Key`) e usa a rota dedicada
+  `GET /integrations/agent/credentials`: devolve as integrações ativas do
+  tenant do serviço com `auth_config` decifrado em memória, lease curto
+  (`INTEGRATION_AGENT_LEASE_SECONDS`, default 60 s) e `Cache-Control: no-store`.
+  Somente a credencial de serviço com esse escopo é aceita — JWT de usuário
+  não recebe o segredo. O agente guarda o lease apenas em memória e renova ao
+  expirar. `POST /integrations/{id}/sync-run` e o `test-connection` aceitam a
+  mesma credencial de serviço (ou usuário com `integration.write`). Falha de
+  cifra/chave responde 503 (fail-closed). O runner do agente
+  (`agent/src/runner.ts`) usa o lease quando `GASFLOW_AGENT_SERVICE_KEY` está
+  configurada.
 
 ## Critérios para adicionar integração
 

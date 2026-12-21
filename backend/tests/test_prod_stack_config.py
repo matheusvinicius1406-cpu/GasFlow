@@ -327,7 +327,7 @@ def test_compose_wires_metrics_secret() -> None:
     compose = _read(COMPOSE)
     secrets = compose[compose.index("\nsecrets:") :]
     assert "metrics_key:" in secrets
-    assert "environment: MARCOS_GAS_API_KEY" in secrets
+    assert "environment: METRICS_KEY" in secrets
     prometheus = _service_block(compose, "prometheus")
     assert "- metrics_key" in prometheus, "prometheus precisa montar o secret de métricas"
     assert "METRICS_PUBLIC=${METRICS_PUBLIC:-false}" in compose, "default fail-closed no compose"

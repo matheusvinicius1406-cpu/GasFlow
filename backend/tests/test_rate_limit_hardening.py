@@ -278,3 +278,43 @@ class TestEnvFlag:
         monkeypatch.setenv("DOCS_ENABLED", "0")
         monkeypatch.setenv("ENVIRONMENT", "development")
         assert _default() is False  # dev, mas DOCS_ENABLED=0 fecha
+
+
+class TestCoberturaDeFamiliasReais:
+    """Famílias reais que antes caíam no default `read` (120/min)."""
+
+    def test_familias_operacionais_e_admin_tem_politica_adequada(self):
+        casos = {
+            "/admin/users": "admin",
+            "/admin/server/overview": "admin",
+            "/settings": "admin",
+            "/settings/branding": "admin",
+            "/ops/backup": "admin",
+            "/ops/backup/status": "admin",
+            "/ops/guardian/status": "admin",
+            "/ops/whatsapp/retention": "admin",
+            "/printer/agent/next": "mutation",
+            "/printer/agent/status": "mutation",
+            "/internal/driver/location/relay": "mutation",
+            "/crm/contacts": "mutation",
+            "/purchase-notes": "mutation",
+            "/segments": "mutation",
+            "/reorder/suggestions": "mutation",
+            "/communication/templates": "mutation",
+            "/automation/rules": "mutation",
+            "/lgpd/leads/1/export": "mutation",
+            "/leads": "mutation",
+            "/dashboard/summary": "read",
+            "/mobile/version": "read",
+            "/metrics": "read",
+        }
+        for path, esperado in casos.items():
+            nome, _grupo, limite, janela = _resolve_policy(path)
+            assert nome == esperado, f"{path}: {nome} != {esperado}"
+            assert limite > 0 and janela > 0
+
+    def test_prefixos_api_normalizam_familias_operacionais(self):
+        for prefixo in ("", "/api", "/api/v1"):
+            assert _resolve_policy(f"{prefixo}/admin/users")[0] == "admin"
+            assert _resolve_policy(f"{prefixo}/ops/backup")[0] == "admin"
+            assert _resolve_policy(f"{prefixo}/printer/agent/next")[0] == "mutation"

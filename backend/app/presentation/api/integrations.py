@@ -15,10 +15,12 @@ configuradas.
 
 import hmac
 import logging
+import os
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -28,13 +30,20 @@ from app.application.integrations.import_service import (
 )
 from app.core.credential_cipher import (
     CredentialCipherError,
+    decrypt_auth_config,
     encrypt_auth_config,
     is_encrypted_auth_config,
 )
+from app.domain.security.service_credential import SCOPE_INTEGRATION_AGENT
 from app.infrastructure.database.dependencies import get_db
 from app.infrastructure.repositories.integration_model import IntegrationModel
 from app.domain.security.models import TenantContext
-from app.presentation.dependencies import get_tenant_context, require_permission
+from app.presentation.dependencies import (
+    get_tenant_context,
+    require_permission,
+    require_service,
+    require_service_or_permission,
+)
 
 logger = logging.getLogger("gasflow")
 
@@ -140,9 +149,12 @@ def _seal_credentials(config: Optional[Dict[str, str]]) -> Optional[str]:
 @router.get("")
 def list_integrations(
     include_inactive: bool = Query(default=True),
-    svc: IntegrationImportService = Depends(_svc),
-    _ctx: TenantContext = Depends(require_permission("integration.read")),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(
+        require_service_or_permission(SCOPE_INTEGRATION_AGENT, "integration.read")
+    ),
 ):
+    svc = IntegrationImportService(db=db, tenant_id=ctx.tenant_id)
     rows = svc.list_integrations(include_inactive=include_inactive)
     return {"integrations": [_to_dict(r) for r in rows], "total": len(rows)}
 
@@ -176,12 +188,90 @@ def create_integration(
     return {**_to_dict(model), "import_token": token}
 
 
+def _agent_lease_seconds() -> int:
+    """Validade curta do lease de credenciais entregue ao agente (5–300 s)."""
+    try:
+        value = int(os.getenv("INTEGRATION_AGENT_LEASE_SECONDS", "60"))
+    except ValueError:
+        value = 60
+    return max(5, min(value, 300))
+
+
+def _credential_for_agent(model: IntegrationModel) -> Optional[Dict[str, str]]:
+    """Decifra a credencial para entrega ao agente; falha fechado (503)."""
+    if not model.auth_config:
+        return None
+    try:
+        return decrypt_auth_config(model.auth_config)
+    except CredentialCipherError as exc:
+        logger.error(
+            "integration agent credential unavailable",
+            extra={"integration_id": model.id, "reason": str(exc)},
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Credenciais da integração indisponíveis.",
+        ) from exc
+
+
+@router.get("/agent/credentials")
+def agent_credentials(
+    response: Response,
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(require_service(SCOPE_INTEGRATION_AGENT)),
+):
+    """Entrega autenticada ao AGENTE das integrações ativas do seu tenant.
+
+    Somente identidade de serviço com escopo `integration.agent` (X-GasFlow-Key)
+    — nunca JWT de usuário, nem listagem administrativa. Credenciais decifradas
+    só em memória, com lease curto e `Cache-Control: no-store`; nada é logado.
+    """
+    svc = IntegrationImportService(db=db, tenant_id=ctx.tenant_id)
+    rows = svc.list_integrations(include_inactive=False)
+    now = datetime.now(timezone.utc)
+    lease = _agent_lease_seconds()
+    integrations = [
+        {
+            "id": model.id,
+            "name": model.name,
+            "base_url": model.base_url,
+            "orders_path": model.orders_path,
+            "auth_type": model.auth_type,
+            "auth_config": _credential_for_agent(model),
+            "field_mapping": model.field_mapping,
+            "selectors": model.selectors,
+            "sync_interval_minutes": model.sync_interval_minutes,
+            "last_sync_at": model.last_sync_at.isoformat() if model.last_sync_at else None,
+        }
+        for model in rows
+    ]
+    logger.info(
+        "integration agent credentials issued",
+        extra={
+            "tenant_id": ctx.tenant_id,
+            "service": ctx.service_name,
+            "count": len(integrations),
+        },
+    )
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    return {
+        "integrations": integrations,
+        "issued_at": now.isoformat(),
+        "expires_at": (now + timedelta(seconds=lease)).isoformat(),
+        "lease_seconds": lease,
+    }
+
+
 @router.get("/{integration_id}")
 def get_integration(
     integration_id: str,
-    svc: IntegrationImportService = Depends(_svc),
-    _ctx: TenantContext = Depends(require_permission("integration.read")),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(
+        require_service_or_permission(SCOPE_INTEGRATION_AGENT, "integration.read")
+    ),
 ):
+    svc = IntegrationImportService(db=db, tenant_id=ctx.tenant_id)
     return _to_dict(_or_404(svc, integration_id))
 
 
@@ -241,10 +331,13 @@ def rotate_token(
 @router.post("/{integration_id}/test-connection")
 async def test_connection(
     integration_id: str,
-    svc: IntegrationImportService = Depends(_svc),
-    _ctx: TenantContext = Depends(require_permission("integration.write")),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(
+        require_service_or_permission(SCOPE_INTEGRATION_AGENT, "integration.write")
+    ),
 ):
     """Dry-run: acessa o site e devolve cabeçalhos candidatos a tabela de pedidos."""
+    svc = IntegrationImportService(db=db, tenant_id=ctx.tenant_id)
     model = _or_404(svc, integration_id)
     try:
         return await svc.test_connection(model)
@@ -299,16 +392,17 @@ def sync_all(
 def sync_run(
     integration_id: str,
     body: SyncRunRequest,
-    svc: IntegrationImportService = Depends(_svc),
-    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(
+        require_service_or_permission(SCOPE_INTEGRATION_AGENT, "integration.write")
+    ),
 ):
     """Agente entrega o lote extraído: pedidos + erros do scraping.
 
-    Permissão: usuário autenticado com integration.write (o agente autentica
-    com credenciais de usuário de serviço ou envia via /import com token).
+    Aceita a credencial de serviço do agente (escopo integration.agent) ou
+    usuário autenticado com integration.write.
     """
-    if not ctx.has_permission("integration.write"):
-        raise HTTPException(status_code=403, detail="Permissão necessária: integration.write")
+    svc = IntegrationImportService(db=db, tenant_id=ctx.tenant_id)
     model = _or_404(svc, integration_id)
     try:
         log = svc.process_sync_run(

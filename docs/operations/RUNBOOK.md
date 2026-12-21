@@ -343,8 +343,10 @@ compose.
 
 Pré-requisitos (sem executar sem autorização):
 
-1. Gerar `INTEGRATION_AUTH_CONFIG_KEY` (base64 de 32 bytes) e guardar apenas no
-   ambiente/secrets do host — nunca no Git nem no banco:
+1. Gerar `INTEGRATION_AUTH_CONFIG_KEY` (base64 de 32 bytes), `METRICS_KEY`
+   (segredo dedicado, independente do WhatsApp) e `AGENT_SERVICE_KEY`
+   (base64url de 32 bytes, credencial de serviço de escopo `integration.agent`)
+   e guardar apenas no ambiente/secrets do host — nunca no Git nem no banco:
    `python -c "import base64,secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())"`.
 2. Fazer backup lógico verificado pelo gate (`pg_deploy_gate.py`) e confirmar
    que o dump tem `PGDMP` e hash registrado.
@@ -355,7 +357,10 @@ Pré-requisitos (sem executar sem autorização):
 6. Subir somente a imagem nova; aguardar `healthy` dos 6 containers.
 7. Validar: login admin (quando memberships corrigidas), listagem de
    integrações sem token/credencial, `POST /integrations/import` com token
-   antigo continua aceito (backfill), `test-connection` com credencial cifrada.
+   antigo continua aceito (backfill), `test-connection` com credencial cifrada,
+   `GET /integrations/agent/credentials` com `X-GasFlow-Key` do agente
+   (401 sem credencial / 403 com escopo errado / 200 com lease) e `/metrics`
+   com `METRICS_KEY` (401 anônimo, 200 com a chave).
 
 Rollback: restaurar o backup validado e subir a imagem anterior **juntos**
 (nunca código novo sobre schema antigo nem código antigo sobre schema novo).

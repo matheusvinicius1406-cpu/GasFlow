@@ -50,7 +50,13 @@ KEY_PREFIX_LEN = 12
 #: "qualquer coisa" — é o que impede um `register(..., scopes=["*"])`.
 SCOPE_PRINTER_AGENT = "printer.agent"
 SCOPE_DRIVER_RELAY = "driver.relay"
-KNOWN_SCOPES: FrozenSet[str] = frozenset({SCOPE_PRINTER_AGENT, SCOPE_DRIVER_RELAY})
+#: Agente de integrações (scraping autenticado de sites de revendas). Escopo
+#: mínimo que só alcança a entrega de credenciais das integrações do próprio
+#: tenant e o envio do lote extraído (`sync-run`), nunca CRUD de integrações.
+SCOPE_INTEGRATION_AGENT = "integration.agent"
+KNOWN_SCOPES: FrozenSet[str] = frozenset(
+    {SCOPE_PRINTER_AGENT, SCOPE_DRIVER_RELAY, SCOPE_INTEGRATION_AGENT}
+)
 
 #: Prefixo das credenciais de DISPOSITIVO (modo central). O nome é derivado do
 #: `device_id` informado pelo administrador, então dois tenants não podem
