@@ -9,7 +9,7 @@ test.describe('E2E-02/03: Pedidos', () => {
     const product = await seedProduct(request, token)
 
     // ── Novo pedido (sessão já autenticada via storageState) ──
-    await page.goto('/orders/new')
+    await page.goto('/app/orders/new')
     await expect(page).toHaveURL(/\/orders\/new/)
 
     // Cliente (select 1) e produto (select 2) — valores reais do seed

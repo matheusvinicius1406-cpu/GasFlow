@@ -12,17 +12,17 @@ const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'gasflow-dev'
 const OUT = join(__dirname, '..', 'docs', 'screenshots')
 
 const ROUTES: [string, string][] = [
-  ['dashboard', '/'],
-  ['orders', '/orders'],
-  ['customers', '/customers'],
-  ['products', '/products'],
-  ['deliveries', '/deliveries'],
-  ['finance', '/finance'],
-  ['inventory', '/inventory'],
-  ['whatsapp', '/whatsapp'],
-  ['contacts', '/whatsapp/contacts'],
-  ['campaigns', '/whatsapp/campaigns'],
-  ['settings', '/settings'],
+  ['dashboard', '/app'],
+  ['orders', '/app/orders'],
+  ['customers', '/app/customers'],
+  ['products', '/app/products'],
+  ['deliveries', '/app/deliveries'],
+  ['finance', '/app/finance'],
+  ['inventory', '/app/inventory'],
+  ['whatsapp', '/app/whatsapp'],
+  ['contacts', '/app/whatsapp/contacts'],
+  ['campaigns', '/app/whatsapp/campaigns'],
+  ['settings', '/app/settings'],
 ]
 
 async function main() {

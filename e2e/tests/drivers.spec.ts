@@ -6,7 +6,7 @@ test.describe('E2E-06: Motoristas', () => {
     const nome = uid('Motorista E2E')
 
     // Sessão já autenticada (storageState) — navega para motoristas → novo
-    await page.goto('/drivers')
+    await page.goto('/app/drivers')
     await page.getByRole('link', { name: 'Novo Motorista' }).first().click()
     await expect(page).toHaveURL(/\/drivers\/new/)
 

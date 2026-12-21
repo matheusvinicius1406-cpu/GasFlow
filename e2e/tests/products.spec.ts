@@ -6,7 +6,7 @@ test.describe('E2E-04: Produtos', () => {
     const nome = uid('Gás P13 E2E')
 
     // Sessão já autenticada (storageState) — navega para produtos → novo
-    await page.goto('/products')
+    await page.goto('/app/products')
     await page.getByRole('link', { name: 'Novo Produto' }).first().click()
     await expect(page).toHaveURL(/\/products\/new/)
 

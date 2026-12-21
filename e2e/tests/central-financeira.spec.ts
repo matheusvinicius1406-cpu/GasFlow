@@ -28,12 +28,12 @@ test.describe('E2E-12: Central Financeira — login e menu final', () => {
   test.use({ storageState: { cookies: [], origins: [] } })
 
   test('login pela UI e menu com uma única entrada "Financeiro"', async ({ page }) => {
-    await page.goto('/login')
+    await page.goto('/app/login')
     await page.getByLabel('Usuário').fill(ADMIN_USER)
     await page.getByLabel('Senha').fill(ADMIN_PASSWORD)
     await page.getByRole('button', { name: 'Entrar' }).click()
 
-    await expect(page).toHaveURL(/\/$/)
+    await expect(page).toHaveURL(/\/app$/)
 
     // Menu final (P11): item único "Financeiro"; o grupo velho e os links de
     // relatórios/mapa de calor não existem mais.
@@ -46,7 +46,7 @@ test.describe('E2E-12: Central Financeira — login e menu final', () => {
 
     // O menu leva à rota final, com guard finance.read.
     await nav.getByRole('link', { name: 'Financeiro', exact: true }).click()
-    await expect(page).toHaveURL(/\/finance$/)
+    await expect(page).toHaveURL(/\/app\/finance$/)
     await expect(page.getByRole('heading', { level: 1, name: 'Central Financeira' })).toBeVisible()
   })
 })
@@ -68,7 +68,7 @@ test.describe('E2E-12: Central Financeira — presets, seções e escritas', () 
         'rode com stack limpa: docker compose -f docker-compose.e2e.yml down -v && up -d',
     )
 
-    await page.goto('/finance')
+    await page.goto('/app/finance')
     await expect(page.getByRole('heading', { level: 2, name: 'Visão Geral' })).toBeVisible()
     await expect(
       page.getByRole('heading', { level: 3, name: 'Sem movimentações neste período' })
@@ -78,7 +78,7 @@ test.describe('E2E-12: Central Financeira — presets, seções e escritas', () 
   })
 
   test('presets de período, inclusive 180 dias', async ({ page }) => {
-    await page.goto('/finance')
+    await page.goto('/app/finance')
     await expect(page.getByRole('heading', { level: 1, name: 'Central Financeira' })).toBeVisible()
 
     const periodo = page.getByRole('group', { name: 'Período da Central Financeira' })
@@ -93,7 +93,7 @@ test.describe('E2E-12: Central Financeira — presets, seções e escritas', () 
   })
 
   test('cada seção abre com o seu título e atualiza o deep-link ?secao=', async ({ page }) => {
-    await page.goto('/finance')
+    await page.goto('/app/finance')
 
     const botoes = secoes(page).getByRole('button')
     // `goto` resolve antes da primeira renderização do React: espera o grupo
@@ -114,7 +114,7 @@ test.describe('E2E-12: Central Financeira — presets, seções e escritas', () 
     }
 
     // Deep-link direto também abre a seção certa.
-    await page.goto('/finance?secao=conciliacao')
+    await page.goto('/app/finance?secao=conciliacao')
     await expect(page.getByRole('heading', { level: 2, name: 'Conciliação', exact: true })).toBeVisible()
   })
 
@@ -124,7 +124,7 @@ test.describe('E2E-12: Central Financeira — presets, seções e escritas', () 
     const token = await adminToken()
     await seedExpense(request, token)
 
-    await page.goto('/finance')
+    await page.goto('/app/finance')
 
     const tabela = page.getByTestId('vg-tabela')
     await expect(tabela).toBeVisible()
@@ -159,7 +159,7 @@ test.describe('E2E-12: Central Financeira — presets, seções e escritas', () 
     const token = await adminToken()
     const { orderCodigo } = await seedReceivable(request, token)
 
-    await page.goto('/finance')
+    await page.goto('/app/finance')
     const tabela = page.getByTestId('vg-tabela')
     await expect(tabela).toBeVisible()
 
@@ -198,18 +198,18 @@ test.describe('E2E-12: Central Financeira — presets, seções e escritas', () 
 test.describe('E2E-12: Central Financeira — redirects, impressão e modo TV', () => {
   test('redirects de /reports e /reports/heatmap não dão 404', async ({ page }) => {
     await page.goto('/reports')
-    await expect(page).toHaveURL(/\/finance$/)
+    await expect(page).toHaveURL(/\/app\/finance$/)
     await expect(page.getByRole('heading', { level: 1, name: 'Central Financeira' })).toBeVisible()
 
     await page.goto('/reports/heatmap')
-    await expect(page).toHaveURL(/\/finance\?secao=mapa-de-calor/)
+    await expect(page).toHaveURL(/\/app\/finance\?secao=mapa-de-calor/)
     await expect(
       page.getByRole('heading', { level: 2, name: 'Mapa de Calor', exact: true })
     ).toBeVisible()
   })
 
   test('botão Imprimir usa o fallback do navegador', async ({ page }) => {
-    await page.goto('/finance')
+    await page.goto('/app/finance')
 
     // Sem a ponte do Electron, `exportCurrentViewPdf()` cai em `window.print()`.
     await page.evaluate(() => {
@@ -231,7 +231,7 @@ test.describe('E2E-12: Central Financeira — redirects, impressão e modo TV', 
   })
 
   test('modo TV entra e sai com ESC', async ({ page }) => {
-    await page.goto('/finance')
+    await page.goto('/app/finance')
 
     const botao = page.getByRole('button', { name: 'Modo TV' })
     await expect(botao).toHaveAttribute('aria-pressed', 'false')

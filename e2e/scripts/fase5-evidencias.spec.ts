@@ -58,7 +58,7 @@ test('evidências da Fase 5: seções, impressão e modo TV', async ({ page, req
   expect(pagamento.status()).toBe(200)
 
   // --- 01/02: Visão Geral nos dois presets ---
-  await page.goto('/finance')
+  await page.goto('/app/finance')
   await expect(page.getByRole('heading', { level: 1, name: 'Central Financeira' })).toBeVisible()
   await expect(page.getByRole('heading', { level: 2, name: 'Visão Geral' })).toBeVisible()
   await expect(page.getByTestId('vg-tabela')).toBeVisible()
@@ -76,7 +76,7 @@ test('evidências da Fase 5: seções, impressão e modo TV', async ({ page, req
   await abrirSecao(page, 'Conciliação', '05-secao-conciliacao.png')
 
   // --- 06: aba Recebíveis (título em aberto = fix da Fase 8) ---
-  await page.goto('/finance')
+  await page.goto('/app/finance')
   await expect(page.getByTestId('vg-tabela')).toBeVisible()
   await page
     .getByRole('group', { name: 'Tipo de movimentação' })
@@ -87,7 +87,7 @@ test('evidências da Fase 5: seções, impressão e modo TV', async ({ page, req
   await shot(page, '06-recebiveis-aba.png')
 
   // --- 07: layout de impressão (sidebar/header ocultos, .print-only visível) ---
-  await page.goto('/finance')
+  await page.goto('/app/finance')
   await expect(page.getByTestId('vg-tabela')).toBeVisible()
   await page.emulateMedia({ media: 'print' })
   await page.waitForTimeout(500)

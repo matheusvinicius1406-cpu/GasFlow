@@ -60,7 +60,7 @@ test.describe('Central de Despacho (Fleet) — navegador real', () => {
     const customerName = uid('Cliente Despacho')
     const delivery = await seedDelivery(request, token, customerName)
 
-    await page.goto('/dispatch')
+    await page.goto('/app/dispatch')
     await expect(page.getByRole('heading', { name: 'Central de Despacho' })).toBeVisible()
 
     // As 4 abas existem e são navegáveis por teclado.
@@ -173,7 +173,7 @@ test.describe('Central de Despacho (Fleet) — navegador real', () => {
     const pageErrors: string[] = []
     page.on('pageerror', (err) => pageErrors.push(String(err)))
     try {
-      await page.goto('/dispatch')
+      await page.goto('/app/dispatch')
       await expect(page.getByRole('heading', { name: 'Central de Despacho' })).toBeVisible()
       // Escopo do entregador: enxerga a própria entrega em rota.
       await expect(page.getByText(customerName).first()).toBeVisible()

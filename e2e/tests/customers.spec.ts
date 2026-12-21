@@ -6,7 +6,7 @@ test.describe('E2E-05: Clientes', () => {
     const nome = uid('Cliente E2E')
 
     // Sessão já autenticada (storageState) — navega para clientes → novo
-    await page.goto('/customers')
+    await page.goto('/app/customers')
     await page.getByRole('link', { name: 'Novo Cliente' }).first().click()
     await expect(page).toHaveURL(/\/customers\/new/)
 
