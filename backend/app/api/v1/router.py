@@ -81,8 +81,14 @@ api_v1_router.include_router(settings_router, tags=["Settings"])
 api_v1_router.include_router(admin_router, tags=["Admin"])
 api_v1_router.include_router(coupons_router, tags=["Coupons"])
 from app.presentation.api.public_signup import router as public_signup_router  # F10.1: público (sem auth)
+from app.presentation.api.public_catalog import router as public_catalog_router
+from app.presentation.api.public_orders import router as public_orders_router
+from app.presentation.api.public_contact import router as public_contact_router
 
 api_v1_router.include_router(public_signup_router, tags=["Public Signup"])
+api_v1_router.include_router(public_catalog_router, tags=["Public Catalog"])
+api_v1_router.include_router(public_orders_router, tags=["Public Orders"])
+api_v1_router.include_router(public_contact_router, tags=["Public Contact"])
 api_v1_router.include_router(leads_router, tags=["Leads"])
 api_v1_router.include_router(integrations_router, tags=["Integrations"])
 api_v1_router.include_router(contacts_crm_router, tags=["Contacts CRM"])

@@ -37,6 +37,12 @@ result = {
     "ops_backup_retention_policy": client.get("/api/ops/backup/retention-policy").status_code,
     "whatsapp_retention_preview": client.get("/api/ops/whatsapp/retention/preview").status_code,
     "driver_mobile_login": client.post("/api/auth/mobile/login", json={}).status_code,
+    "public_catalog": client.get("/api/public/catalog/products").status_code,
+    "public_contact_info": client.get("/api/public/contact/info").status_code,
+    "public_orders_track_invalid": client.post(
+        "/api/public/orders/track",
+        json={"orderCodigo": "000000", "telefone": "11999999999"},
+    ).status_code,
 }
 print("CONTRACT_JSON:" + json.dumps(result))
 """
@@ -82,6 +88,12 @@ def test_embedded_api_mirror_has_module_routes_missing_before(tmp_path: Path) ->
         "/api/ops/backup/retention-policy",  # BackupPage.tsx
         "/api/ops/whatsapp/retention/preview",  # BackupPage.tsx
         "/api/auth/mobile/login",
+        "/api/public/catalog/products",
+        "/api/public/orders",
+        "/api/public/orders/track",
+        "/api/public/orders/track-by-token",
+        "/api/public/contact/info",
+        "/api/public/contact",
     }
     missing = sorted(expected - paths)
     assert not missing, f"rotas ausentes no espelho /api: {missing}"
@@ -100,3 +112,8 @@ def test_embedded_api_mirror_routes_answer_instead_of_404(tmp_path: Path) -> Non
 
     # Login mobile valida corpo (422), não some do espelho.
     assert result["driver_mobile_login"] == 422, result["driver_mobile_login"]
+
+    # APIs públicas novas (Sprint 2.1) respondem no espelho sem auth.
+    assert result["public_catalog"] == 200, result["public_catalog"]
+    assert result["public_contact_info"] == 200, result["public_contact_info"]
+    assert result["public_orders_track_invalid"] in (404, 429), result["public_orders_track_invalid"]

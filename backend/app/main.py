@@ -50,6 +50,9 @@ from app.presentation.api.backup_ops import (
 from app.presentation.api.coupons import router as coupons_router
 from app.presentation.api.public_signup import router as public_signup_router
 from app.presentation.api.public_tracking import router as public_tracking_router
+from app.presentation.api.public_catalog import router as public_catalog_router
+from app.presentation.api.public_orders import router as public_orders_router
+from app.presentation.api.public_contact import router as public_contact_router
 from app.presentation.api.leads import router as leads_router
 from app.presentation.api.lgpd import router as lgpd_router
 from app.presentation.api.integrations import router as integrations_router
@@ -401,6 +404,9 @@ _root_api_routers = [
     coupons_router,
     public_signup_router,
     public_tracking_router,
+    public_catalog_router,
+    public_orders_router,
+    public_contact_router,
     leads_router,
     lgpd_router,
     integrations_router,
