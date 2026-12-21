@@ -15,7 +15,7 @@
 | Serviço WhatsApp | `X-GasFlow-Key` / credencial de serviço | Sincronização CRM/mensagens | Sem fallback para JWT |
 | Agente | Token de serviço (`printer.agent`) | Impressão | Escopo mínimo |
 | Relay | Token de serviço (`driver.relay`) | Telemetria de localização | Escopo mínimo |
-| Público | Nenhuma | `/leads`, `/demo-request`, `/public/referral/*`, `/public/tracking/*`, health/discovery | Rate limit, honeypot, token opaco, sem PII no rastreio |
+| Público | Nenhuma | `/leads`, `/demo-request`, `/public/referral/*`, `/public/tracking/*`, `/public/catalog/products`, `/public/orders`, `/public/orders/track*`, `/public/contact*`, health/discovery | Rate limit, honeypot, token opaco, idempotência, consentimento LGPD, sem PII no rastreio |
 
 ## 2. Controles por objeto (pontos verificados)
 
@@ -30,6 +30,10 @@
 | QR pairing expira/revoga | challenge status/expiração | `test_qr_challenge.py`, `test_qr_challenge_api.py` |
 | Serviço não acessa com JWT de usuário | header de serviço obrigatório | `test_service_credentials.py`, `test_sync_batch_auth.py` |
 | Público não lista dados | endpoints só criam/consultam o próprio convite | `test_public_signup.py` |
+| Pedido público usa regras do backend | `CreateOrderUseCase`, tenant `default`, `source=WEB`; cliente resolvido por telefone normalizado (não aceita `client_codigo`) | `test_public_orders.py`, `test_public_catalog.py` |
+| Pedido público é idempotente e anti-spam | `Idempotency-Key` + fingerprint do payload (409 em divergência), honeypot, rate limit telefone/IP, consentimento LGPD obrigatório | `test_public_orders.py` |
+| Acompanhamento público não vaza PII | resposta mínima (status/totais/datas); token HMAC com escopo `public_order_tracking` e segredo dedicado; consulta por código + telefone | `test_public_orders.py::TestPublicOrderTracking` |
+| Contato público registra ciência LGPD sem PII | lead em `site_leads` + auditoria `LGPD_PRIVACY_NOTICE_ACK` versionada | `test_public_contact.py` |
 
 ## 3. Contas e segredos
 
@@ -39,7 +43,9 @@
 | JWT de operador/mobile | `OPERATOR_JWT_SECRET`/`MOBILE_JWT_SECRET` ou arquivo | Manual/arquivo no host |
 | Chave do WhatsApp (`X-GasFlow-Key`) | env/secret | Rotacionável |
 | Credenciais de serviço (`print`, `relay`) | hash no banco, chave no env | `POST /admin/service-credentials/{name}/rotate` |
-| Chave de rastreio público | `PUBLIC_TRACKING_SECRET`/arquivo | Trocar invalida links |
+| Chave de rastreio público (entregador) | `PUBLIC_TRACKING_SECRET`/arquivo | Trocar invalida links |
+| Segredo de acompanhamento público de pedido | `PUBLIC_ORDER_TRACKING_SECRET`/arquivo | Dedicado; trocar invalida tokens de acompanhamento |
+| Link público de WhatsApp | `PUBLIC_CONTACT_WHATSAPP_URL` (env; só `https://`) | Vazio = botão não é exibido |
 | Chaves de IA/PSP | env | Rotação manual |
 | Sessão Baileys (`creds.json`) | `BAILEYS_AUTH_DIR` | Desconectar/revogar no WhatsApp |
 

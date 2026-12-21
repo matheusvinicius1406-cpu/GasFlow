@@ -32,28 +32,39 @@ frontend/src/
 finance, inventory, orders, products, promotions, public-signup, purchase,
 segments, settings, tracking, whatsapp`.
 
-## Rotas principais (`App.tsx`)
+## Rotas principais (`App.tsx` — reorganizadas na Sprint 2.2)
 
 | Rota | Tela |
 |---|---|
-| `/login`, `/cadastro` | autenticação e convite |
-| `/` | dashboard |
-| `/orders`, `/orders/new`, `/orders/:codigo` | pedidos |
-| `/customers`, `/customers/new`, `/customers/:codigo[/edit]` | clientes |
-| `/products[/new|/:codigo[/edit]]` | produtos |
-| `/whatsapp`, `/whatsapp/contacts[/organizer|/renomeador]` | WhatsApp e CRM |
-| `/whatsapp/lists`, `/whatsapp/customers` | listas e base de envio |
-| `/whatsapp/campaigns[/new|/:id]`, `/whatsapp/automations` | campanhas e automações |
-| `/deliveries`, `/drivers[/new|/:codigo/edit]` | entregas e entregadores |
-| `/inventory[/:productCodigo]` | estoque |
-| `/finance` (seções), `/reports` → redirect | financeiro e relatórios |
-| `/segments`, `/reorder`, `/promotions` | segmentos, reposição, cupons |
-| `/purchase-notes` | notas de compra |
-| `/settings`, `/settings/integrations`, `/settings/ai` | configurações |
-| `/automation` | workflows |
-| `/admin/users`, `/admin/audit` | administração |
-| `/track/:token` | rastreio público |
+| `/`, `/produtos` | site público: início e catálogo |
+| `/pedir` | pedido público (LGPD, honeypot, idempotência) |
+| `/acompanhar` | acompanhamento público por token ou código + telefone |
+| `/atendimento` | contato público + link WhatsApp configurável |
+| `/app/login` (`/login` redireciona) | login do painel interno |
+| `/app` | dashboard interno (guard `ProtectedRoute`) |
+| `/app/orders[/new|/:codigo]` | pedidos |
+| `/app/customers[/new|/:codigo[/edit]]` | clientes |
+| `/app/products[/new|/:codigo[/edit]]` | produtos |
+| `/app/whatsapp`, `/app/whatsapp/contacts[/organizer|/renomeador]` | WhatsApp e CRM |
+| `/app/whatsapp/lists`, `/app/whatsapp/customers` | listas e base de envio |
+| `/app/whatsapp/campaigns[/new|/:id]`, `/app/whatsapp/automations` | campanhas e automações |
+| `/app/whatsapp/accounts` | contas e conexão |
+| `/app/deliveries`, `/app/drivers[/new|/:codigo/edit]` | entregas e entregadores |
+| `/app/inventory[/:productCodigo]` | estoque |
+| `/app/finance`, `/app/finance?secao=...` | Central Financeira |
+| `/reports`, `/reports/heatmap` | redirect para `/app/finance` (mapa de calor via query) |
+| `/app/segments`, `/app/reorder`, `/app/promotions` | segmentos, reposição, cupons |
+| `/app/purchase-notes` | notas de compra |
+| `/app/settings`, `/app/settings/integrations`, `/app/settings/ai` | configurações |
+| `/app/automation` | workflows |
+| `/app/dispatch` | Central de Despacho |
+| `/admin`, `/admin/users`, `/admin/audit`, `/admin/backup` | superfície administrativa protegida |
+| `/cadastro` | convite público |
+| `/track/:token` | rastreio público de entrega |
 | `/driver/login`, `/driver` | login/home do entregador (web) |
+
+Prefixos internos antigos (ex.: `/orders/...`, `/finance`, `/settings/...`)
+redirecionam para `/app/...` preservando path, query e hash.
 
 Rotas administrativas são protegidas por guard de permissão (ver
 [AUTH_AND_PERMISSIONS.md](AUTH_AND_PERMISSIONS.md)).
@@ -74,6 +85,8 @@ segundo aplicativo.
 ## Camada de dados
 
 - `lib/api/*` encapsula chamadas; componentes não chamam `axios` direto.
+- Exceção intencional: o site público usa `features/public/publicApi.ts` com
+  `fetch` cru (`/api/public/*`), sem token/axios nem redirect de login em 401.
 - TanStack Query para cache/invalidação; chaves por recurso.
 - WebSocket em `lib/realtime.ts` para atualizações de pedidos/entregas.
 - Erros de API normalizados em mensagens de UI.

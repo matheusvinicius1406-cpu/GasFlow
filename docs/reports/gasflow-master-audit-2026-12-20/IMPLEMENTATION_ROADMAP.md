@@ -29,22 +29,18 @@ Princípios: preservar o produto single-company e a stack atual; entregar em spr
 
 ## Fase 2 — Site institucional público e integração com o app
 
-### Sprint 2.1 — Contratos públicos mínimos no backend (single-company)
-- Catálogo público: `GET /public/catalog/products` (ou equivalente) retornando apenas produtos ativos com campos públicos (nome, descrição, preço, disponibilidade), sem dados internos.
-- Pedido público: `POST /public/orders` com payload validado, reutilizando regras de pedido/itens/estoque existentes, idempotência, honeypot/anti-spam, rate limit, consentimento LGPD e vínculo com tenant `default`; não expor endpoints internos.
-- Acompanhamento público: contrato seguro para `/acompanhar` (token opaco/código + verificação) com resposta mínima de status do pedido, rate limit e sem vazamento de PII de terceiros.
-- Atendimento: decidir entre formulário de contato (reaproveitar leads com consentimento) e redirecionamento para WhatsApp; documentar contrato.
-- **Testes:** unitários/integração/negativos (PII, cross-tenant, abuso, idempotência), migrations se houver; ruff/vulture/mypy.
-- **Gate:** autorização para expor dados reais e para qualquer migration; não alterar produção diretamente.
+### Sprint 2.1 — Contratos públicos mínimos no backend (concluída em 2026-12-20)
+- **Entregue:** `GET /public/catalog/products` (`public_catalog.py`); `POST /public/orders` (`public_orders.py` + `CreateOrderUseCase`), com `Idempotency-Key`/fingerprint (replay e 409), honeypot, rate limit telefone/IP, consentimento LGPD, tenant `default`, `source=WEB` e cliente resolvido por telefone normalizado; `POST /public/orders/track` e `POST /public/orders/track-by-token` com resposta mínima sem PII e token HMAC de escopo/segredo dedicados (`public_order_tracking` / `PUBLIC_ORDER_TRACKING_SECRET`); `GET /public/contact/info` e `POST /public/contact` reutilizando `site_leads` + auditoria `LGPD_PRIVACY_NOTICE_ACK` versionada, com link de WhatsApp opcional via `PUBLIC_CONTACT_WHATSAPP_URL` (só `https://`). Todos mapeados no espelho `/api` e em `/api/v1`, sem alterar middlewares globais nem expor endpoints internos.
+- **Testes:** `test_public_catalog.py`, `test_public_orders.py`, `test_public_contact.py` e contrato de espelho embutido (`test_embedded_api_mirror_contracts.py`); 38 testes novos + regressão focada (162), `ruff check app tests`, `vulture app --min-confidence 80`, `mypy app` (401 arquivos). Commits `faa54a2` e `6594e2e`; push normal para `origin/main`.
+- **Gate:** nenhuma migration; contratos aditivos. Exposição pública em produção permanece condicionada à Sprint 2.3/autorização explícita.
 
-### Sprint 2.2 — Frontend institucional + reorganização de rotas
-- Criar páginas públicas `/`, `/produtos`, `/pedir`, `/acompanhar`, `/atendimento` no SPA existente, reutilizando design tokens/componentes e sem menu interno.
-- Mover/encapsular app interno em `/app` e login em `/app/login`; manter `/admin` como superfície administrativa protegida; definir redirecionamentos de compatibilidade para links antigos quando seguro.
-- Integrar chamadas públicas com validação, estados de erro/carregamento, acessibilidade básica e SEO/estrutura semântica; não colocar segredos no cliente.
-- **Testes:** Vitest/Testing Library para rotas públicas/privadas, guards, redirects e fluxos; build/lint/typecheck.
-- **Gate:** revisão de UX/rotas e aprovação antes de deploy; validar que `/app` e `/admin` continuam exigindo autenticação/permissão.
+### Sprint 2.2 — Frontend institucional + reorganização de rotas (concluída em 2026-12-21)
+- **Entregue:** site público em `/`, `/produtos`, `/pedir`, `/acompanhar`, `/atendimento` com `PublicLayout` próprio (sem sidebar/menu interno), cliente `fetch` público sem token/axios nem redirect de login (`publicApi.ts`), estados de carregamento/erro/vazio, honeypot e consentimento LGPD; pedido com `Idempotency-Key` estável por fingerprint do payload; acompanhamento por token recebido do pedido ou por código + telefone; atendimento exibe WhatsApp apenas quando o backend informa URL `https://`.
+- **Rotas:** login em `/app/login` (`/login` redireciona), app interno em `/app/*` sob `ProtectedRoute` + `DashboardLayout`, `/admin/*` como superfície administrativa protegida; redirects de compatibilidade de `/reports`, `/reports/heatmap` e de todos os prefixos internos antigos para `/app/...` preservando path, query e hash; `NAV_GROUPS`, links internos, `apiClient` 401 e `PermissionDenied` atualizados.
+- **Testes:** Vitest/Testing Library (95 arquivos, 576 testes, inclui `publicPages.test.tsx` e `App.routes.test.tsx`), `npm run lint` e `npm run build` (`tsc -b && vite build`) passando. Specs E2E atualizados para as rotas canônicas `/app/...` (execução Playwright depende do stack Docker e não foi executada nesta máquina). Detalhes em `SPRINT_2_1_2_2_PUBLIC_SITE.md`.
+- **Gate:** alterações locais commitadas e push normal; revisão de UX/deploy em produção condicionada à Sprint 2.3.
 
-### Sprint 2.3 — Integração ponta a ponta e publicação (requer autorização)
+### Sprint 2.3 — Integração ponta a ponta e publicação (requer autorização) — BLOQUEADA POR AUTORIZAÇÃO
 - Validar no Docker local a URL pública via Caddy e zrok, rotas `/`, `/produtos`, `/pedir`, `/acompanhar`, `/atendimento`, `/app`, `/app/login`, `/admin`, sem expor `/metrics`/docs.
 - Verificar CSP/headers, cookies/sessão, redirects e que o compartilhamento zrok permanece inalterado.
 - **Gate:** autorização explícita para deploy em produção; manter backup/rollback documentado; não alterar reserva/share zrok.

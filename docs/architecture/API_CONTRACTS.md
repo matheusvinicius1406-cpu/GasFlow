@@ -34,7 +34,7 @@ Novos clientes devem usar `/api/v1`. Documentação interativa: `/docs`
 | Segmentation | `segmentation.py` | listas |
 | Reorder | `reorder.py` | reposição |
 | Coupons | `coupons.py` | promoções |
-| Public | `public_signup.py`, `public_tracking.py`, `leads.py` | sem auth, rate-limited |
+| Public | `public_signup.py`, `public_tracking.py`, `leads.py`, `public_catalog.py`, `public_orders.py`, `public_contact.py` | sem auth, rate-limited; catálogo/pedido/acompanhamento/atendimento do site |
 | Purchase notes | `purchase_notes.py` | compras internas |
 | Integrations | `integrations.py` | importação/sincronização |
 | Settings/Admin | `core/settings.py`, `core/admin.py`, `core/guardian.py` | RBAC, auditoria |
@@ -67,6 +67,39 @@ Detalhe em [AUTH_AND_PERMISSIONS.md](AUTH_AND_PERMISSIONS.md).
 (rastreio por token opaco), `POST /public-signup`, `GET /health`,
 `GET /mobile/version`, webhooks de provedores (validados por segredo/assinatura).
 
+### Site institucional (Sprint 2.1)
+
+Disponíveis sob os prefixos `/`, `/api` e `/api/v1` (sem auth; rate limit próprio):
+
+- `GET /public/catalog/products`: lista apenas produtos ativos com campos públicos
+  (`codigo`, `nome`, `tipo`, `preco`, `disponivel`, `cartao_habilitado`,
+  `preco_cartao_1x`, `preco_cartao_2x`); sem dados internos.
+- `POST /public/orders`: exige header `Idempotency-Key` (mín. 8 caracteres),
+  `lgpdConsent: true` e honeypot `website` vazio; campos extras proibidos.
+  Reutiliza `CreateOrderUseCase` (tenant `default`, `source=WEB`); cliente é
+  resolvido/criado pelo telefone normalizado (nunca por `client_codigo`).
+  Mesma chave + mesmo payload devolve o mesmo pedido (replay); payload divergente
+  retorna 409; produto inativo/inexistente/sem estoque retorna 422. Resposta 201
+  inclui `order_codigo`, status, totais, `tracking_token` e `tracking_expires_in`.
+- `POST /public/orders/track`: `{orderCodigo, telefone}` → status mínimo do pedido
+  + token de acompanhamento; 404 genérico sem distinguir o motivo.
+- `POST /public/orders/track-by-token`: `{token}` → status mínimo do pedido
+  (código, status, pagamento, total, datas; sem PII/endereço/telefone).
+  Token HMAC opaco com escopo dedicado `public_order_tracking` e segredo
+  `PUBLIC_ORDER_TRACKING_SECRET`/`_FILE` (não cruza com o rastreio de entregador).
+- `GET /public/contact/info`: `{whatsapp_url, privacy_notice_version}`;
+  `whatsapp_url` vem de `PUBLIC_CONTACT_WHATSAPP_URL` (apenas `https://`; vazio
+  = `null`, nunca inventa número).
+- `POST /public/contact`: `{name, email, phone?, message, lgpdConsent, website}`
+  com honeypot e rate limit por e-mail/IP; persiste em `site_leads` e registra
+  `LGPD_PRIVACY_NOTICE_ACK` versionado em auditoria (sem PII).
+
+Frontend: site público em `/`, `/produtos`, `/pedir`, `/acompanhar`,
+`/atendimento`; painel interno em `/app/*`, login em `/app/login`; superfície
+administrativa em `/admin/*`. URLs internas antigas redirecionam para `/app/...`
+preservando path, query e hash (exceto `/reports` e `/reports/heatmap`, que vão
+para `/app/finance` e `/app/finance?secao=mapa-de-calor`).
+
 ## Contrato de atualização de versão
 
 `GET /mobile/version` lê `mobile_version.json` e devolve a versão publicada e o
@@ -80,4 +113,5 @@ Detalhe em [AUTH_AND_PERMISSIONS.md](AUTH_AND_PERMISSIONS.md).
 3. **Public endpoints** dependem do middleware global de rate limit; revisar
    quando o tráfego crescer.
 
-Nenhum contrato foi alterado nesta missão.
+Nenhum contrato pré-existente foi alterado ou removido; a Sprint 2.1 adicionou
+apenas contratos públicos novos e os mapeou nos três prefixos existentes.
