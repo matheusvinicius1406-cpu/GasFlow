@@ -26,8 +26,9 @@ import { useAuth } from '@/features/auth'
  * - **Excluir é soft delete** (`DELETE /integrations/{id}` marca
  *   `is_active=false`): o histórico de sincronização fica preservado e não há
  *   caminho de reativação — a integração desativada continua listada, marcada.
- * - **O token de importação aparece uma vez** quando é rotacionado; depois só
- *   é possível vê-lo pela coluna (ele fica gravado na integração).
+ * - **O token de importação aparece uma vez** na criação ou rotação; o backend
+ *   guarda apenas o hash. A tabela mostra somente o prefixo para identificar
+ *   a integração — o token completo não pode ser recuperado depois.
  */
 interface Integration {
   id: string
@@ -38,6 +39,7 @@ interface Integration {
   auth_type: string
   has_credentials: boolean
   import_token: string | null
+  import_token_prefix: string | null
   sync_interval_minutes: number
   is_active: boolean
   last_sync_at: string | null
@@ -99,7 +101,7 @@ export function IntegrationsPage() {
     if (!form.name.trim() || !form.base_url.trim()) return
     setSaving(true)
     try {
-      await apiClient.post('/integrations', {
+      const res = await apiClient.post('/integrations', {
         name: form.name.trim(),
         base_url: form.base_url.trim(),
         ...(form.orders_path.trim() ? { orders_path: form.orders_path.trim() } : {}),
@@ -108,7 +110,10 @@ export function IntegrationsPage() {
       })
       setFormOpen(false)
       setForm({ ...EMPTY_FORM })
-      success('Integração criada', 'Gere o token de importação para o agente da revenda.')
+      if (res.data?.import_token) {
+        setFreshToken({ id: res.data.id, token: res.data.import_token })
+      }
+      success('Integração criada', 'Copie o token de importação para o agente da revenda.')
       await fetchData()
     } catch (err: unknown) {
       const status = (err as { response?: { status?: number } })?.response?.status
@@ -317,7 +322,8 @@ export function IntegrationsPage() {
               <Button variant="ghost" size="sm" onClick={() => setFreshToken(null)}>Fechar</Button>
             </div>
             <p className="text-xs text-muted-foreground">
-              Atualize o agente da revenda com este token; o anterior deixou de funcionar.
+              Copie agora: o token completo não é exibido novamente. Atualize o agente da revenda;
+              o anterior deixou de funcionar.
             </p>
           </CardContent>
         </Card>
@@ -425,7 +431,7 @@ export function IntegrationsPage() {
                       )}
                     </TableCell>
                     <TableCell className="text-xs font-mono">
-                      {integration.import_token ? `${integration.import_token.slice(0, 10)}…` : '—'}
+                      {integration.import_token_prefix ? `${integration.import_token_prefix}…` : '—'}
                     </TableCell>
                     <TableCell>
                       {integration.is_active && canWrite && (

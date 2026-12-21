@@ -124,13 +124,21 @@ def test_integration_crud_flow(client, admin_token):
     )
     assert res.status_code == 201, res.text
     integ = res.json()
-    assert integ["import_token"]  # token gerado
+    assert integ["import_token"]  # token completo só na criação
+    assert integ["import_token_prefix"] == integ["import_token"][:10]
     assert integ["has_credentials"] is False
 
-    # list
+    # list: token completo nunca é exposto de volta
     res = client.get("/integrations", headers=_auth(admin_token))
     assert res.status_code == 200
-    assert any(i["id"] == integ["id"] for i in res.json()["integrations"])
+    listed = next(i for i in res.json()["integrations"] if i["id"] == integ["id"])
+    assert listed["import_token"] is None
+    assert listed["import_token_prefix"] == integ["import_token_prefix"]
+
+    # get individual também não expõe o token
+    res = client.get(f"/integrations/{integ['id']}", headers=_auth(admin_token))
+    assert res.status_code == 200
+    assert res.json()["import_token"] is None
 
     # update
     res = client.put(
@@ -146,6 +154,7 @@ def test_integration_crud_flow(client, admin_token):
     assert res.status_code == 200
     new_token = res.json()["import_token"]
     assert new_token != integ["import_token"]
+    assert res.json()["import_token_prefix"] == new_token[:10]
 
     # soft delete
     res = client.delete(f"/integrations/{integ['id']}", headers=_auth(admin_token))
@@ -198,6 +207,47 @@ def test_import_rejects_invalid_token(client, admin_token):
         json={"integration_id": integ["id"], "order": {"external_id": "X1", "items": [{"nome": "P13"}]}},
         headers={"X-Integration-Token": "wrong-token"},
     )
+    assert res.status_code == 401
+
+
+def test_import_token_is_stored_only_as_hash(client, admin_token):
+    integ = _mk_integration(client, admin_token, "Hash Site")
+    raw = integ["import_token"]
+
+    from app.infrastructure.database.connection import SessionLocal
+    from app.infrastructure.repositories.integration_model import IntegrationModel
+
+    db = SessionLocal()
+    try:
+        row = db.query(IntegrationModel).filter(IntegrationModel.id == integ["id"]).first()
+        assert row is not None
+        assert row.import_token_hash == IntegrationModel.hash_import_token(raw)
+        assert raw != row.import_token_hash
+        assert not hasattr(row, "import_token")
+        assert row.import_token_prefix == raw[:10]
+    finally:
+        db.close()
+
+
+def test_import_rejects_rotated_and_inactive_token(client, admin_token):
+    integ = _mk_integration(client, admin_token, "Rotate Site")
+    old_token = integ["import_token"]
+    res = client.post(f"/integrations/{integ['id']}/rotate-token", headers=_auth(admin_token))
+    assert res.status_code == 200
+    new_token = res.json()["import_token"]
+
+    payload = {
+        "integration_id": integ["id"],
+        "order": {"external_id": "ROT-1", "cliente": "Rotado", "itens": [{"nome": "Item Rot"}]},
+    }
+    # token antigo deixa de valer após rotação
+    res = client.post("/integrations/import", json=payload, headers={"X-Integration-Token": old_token})
+    assert res.status_code == 401
+
+    # integração desativada recusa o token novo
+    res = client.put(f"/integrations/{integ['id']}", headers=_auth(admin_token), json={"is_active": False})
+    assert res.status_code == 200
+    res = client.post("/integrations/import", json=payload, headers={"X-Integration-Token": new_token})
     assert res.status_code == 401
 
 
@@ -370,8 +420,8 @@ def test_sync_status_transitions():
             tenant_id="default",
             name="Unit",
             base_url="https://x.com",
-            import_token="tok-unit-1",
         )
+        integ.set_import_token("tok-unit-1")
         db.add(integ)
         db.commit()
 

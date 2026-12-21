@@ -13,6 +13,7 @@ Estilo SQLAlchemy 2.0 tipado (`Mapped[...]`): a nullability da anotação
 reproduz a do modelo legado/Alembic.
 """
 
+import hashlib
 import secrets
 from datetime import datetime
 from typing import Any, Optional
@@ -38,8 +39,12 @@ class IntegrationModel(Base):
     auth_type: Mapped[str] = mapped_column(String(20), default="none", nullable=False)
     auth_config: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)  # credenciais — nunca expostas via API
 
-    # Token de serviço para o agente chamar /integrations/import
-    import_token: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    # Token de serviço para o agente chamar /integrations/import.
+    # Só o hash é persistido (SHA-256 de token de alta entropia); o valor
+    # completo aparece uma única vez na criação/rotação. O prefixo permite
+    # identificar integrações na tela sem expor o segredo.
+    import_token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    import_token_prefix: Mapped[str] = mapped_column(String(16), nullable=False)
 
     # Mapeamento semântico → seletor CSS (vazio = detecção automática)
     field_mapping: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
@@ -62,6 +67,19 @@ class IntegrationModel(Base):
     @staticmethod
     def generate_import_token() -> str:
         return secrets.token_urlsafe(32)
+
+    @staticmethod
+    def hash_import_token(token: str) -> str:
+        """Hash irreversível do token (tokens têm 256 bits de entropia)."""
+        return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def token_prefix(token: str) -> str:
+        return token[:10]
+
+    def set_import_token(self, token: str) -> None:
+        self.import_token_hash = self.hash_import_token(token)
+        self.import_token_prefix = self.token_prefix(token)
 
 
 class ImportedOrderModel(Base):

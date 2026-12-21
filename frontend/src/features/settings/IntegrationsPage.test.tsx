@@ -26,7 +26,8 @@ const integrations = [
     orders_path: '/api/pedidos',
     auth_type: 'token',
     has_credentials: true,
-    import_token: 'tok_abcdef123456',
+    import_token: null,
+    import_token_prefix: 'tok_abcdef',
     sync_interval_minutes: 5,
     is_active: true,
     last_sync_at: null,
@@ -50,6 +51,8 @@ describe('IntegrationsPage', () => {
     })
     expect(screen.getByText('Ativa')).toBeInTheDocument()
     expect(screen.getByText('https://revenda.com.br')).toBeInTheDocument()
+    // apenas o prefixo do token aparece na lista — nunca o segredo completo
+    expect(screen.getByText('tok_abcdef…')).toBeInTheDocument()
   })
 
   it('mostra o resumo e enfileira todas as integrações ativas', async () => {

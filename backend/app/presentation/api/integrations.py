@@ -13,6 +13,7 @@ dele); nenhuma técnica de evasão é usada — HTTP puro com credenciais
 configuradas.
 """
 
+import hmac
 import logging
 import uuid
 from typing import Any, Dict, List, Optional
@@ -91,7 +92,9 @@ def _to_dict(model: IntegrationModel) -> Dict[str, Any]:
         "orders_path": model.orders_path,
         "auth_type": model.auth_type,
         "has_credentials": bool(model.auth_config),
-        "import_token": model.import_token,
+        # Token completo nunca é retornado depois da criação/rotação.
+        "import_token": None,
+        "import_token_prefix": model.import_token_prefix,
         "field_mapping": model.field_mapping,
         "selectors": model.selectors,
         "sync_interval_minutes": model.sync_interval_minutes,
@@ -132,6 +135,7 @@ def create_integration(
     svc: IntegrationImportService = Depends(_svc),
     _ctx: TenantContext = Depends(require_permission("integration.write")),
 ):
+    token = IntegrationModel.generate_import_token()
     model = IntegrationModel(
         id=str(uuid.uuid4()),
         tenant_id=svc.tenant_id,
@@ -141,16 +145,17 @@ def create_integration(
         orders_path=body.orders_path,
         auth_type=body.auth_type,
         auth_config=body.auth_config or None,
-        import_token=IntegrationModel.generate_import_token(),
         field_mapping=body.field_mapping or None,
         selectors=body.selectors or None,
         sync_interval_minutes=body.sync_interval_minutes,
     )
+    model.set_import_token(token)
     svc.db.add(model)
     svc.db.commit()
     svc.db.refresh(model)
     logger.info("integration created", extra={"integration_id": model.id})
-    return _to_dict(model)
+    # Única resposta com o token em texto claro (o agente precisa recebê-lo).
+    return {**_to_dict(model), "import_token": token}
 
 
 @router.get("/{integration_id}")
@@ -198,9 +203,10 @@ def rotate_token(
     _ctx: TenantContext = Depends(require_permission("integration.write")),
 ):
     model = _or_404(svc, integration_id)
-    model.import_token = IntegrationModel.generate_import_token()
+    token = IntegrationModel.generate_import_token()
+    model.set_import_token(token)
     svc.db.commit()
-    return {"ok": True, "import_token": model.import_token}
+    return {"ok": True, "import_token": token, "import_token_prefix": model.import_token_prefix}
 
 
 # ── Teste de conexão / Sync ──────────────────────────────
@@ -311,15 +317,14 @@ def import_order(
     Público de propósito: o agente da revenda não tem conta no GasFlow —
     o par (integration_id, import_token) é a credencial.
     """
-    model = (
-        db.query(IntegrationModel)
-        .filter(
-            IntegrationModel.id == body.integration_id,
-            IntegrationModel.import_token == x_integration_token,
-        )
-        .first()
-    )
-    if not model:
+    model = db.query(IntegrationModel).filter(IntegrationModel.id == body.integration_id).first()
+    presented_hash = IntegrationModel.hash_import_token(x_integration_token)
+    if (
+        model is None
+        or not model.is_active
+        or not model.import_token_hash
+        or not hmac.compare_digest(model.import_token_hash, presented_hash)
+    ):
         raise HTTPException(status_code=401, detail="Token de integração inválido.")
     svc = IntegrationImportService(db=db, tenant_id=model.tenant_id)
     result = svc.process_order(model, body.order)
