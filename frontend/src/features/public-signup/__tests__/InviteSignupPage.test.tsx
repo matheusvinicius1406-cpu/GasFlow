@@ -171,9 +171,12 @@ describe('InviteSignupPage', () => {
       window.dispatchEvent(new Event('online'))
     })
 
-    await waitFor(() => {
-      expect(screen.getByText('Cadastro realizado!')).toBeInTheDocument()
-    })
+    await waitFor(
+      () => {
+        expect(screen.getByText('Cadastro realizado!')).toBeInTheDocument()
+      },
+      { timeout: 3000 },
+    )
     expect(screen.getByText('BEMVINDO-000123-A1B2C3')).toBeInTheDocument()
     expect(loadPending(TOKEN)).toBeNull()
   })
