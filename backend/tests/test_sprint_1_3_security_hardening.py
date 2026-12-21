@@ -18,7 +18,6 @@ from fastapi.testclient import TestClient
 
 from app.application.security.jwt_crypto import resolve_jwt_secret
 from app.core import rate_limit
-from app.core.security_headers import SecurityHeadersMiddleware
 from app.main import app
 
 
