@@ -1,8 +1,18 @@
 # GASFLOW — Auditoria de Segurança (atualizada em 21/12/2026)
 
-Escopo: revisão estática e correções autorizadas de código/testes/configuração versionada. Sem deploy, sem alteração de dados operacionais, sem rotação de credenciais. Último commit de código com CI/E2E/Build verdes: `55a967b`. Correções novas desta rodada em `ba5f2d8` e `0bdc75e` (validação de CI em `17cdf45`).
+Escopo: revisão estática e correções autorizadas de código/testes/configuração versionada. Sem deploy, sem alteração de dados operacionais, sem rotação de credenciais. Último commit de código com CI/E2E/Build verdes: `731b89d` (CI `50859686400`, E2E `50859686584`, Build `50859686237`, todos success com Trivy). Ciclo 2 validado em `17cdf45`/`cc63761`.
 
-## 0. Correções desta rodada (ciclo 2)
+## 0. Correções do ciclo 3 (`731b89d`)
+
+| Item | Arquivo | Correção | Teste |
+|---|---|---|---|
+| Rate limit sem política para escritas públicas e importação | `backend/app/core/rate_limit.py` | Novas políticas `public_write` (20/min), `public_track` (30/min) e `integration_import` (120/min). Mapeamento real: `/public/orders`, `/public/contact`, `/public/referral/signup`, `/public/orders/track*`, `/public/tracking/*`, `/integrations/import`, `/integrations`, `/webhooks`; prefixos `/api` e `/api/v1` normalizados. `FAIL_CLOSED_POLICIES = {login, public_write, public_track, integration_import}`: se Redis e fallback local falharem, resposta 503 com `Retry-After` (nunca libera em silêncio). Identidade em `/integrations/import` = SHA-256 do `X-Integration-Token` com namespace `inttok:` (header só honrado nessa rota; token nunca cru em chave/log). | `test_rate_limit_hardening.py`, `test_rate_limit_redis.py` (inclui 503/`Retry-After` e política não sensível), `test_rate_limit_behavior.py` |
+| `auth_config` em texto claro no banco | `backend/app/core/credential_cipher.py`, `backend/app/presentation/api/integrations.py`, `backend/app/application/integrations/import_service.py`, `backend/migrations/versions/c4f9a2b7d1e6_encrypt_integration_auth_config.py` | Credenciais persistidas cifradas com AES-256-GCM em formato versionado `enc:v1:<key_id>:<base64url(nonce+ct+tag)>` (AAD ligado ao formato/chave). Chave lida de `INTEGRATION_AUTH_CONFIG_KEY` (base64 de 32 bytes; nunca no banco/Git); rotação por `INTEGRATION_AUTH_CONFIG_PREVIOUS_KEYS`. Leitura aceita `dict` legado para migração; escrita sempre cifra; falha de chave/integridade falha fechado (criação/edição 503, uso server-side 503). API continua sem expor `auth_config` (apenas `has_credentials` e `credentials_encrypted`). Migration `c4f9a2b7d1e6` faz backfill idempotente e downgrade; compose repassa as duas variáveis ao backend. | `test_credential_cipher.py` (round-trip, chave errada, adulteração, rotação, legado, migration SQLite), `test_integrations.py`, `scripts/ci_migration_backfill.py` no job Migrations (PostgreSQL descartável) |
+| Compatibilidade da migration de token em PostgreSQL | `backend/migrations/versions/b3e7f1a5c9d2_integration_token_hash.py`, `.github/workflows/ci.yml`, `backend/scripts/ci_migration_backfill.py` | Migration tolera token legado vazio (hash único) e é testada em PostgreSQL com dados existentes: upgrade head (token vira hash/prefixo; credencial cifrada; nenhum segredo em claro no banco), downgrade/re-upgrade e downgrade total (tokens novos) + re-upgrade. Estratégia de deploy escolhida: janela coordenada (ver `docs/operations/RUNBOOK.md` §5), pois produção tem backend único (`--workers 1`). | CI job `Migrations (PostgreSQL, banco zerado)` |
+| Confirmação operacional (somente leitura) | — | `/metrics`: anônimo 401, chave errada 401, chave de serviço 200; `/health` 200 com headers de segurança; `RATE_LIMIT_MODE=redis`; `BACKEND_WORKERS=1`; segredos JWT em arquivo (64 bytes); `METRICS_PUBLIC=false`; `AI_ZERO_COST_ONLY=true`, `AI_ALLOW_PAID_MODELS=false`; `METRICS_KEY` e `INTEGRATION_AUTH_CONFIG_KEY` ausentes no host. | consultas diretas nos containers |
+| Lacuna registrada (agente) | `agent/src/runner.ts`, `backend/app/presentation/api/integrations.py` | `GET /integrations` redige `auth_config`, então o agente não recebe credencial externa pela API; `test-connection`/uso server-side decifram no backend. Não foi aberta rota de entrega de segredo nesta rodada. | Registrado em `docs/architecture/INTEGRATIONS.md` |
+
+## 0.1 Correções do ciclo 2
 
 | Item | Arquivo | Correção | Teste |
 |---|---|---|---|
@@ -28,7 +38,8 @@ Escopo: revisão estática e correções autorizadas de código/testes/configura
 | `/metrics` compartilhava chave do WhatsApp | **Mitigado em código** com `METRICS_KEY` (opcional). Ativar em produção exige definição de nova credencial e deploy — **BLOQUEADO POR AUTORIZAÇÃO**. |
 | Segredo JWT de ambiente sem mínimo de tamanho em produção | **Corrigido** em `77189a6`. |
 | `admin-001` com 4 memberships → `AMBIGUOUS_MEMBERSHIP` | **Causa comprovada por dados** (3 memberships de laboratório + `default`). Comportamento fail-closed do código está correto e testado. Remediação de dados preparada em `GASFLOW_MASTER_STATUS.md` §5 — **BLOQUEADO POR AUTORIZAÇÃO**. |
-| Tokens de integração importados (`POST /integrations/import`) em texto claro | **Corrigido em código** em `0bdc75e`: hash SHA-256 + prefixo, comparação em tempo constante, inativa recusada. Migration `b3e7f1a5c9d2` validada em SQLite (backfill/downgrade) e PostgreSQL zerado (CI Migrations). **Deploy da migration e rotação dos tokens existentes ficam para a janela autorizada.** |
+| Tokens de integração importados (`POST /integrations/import`) em texto claro | **Corrigido em código** em `0bdc75e`: hash SHA-256 + prefixo, comparação em tempo constante, inativa recusada. Migration `b3e7f1a5c9d2` validada em SQLite (backfill/downgrade) e PostgreSQL (zerado + dados legados no CI `731b89d`). **Deploy da migration e rotação dos tokens existentes ficam para a janela autorizada.** |
+| `auth_config` em texto claro no banco | **Corrigido em código** em `731b89d`: AES-256-GCM com chave fora do Git, rotação, backfill/downgrade testados. **Deploy da migration `c4f9a2b7d1e6` e definição da chave ficam para a janela autorizada.** |
 | Rate limit padrão `memory` (multi-worker multiplica limite) | **Mitigado/verificado em código** — `docker-compose.prod.yml` usa `RATE_LIMIT_MODE=${RATE_LIMIT_MODE:-redis}`; `.env.production` define a variável (valor não verificado por política de não ler segredos). `BACKEND_WORKERS` definido; override homeserver indica 1 worker. Fallback local agora cobre todas as políticas (`ba5f2d8`). Confirmar valor efetivo na janela de deploy. |
 | `/metrics` usa chave compartilhada enquanto `METRICS_KEY` não for configurada | **Código e compose prontos** (`METRICS_KEY` repassada em `docker-compose.prod.yml`); `.env.production` não define a chave. **Pendente de decisão do dono** (criar segredo e aplicar no deploy) — BLOQUEADO POR AUTORIZAÇÃO. |
 | `resolve_jwt_secret` com arquivo gerado em produção | Já falha alto se arquivo existir com conteúdo inválido (`strict_if_invalid`). Mantido. |
@@ -58,7 +69,7 @@ Nenhuma falha crítica ou alta foi identificada nesses endpoints nesta revisão.
 ## 4. Itens que exigem autorização antes de executar
 
 1. Alteração de memberships/usuários no banco operacional para desbloquear o admin.
-2. Deploy das correções desta rodada em produção (inclui migration `b3e7f1a5c9d2` que hasheia os tokens de integração existentes; agentes continuam funcionando após o backfill).
+2. Deploy das correções em produção (inclui migrations `b3e7f1a5c9d2` e `c4f9a2b7d1e6`, além de gerar `INTEGRATION_AUTH_CONFIG_KEY` antes da janela; agentes com tokens antigos continuam funcionando após o backfill).
 3. Definição/rotação de `METRICS_KEY` e demais segredos ativos.
 4. Aplicação de migrations ou alteração de dados reais.
 5. Publicação de endpoints/testes que gerem pedidos ou mensagens reais.

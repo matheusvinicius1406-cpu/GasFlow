@@ -1,14 +1,14 @@
 # GASFLOW — Homologação Operacional
 
-**Data:** 21/12/2026
-**Commit de referência:** `98d5444` — CI, E2E e Build verdes.
+**Data:** 21/12/2026 (ciclo 3)
+**Commit de referência:** `731b89d` — CI (`50859686400`, inclui Trivy e Migrations PostgreSQL com backfill), E2E (`50859686584`) e Build (`50859686237`) verdes.
 
 ## Ambiente e evidenciado
 
 | Ambiente | Estado | Evidência |
 |---|---|---|
-| Local (testes unitários/focados) | Verificado nesta rodada | 29 + 96 testes backend aprovados; ruff e mypy (401 arquivos) sem erros |
-| CI (GitHub Actions) | Verde em `98d5444` | CI `50830445827`, E2E `50830446167` (após rerun) e Build & Push `50830445872` = success |
+| Local (testes unitários/focados) | Verificado nesta rodada | 86 + 104 + 68 + 170 + 80 testes backend aprovados em execuções focadas (rate limit, cifra/auth_config, integrações, migrations SQLite, público/auth, stack/deploy, estoque/financeiro/relatórios/IA, WhatsApp/backup/desktop); ruff e mypy (402 arquivos) sem erros |
+| CI (GitHub Actions) | Verde em `731b89d` | CI `50859686400` (Trivy + Migrations PostgreSQL com backfill de dados legados), E2E `50859686584`, Build & Push `50859686237` = success |
 | Ambiente isolado E2E local (`docker-compose.e2e.yml`) | Não executado nesta rodada | Não subir builds pesados simultâneos à stack operacional no Home Server; previsto em janela dedicada |
 | Staging | Não existe separado | Ambiente isolado/E2E é a única pré-produção |
 | Dispositivo físico (Galaxy S10 SM-G973F, Android 12) | Bloqueado | `adb devices` sem dispositivos conectados |
@@ -24,7 +24,8 @@
 | Estoque, entrega, financeiro, relatórios de ponta a ponta com dados controlados | Pendente de homologação operacional | Requer login admin e janela autorizada |
 | Driver offline/online, GPS, comprovantes | Implementado e testado em CI | Homologação física pendente de dispositivo |
 | WhatsApp Baileys (QR, reconexão, envio/recebimento) | Container operacional healthy | Teste real controlado pendente de autorização/credenciais |
-| Recuperação de backup | Scripts e runbooks existem (`docs/architecture/BACKUP_RECOVERY.md`, `docs/operations/RUNBOOK.md`) | Restore real em ambiente isolado ainda não comprovado nesta missão |
+| Recuperação de backup | Scripts e runbooks existem (`docs/architecture/BACKUP_RECOVERY.md`, `docs/operations/RUNBOOK.md`) | Testes automatizados de backup/restore em `test_ops01d_backup_restore.py` (80 testes focados aprovados); restore real em ambiente isolado ainda não comprovado nesta missão |
+| Criptografia de credenciais de integração | Implementado e testado | AES-256-GCM em `auth_config`, chave fora do Git (`INTEGRATION_AUTH_CONFIG_KEY`), rotação e backfill validados em SQLite/PostgreSQL; deploy da migration pendente de autorização |
 
 ## Roteiro controlado para homologação (quando autorizado)
 

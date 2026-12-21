@@ -1,10 +1,12 @@
 # GASFLOW — Estado Central da Missão
 
-**Data da auditoria:** 21/12/2026 (ciclo 2)
-**Repositório:** `matheusvinicius1406-cpu/GasFlow` (`main`)
-**HEAD atual:** `17cdf45` (merge do PR #116; inclui merges Dependabot 110/111/113/114/115/116/117 sobre `0bdc75e`)
-**Último commit com CI completa (incluindo Trivy) validada:** `8ffa3d8` (compose + docs) — CI `50845592276`, E2E `50845592435`, Build `50845592480` = success. Antecessor de código `17cdf45`: CI `50842441521`, E2E `50842441518`, Build `50842441484` = success.
-**Commits de código desta rodada:**
+**Data da auditoria:** 21/12/2026 (ciclo 3)
+**Repositório:** `matheusvinicius1406-cpu/GasFlow` (`main`, sincronizada com `origin/main`)
+**HEAD de código:** `731b89d` — rate limit fail-closed + identidade por hash, cifra de `auth_config` (AES-256-GCM), migrations `b3e7f1a5c9d2` + `c4f9a2b7d1e6` e smoke de migration com dados legados em PostgreSQL no CI.
+**Último commit documental anterior:** `cc63761`.
+**Último commit com CI completa (inclui Trivy) validada:** `731b89d` — CI `50859686400` = success (inclui job Migrations com backfill PostgreSQL), E2E `50859686584` = success, Build & Push `50859686237` = success. Antecessores: `cc63761` (CI `50848643860`/E2E `50848644059`/Build `50848644042` = success), `8ffa3d8` (CI `50845592276`/E2E `50845592435`/Build `50845592480` = success), `17cdf45` (CI `50842441521`/E2E `50842441518`/Build `50842441484` = success).
+**Commits de código dos ciclos 2 e 3:**
+- `731b89d` — rate limit: políticas `public_write` (20/min), `public_track` (30/min) e `integration_import` (120/min por hash do `X-Integration-Token`), fail-closed para login/escrita pública/consulta pública/importação; identidade do agente por hash do token (nunca cru no Redis/log); `auth_config` cifrado em repouso (AES-256-GCM, `enc:v1:<key_id>:<nonce+tag>`, chave `INTEGRATION_AUTH_CONFIG_KEY` fora do Git, rotação via `_PREVIOUS_KEYS`); migration `c4f9a2b7d1e6` com backfill/downgrade idempotente; compose repassa a chave ao backend; CI roda backfill/downgrade/re-upgrade em PostgreSQL descartável com dados legados.
 - `ba5f2d8` — rate limit: fallback local para todas as políticas (antes só `login`; endpoints públicos/leitura liberavam em exceção do limiter);
 - `0bdc75e` — token de integração guardado só em hash SHA-256 + prefixo; API deixa de expor token completo; migration `b3e7f1a5c9d2` com backfill e downgrade; tela de integrações usa prefixo e mostra token uma única vez na criação/rotação.
 
@@ -105,7 +107,22 @@ Consulta ao PostgreSQL operacional (`auth_memberships` + `auth_users` associaç�
 
 Check externo "Workers Builds: gasflow" (Cloudflare) falha em todos os PRs; não é workflow do repositório. Nenhum PR aberto restante.
 
-## 7. Testes e evidências desta rodada
+## 7. Testes e evidências
+
+### Ciclo 3 (`731b89d`)
+
+- `pytest tests/test_rate_limit_hardening.py tests/test_rate_limit_redis.py tests/test_rate_limit_behavior.py tests/test_credential_cipher.py tests/test_integrations.py tests/test_migrations_schema_alignment.py tests/test_app_integrity.py -q` → **86 passed** (inclui round-trip da migration `c4f9a2b7d1e6` em SQLite e backfill/downgrade).
+- `pytest tests/test_public_orders.py tests/test_public_catalog.py tests/test_public_contact.py tests/test_public_tracking.py tests/test_public_signup.py tests/test_auth_negative_matrix.py tests/test_company_context_fail_closed.py -q` → **104 passed**.
+- `pytest tests/test_prod_stack_config.py tests/test_ops01b_homeserver_profile.py tests/test_sprint_1_3_security_hardening.py tests/test_ops01d_deploy_gate.py -q` → **68 passed**.
+- `pytest` focado em estoque/financeiro/relatórios/entrega/IA custo zero → **170 passed**; WhatsApp/backup/desktop migrations → **80 passed**.
+- `ruff check` nos arquivos alterados → **All checks passed**; `mypy app` → **402 arquivos sem erros**.
+- `docker compose --env-file .env.production -f docker-compose.prod.yml -f docker-compose.homeserver.yml -f docker-compose.home-server.yml config -q` → **exit 0**.
+- CI `50859686400` (inclui Migrations PostgreSQL com o novo script `scripts/ci_migration_backfill.py`: upgrade até `a9d4e2f7c1b0`, seed legado, upgrade head, conferência de hash/cifra, downgrade/re-upgrade e downgrade total) = **success**; E2E `50859686584` = success; Build & Push `50859686237` = success.
+- Infraestrutura (somente leitura): 6 containers healthy; `RATE_LIMIT_MODE=redis` efetivo; `BACKEND_WORKERS=1` (cmd uvicorn `--workers 1`); `METRICS_PUBLIC=false`; `METRICS_KEY` ausente (fallback para `MARCOS_GAS_API_KEY`); `INTEGRATION_AUTH_CONFIG_KEY` ausente; segredos JWT em arquivo com 64 bytes cada. `/metrics`: anônimo 401, chave errada 401, chave de serviço 200; `/health` 200 com headers de segurança. `.env.production` confirmou `AI_ZERO_COST_ONLY=true`, `AI_ALLOW_PAID_MODELS=false`.
+- `adb devices` sem dispositivos; `rustc`/`cargo` ausentes.
+- Estado administrativo (leitura): `admin-001` continua com 4 memberships (`default`, `gasflow_home_server_lab`, `labficta`, `labfictb`). Nenhuma alteração de dados foi feita.
+
+### Ciclo 2
 
 - `pytest tests/test_rate_limit_hardening.py tests/test_rate_limit_redis.py tests/test_rate_limit_behavior.py -q` → **39 passed**.
 - `pytest tests/test_integrations.py tests/test_migrations_schema_alignment.py -q` → **18 passed**.
@@ -123,8 +140,8 @@ Check externo "Workers Builds: gasflow" (Cloudflare) falha em todos os PRs; não
 
 | Item | Tipo | O que falta |
 |---|---|---|
-| Remover memberships de laboratório de `admin-001` | BLOQUEADO POR AUTORIZAÇÃO | Aprovação do dono para alteração de dados + backup prévio |
-| Deploy em produção / migrations (inclui `b3e7f1a5c9d2`) / rotação de segredos | BLOQUEADO POR AUTORIZAÇÃO | Aprovação explícita e plano de rollback revisado |
+| Remover memberships de laboratório de `admin-001` | BLOQUEADO POR AUTORIZAÇÃO | Aprovação do dono para alteração de dados + backup prévio (IDs verificados: `c6e85286-92c2-46e2-813b-38783107c6bd` default, `8b55815a-92fe-4c86-b19a-8d138722e5b5` lab, `6870ef12-c931-44f4-871b-eb4159003799` labficta, `ea01f356-7dc2-45a0-aca9-ec001a0f8335` labfictb) |
+| Deploy em produção / migrations (`b3e7f1a5c9d2` + `c4f9a2b7d1e6`) / rotação de segredos / definição de `INTEGRATION_AUTH_CONFIG_KEY` | BLOQUEADO POR AUTORIZAÇÃO | Aprovação explícita; janela coordenada (parar backend antigo → backup via gate → migration → subir imagem nova), chave AES-256 de 32 bytes gerada e guardada fora do Git; rollback documentado em `docs/operations/RUNBOOK.md` §5 |
 | Definir `METRICS_KEY` no ambiente operacional | BLOQUEADO POR AUTORIZAÇÃO (decisão do dono) | Criar segredo e aplicar no deploy; compose já repassa a variável ao backend |
 | Homologação Driver S10 | BLOQUEADO POR DEPENDÊNCIA EXTERNA | Dispositivo conectado/autorizado |
 | Homologação WhatsApp real / OSRM / PSP | BLOQUEADO POR DEPENDÊNCIA EXTERNA | Credenciais e autorização de envio controlado |
@@ -133,13 +150,14 @@ Check externo "Workers Builds: gasflow" (Cloudflare) falha em todos os PRs; não
 
 ## 9. Pendências prioritárias
 
-1. Acompanhar a CI do commit documental seguinte a `8ffa3d8`.
-2. Autorização para corrigir memberships do `admin-001` (plano na seção 5) e comprovar login.
+1. Autorização para corrigir memberships do `admin-001` (plano na seção 5) e comprovar login.
+2. Na janela de deploy: gerar `INTEGRATION_AUTH_CONFIG_KEY` (base64 de 32 bytes) fora do Git, validar backup e executar migrations em janela coordenada; confirmar que agentes com tokens antigos continuam válidos.
 3. Rodar E2E isolado ampliado em janela dedicada (incluindo cenários de segurança listados na Sprint 2.3.2).
 4. Validar Caddy/Zrok em ambiente controlado e revisar checklist de publicação.
 5. Homologação operacional controlada (pedido → entrega → estoque → financeiro → relatório).
-6. Confirmar valor efetivo de `RATE_LIMIT_MODE` no `.env.production` na janela de deploy (sem expor segredos).
-7. Atualizar docs de arquitetura/Rust quando houver decisão.
+6. Decidir `METRICS_KEY` dedicada (hoje `/metrics` usa fallback `MARCOS_GAS_API_KEY`; anônimo/chave errada = 401, chave correta = 200).
+7. Lacuna registrada: `GET /integrations` redige `auth_config`, mas o runner do agente espera `auth_config` para scraping autenticado; definir entrega segura dedicada antes de usar credencial via agente.
+8. Atualizar docs de arquitetura/Rust quando houver decisão.
 
 ## 10. Próximas ações
 
