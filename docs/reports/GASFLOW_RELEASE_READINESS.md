@@ -1,8 +1,8 @@
 # GASFLOW — Prontidão para Publicação
 
 **Data:** 21/12/2026 (ciclo 2)
-**Último commit de código com CI/E2E/Build verdes:** `55a967b` (CI `50835367959` com Trivy, E2E `50835367553`, Build `50835371684`)
-**Candidato atual:** `17cdf45` (código novo `ba5f2d8`+`0bdc75e`, merges Dependabot 110/111/113/114/115/116/117; E2E e Build verdes; CI em validação)
+**Último commit com CI/E2E/Build verdes (inclui Trivy):** `8ffa3d8` (CI `50845592276`, E2E `50845592435`, Build `50845592480`)
+**Candidato atual:** `8ffa3d8` (código `ba5f2d8`+`0bdc75e`+merges Dependabot 110/111/113/114/115/116/117 + compose `METRICS_KEY` + docs)
 **Estado:** PENDENTE / BLOQUEADO POR AUTORIZAÇÃO — nenhum deploy foi executado.
 
 ## Checklist de prontidão
@@ -10,7 +10,7 @@
 | Item | Estado |
 |---|---|
 | Base de código sincronizada com `origin/main` | OK |
-| CI, E2E e Build & Push verdes no commit candidato | `55a967b` verde (inclui Trivy). `17cdf45`: E2E `50842441518` e Build `50842441484` verdes; CI `50842441521` em validação |
+| CI, E2E e Build & Push verdes no commit candidato | OK em `8ffa3d8`: CI `50845592276` (inclui Trivy), E2E `50845592435`, Build `50845592480` = success |
 | Sem segredos no diff | OK (revisão manual; nenhum `.env` alterado) |
 | Correções de segurança da Sprint 1.3 aplicadas em código | OK (`77189a6`, `ba5f2d8`, `0bdc75e`) |
 | Migration de hash dos tokens de integração (`b3e7f1a5c9d2`) | Validada em SQLite (backfill/downgrade/re-upgrade) e PostgreSQL zerado (CI Migrations); **não aplicada no banco operacional** — requer autorização |
@@ -27,7 +27,6 @@
 ## Plano de publicação (NÃO executar sem autorização)
 
 1. Confirmar CI/E2E/Build verdes no commit candidato.
-1b. Atualizar `docs/reports/GASFLOW_MASTER_STATUS.md` com o resultado da CI do candidato.
 2. Fazer backup lógico do PostgreSQL e verificar integridade.
 2b. Executar `alembic upgrade head` (inclui `b3e7f1a5c9d2`, hash dos tokens de integração) em ambiente isolado antes do operacional; agentes com tokens antigos continuam válidos pelo backfill.
 3. Registrar imagens/versões atuais em execução (tag de rollback).

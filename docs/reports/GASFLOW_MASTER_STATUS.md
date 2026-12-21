@@ -3,7 +3,7 @@
 **Data da auditoria:** 21/12/2026 (ciclo 2)
 **Repositório:** `matheusvinicius1406-cpu/GasFlow` (`main`)
 **HEAD atual:** `17cdf45` (merge do PR #116; inclui merges Dependabot 110/111/113/114/115/116/117 sobre `0bdc75e`)
-**Último commit de código com CI completa (incluindo Trivy) validada:** `55a967b` (CI `50835367959`, E2E `50835367553`, Build `50835371684` = success). `17cdf45` tem E2E/Build verdes e todos os jobs de aplicação verdes; Trivy ainda em execução.
+**Último commit com CI completa (incluindo Trivy) validada:** `8ffa3d8` (compose + docs) — CI `50845592276`, E2E `50845592435`, Build `50845592480` = success. Antecessor de código `17cdf45`: CI `50842441521`, E2E `50842441518`, Build `50842441484` = success.
 **Commits de código desta rodada:**
 - `ba5f2d8` — rate limit: fallback local para todas as políticas (antes só `login`; endpoints públicos/leitura liberavam em exceção do limiter);
 - `0bdc75e` — token de integração guardado só em hash SHA-256 + prefixo; API deixa de expor token completo; migration `b3e7f1a5c9d2` com backfill e downgrade; tela de integrações usa prefixo e mostra token uma única vez na criação/rotação.
@@ -115,7 +115,9 @@ Check externo "Workers Builds: gasflow" (Cloudflare) falha em todos os PRs; não
 - `ruff check app tests migrations` → **All checks passed**; `mypy app` → **401 arquivos sem erros**.
 - `docker compose --env-file .env.production -f docker-compose.prod.yml -f docker-compose.homeserver.yml -f docker-compose.home-server.yml config -q` → **exit 0**.
 - CI/E2E/Build de `55a967b` → **success** (CI `50835367959` inclui Trivy, E2E `50835367553`, Build `50835371684`).
-- `17cdf45`: E2E `50842441518` = success; Build `50842441484` = success; CI `50842441521` com todos os jobs de aplicação (Backend, Frontend, Migrations, Driver, Desktop, Agent, WhatsApp) = **success**; Trivy em execução no fechamento deste documento.
+- `17cdf45`: E2E `50842441518` = success; Build `50842441484` = success; CI `50842441521` (inclui Trivy) = **success**.
+- `8ffa3d8` (compose `METRICS_KEY` + docs): E2E `50845592435` = success; Build `50845592480` = success; CI `50845592276` (inclui Trivy) = **success**.
+- Observação de infraestrutura: `gasflow-backend` foi recriado às 16:15 UTC com a **mesma imagem** usada antes (imagem local de ~44h, `RestartCount=0`), permanecendo healthy; não foi ação desta sessão. Demais containers seguiram healthy.
 
 ## 8. Bloqueios
 
@@ -131,7 +133,7 @@ Check externo "Workers Builds: gasflow" (Cloudflare) falha em todos os PRs; não
 
 ## 9. Pendências prioritárias
 
-1. Acompanhar até `success` a CI do HEAD atual (`17cdf45`) e do próximo commit documental.
+1. Acompanhar a CI do commit documental seguinte a `8ffa3d8`.
 2. Autorização para corrigir memberships do `admin-001` (plano na seção 5) e comprovar login.
 3. Rodar E2E isolado ampliado em janela dedicada (incluindo cenários de segurança listados na Sprint 2.3.2).
 4. Validar Caddy/Zrok em ambiente controlado e revisar checklist de publicação.
