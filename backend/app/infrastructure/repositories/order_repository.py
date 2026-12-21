@@ -81,10 +81,16 @@ class SQLAlchemyOrderRepository(TenantMixin, OrderRepository):
         model = self._to_model(order)
         model.tenant_id = self.tenant_id
         self.db.add(model)
-        if commit:
-            self.db.commit()
-        else:
-            self.db.flush()
+        try:
+            if commit:
+                self.db.commit()
+            else:
+                self.db.flush()
+        except Exception:
+            # Consistency: never leave the shared session in a pending rollback
+            # state for the caller (public order cleanup/retry, API handlers).
+            self.db.rollback()
+            raise
         self.db.refresh(model)
         return self._to_entity(model)
 
@@ -120,10 +126,25 @@ class SQLAlchemyOrderRepository(TenantMixin, OrderRepository):
         return self._to_entity(model)
 
     def proximo_codigo(self) -> str:
-        last = self._filter_by_tenant(OrderModel).order_by(OrderModel.id.desc()).first()
-        if not last:
-            return "000001"
-        return f"{int(last.codigo) + 1:06d}"
+        """Próximo código numérico sequencial do tenant.
+
+        Não usa "última linha por id": importações/legados podem ter inserido
+        um código maior antes de outro menor, e usar o último id gerava um
+        código já existente (colisão em `uq_order_tenant_codigo`). Varremos
+        os códigos numéricos e ignoramos códigos legados não numéricos,
+        análogo ao repositório de entregadores.
+        """
+        rows = (
+            self._filter_by_tenant(OrderModel)
+            .with_entities(OrderModel.codigo)
+            .all()
+        )
+        maior = 0
+        for (codigo,) in rows:
+            texto = str(codigo or "").strip()
+            if texto.isdigit():
+                maior = max(maior, int(texto))
+        return f"{maior + 1:06d}"
 
     def get_customer_metrics(self, client_codigo: str) -> dict:
         """Retorna métricas CRM derivadas dos pedidos do cliente.

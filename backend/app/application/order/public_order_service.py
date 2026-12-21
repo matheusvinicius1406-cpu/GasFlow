@@ -22,6 +22,7 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Any, Dict, Optional, Tuple
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.application.order.use_cases import CreateOrderUseCase
@@ -227,6 +228,58 @@ class PublicOrderService:
                 logger.warning("public_order.client_create_retry: %s", exc)
         raise PublicOrderError("Não foi possível cadastrar o cliente. Tente novamente.") from last_error
 
+    def _cleanup_failed_idempotency(self, idempotency_key: str) -> None:
+        """Remove a reserva "processing" órfã após falha da criação.
+
+        Se a transação falhou (ex.: colisão de código), primeiro normaliza o
+        estado da sessão; sem rollback, o próprio DELETE levantaria
+        `PendingRollbackError` e deixaria a chave presa.
+        """
+        try:
+            self.db.rollback()
+        except Exception:
+            logger.exception("public_order.rollback_after_failure_failed")
+        try:
+            self.idempotency_repo.delete(idempotency_key, self.tenant_id)
+        except Exception:
+            logger.exception("public_order.idempotency_cleanup_failed")
+
+    def _create_order_with_code_retry(
+        self,
+        use_case: CreateOrderUseCase,
+        order_data: Dict[str, Any],
+    ) -> Order:
+        """Executa o caso de uso tolerando colisão concorrente de código."""
+        for attempt in range(3):
+            try:
+                return use_case.execute(order_data)
+            except ValueError as exc:
+                raise PublicOrderError(str(exc)) from exc
+            except IntegrityError as exc:
+                if attempt >= 2 or not self._is_order_code_collision(exc):
+                    raise
+                logger.warning(
+                    "public_order.order_code_collision_retry attempt=%s",
+                    attempt + 1,
+                )
+                self.db.rollback()
+        raise PublicOrderError(
+            "Não foi possível gerar o código do pedido. Tente novamente."
+        )
+
+    @staticmethod
+    def _is_order_code_collision(exc: Exception) -> bool:
+        """Reconhece violação da unicidade ``(tenant_id, codigo)`` em ordens.
+
+        Cobre SQLite e PostgreSQL sem depender do nome do driver.
+        """
+        text = str(exc).lower()
+        return "uq_order_tenant_codigo" in text or (
+            "orders" in text
+            and "codigo" in text
+            and ("unique" in text or "duplicate key" in text)
+        )
+
     @staticmethod
     def _format_address(customer: Dict[str, Any]) -> str:
         rua = str(customer.get("rua") or "").strip()
@@ -349,7 +402,7 @@ class PublicOrderService:
             return response, False
         except Exception:
             # Nunca deixa uma reserva "processing" órfã segurando a chave.
-            self.idempotency_repo.delete(idempotency_key, self.tenant_id)
+            self._cleanup_failed_idempotency(idempotency_key)
             raise
 
     def _create_order_internal(
@@ -397,10 +450,7 @@ class PublicOrderService:
             "notes": (str(payload.get("notes") or "").strip() or None),
         }
 
-        try:
-            created = use_case.execute(order_data)
-        except ValueError as exc:
-            raise PublicOrderError(str(exc)) from exc
+        created = self._create_order_with_code_retry(use_case, order_data)
 
         self._record_privacy_ack(
             created.codigo,

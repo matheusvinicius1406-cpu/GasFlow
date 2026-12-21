@@ -260,8 +260,14 @@ class SQLAlchemyClientRepository(TenantMixin, ClientRepository):
         return self._to_entity(model)
 
     def proximo_codigo(self) -> str:
-        last = self._filter_by_tenant(ClientModel).order_by(ClientModel.id.desc()).first()
-        if not last:
-            return "000001"
-        next_id = int(last.codigo) + 1
-        return f"{next_id:06d}"
+        rows = (
+            self._filter_by_tenant(ClientModel)
+            .with_entities(ClientModel.codigo)
+            .all()
+        )
+        maior = 0
+        for (codigo,) in rows:
+            texto = str(codigo or "").strip()
+            if texto.isdigit():
+                maior = max(maior, int(texto))
+        return f"{maior + 1:06d}"
