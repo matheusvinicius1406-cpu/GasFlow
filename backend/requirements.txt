@@ -33,7 +33,7 @@ Pillow
 redis
 
 # Métricas Prometheus (/metrics)
-prometheus-client>=0.26.0
+prometheus-client>=0.27.0
 
 # Identidade estável do servidor (Ed25519 + fingerprint do documento
 # /.well-known). Estava instalada só no venv de desenvolvimento: no container
