@@ -92,6 +92,10 @@ services:
       # sem auth se METRICS_PUBLIC=true — em produção deve ficar false e o
       # Prometheus autentica via Bearer/MARCOS_GAS_API_KEY (ver secrets).
       - METRICS_PUBLIC=${METRICS_PUBLIC:-false}
+      # Credencial dedicada de /metrics (opcional). Quando definida, tem
+      # precedência sobre WHATSAPP_SERVICE_KEY. Vazio mantém a compatibilidade
+      # anterior; o segredo deve ser definido no ambiente do deploy, nunca aqui.
+      - METRICS_KEY=${METRICS_KEY:-}
       # ── GasFlow AI multi-provedor (orçamento US$ 0,00) ──────────────
       # Repassadas do --env-file do Home Server. Vazio = provedor sem
       # credencial. Configurar chave NÃO habilita o provedor: *_ENABLED e

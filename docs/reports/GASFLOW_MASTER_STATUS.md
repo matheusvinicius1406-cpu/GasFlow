@@ -1,28 +1,25 @@
 # GASFLOW — Estado Central da Missão
 
-**Data da auditoria:** 21/12/2026
+**Data da auditoria:** 21/12/2026 (ciclo 2)
 **Repositório:** `matheusvinicius1406-cpu/GasFlow` (`main`)
-**Commit-base auditado:** `98d5444` (pós-correções de segurança desta rodada)
-**CI verde comprovada:** `98d5444` — CI (run `50830445827`), E2E (run `50830446167`, repetido uma vez por falha externa de apt do runner) e Build & Push Images (run `50830445872`) = success
+**HEAD atual:** `17cdf45` (merge do PR #116; inclui merges Dependabot 110/111/113/114/115/116/117 sobre `0bdc75e`)
+**Último commit de código com CI completa (incluindo Trivy) validada:** `55a967b` (CI `50835367959`, E2E `50835367553`, Build `50835371684` = success). `17cdf45` tem E2E/Build verdes e todos os jobs de aplicação verdes; Trivy ainda em execução.
+**Commits de código desta rodada:**
+- `ba5f2d8` — rate limit: fallback local para todas as políticas (antes só `login`; endpoints públicos/leitura liberavam em exceção do limiter);
+- `0bdc75e` — token de integração guardado só em hash SHA-256 + prefixo; API deixa de expor token completo; migration `b3e7f1a5c9d2` com backfill e downgrade; tela de integrações usa prefixo e mostra token uma única vez na criação/rotação.
 
 Este é o documento central de estado. Relatórios históricos em `docs/reports/` e `docs/finalizacao/` ficam preservados; quando houver divergência, vale este arquivo.
 
 ## 1. Estado do repositório (verificado em 21/12/2026)
 
-- Branch local `main` sincronizada com `origin/main`; working tree limpo após os commits desta rodada.
-- Histórico recente: `c80fda2` (timeout do teste offline) ← `191b459` (auditoria de rotas + `/login`) ← `03ef396` (sequência de códigos + rollback) ← `dbe7396` (docs Sprint 2.1/2.2).
-- Novos commits desta rodada:
-  - `77189a6` — correções de segurança (ordem dos middlewares, credencial dedicada de `/metrics`, mínimo de 32 bytes para segredo JWT em produção) + testes de regressão;
-  - `7677f4b` — documentos centrais de estado, segurança, homologação e prontidão;
-  - `f8003fa` — teste de ordem dos middlewares comparando por nome (resistente a reload de módulo);
-  - `98d5444` — remoção de import não usado no teste (limpeza de lint).
-- Nenhuma alteração local de terceiros encontrada.
-- 9 PRs Dependabot abertos (110–118), não mesclados em lote; ver seção 6.
+- Branch local `main` sincronizada com `origin/main`; working tree limpo após commits e merges.
+- Commits anteriores relevantes: `55a967b` (docs), `98d5444` (lint), `f8003fa` (teste de middlewares), `7677f4b` (docs), `77189a6` (hardening Sprint 1.3), `c80fda2`, `191b459`, `03ef396`.
+- **PRs Dependabot (9 abertos → nenhum aberto):** 110, 111, 113, 114, 115, 116 e 117 mesclados individualmente (CI do repo verde em cada PR; o check externo "Workers Builds" da Cloudflare falha em todos, não é workflow do repositório); 112 fechado sem merge (incompatível); 118 fechado automaticamente pelo Dependabot após o 117 já resolver `@vitest/coverage-v8` 5.1.2 no lockfile. Detalhes na seção 6.
 - `.env` e segredos não são rastreados; auditoria anterior confirmou 0 segredos em 1.915 arquivos de texto.
 
 ## 2. Infraestrutura operacional (somente leitura)
 
-Stack `gasflow-home-server` com 6 containers **healthy** (4h de uptime na verificação):
+Stack `gasflow-home-server` com 6 containers **healthy** (5h de uptime na verificação):
 
 | Container | Estado |
 |---|---|
@@ -33,13 +30,15 @@ Stack `gasflow-home-server` com 6 containers **healthy** (4h de uptime na verifi
 | `gasflow-postgres` | Up (healthy) |
 | `gasflow-redis` | Up (healthy) |
 
-Nenhum container, volume, reserva Zrok ou dado operacional foi alterado. O banco operacional foi consultado apenas em leitura para diagnóstico de memberships.
+Nenhum container, volume, reserva Zrok ou dado operacional foi alterado. O banco operacional foi consultado apenas em leitura.
+
+**Imagens em uso:** o stack operacional usa imagens **construídas localmente** (`gasflow-home-server-backend`, `-frontend`, etc., a partir de `docker-compose.prod.yml` + overrides `homeserver.yml`/`home-server.yml`, build local). O workflow `Build & Push Images` publica em `ghcr.io/matheusvinicius1406-cpu/GasFlow/gasflow-<serviço>` com tags `latest`, `main` e `sha-<sha>` a cada push em `main` (e tags semver em `v*.*.*`), mas **produção não consome essas imagens automaticamente**. Push normal em `main` não provoca deploy.
 
 ## 3. Aplicações e componentes
 
 | Componente | Diretório | Estado |
 |---|---|---|
-| Backend FastAPI/DDD | `backend/` | Operacional; CI verde em `c80fda2`; `77189a6` em validação de CI |
+| Backend FastAPI/DDD | `backend/` | Operacional; CI verde em `55a967b`; `0bdc75e` e merges em validação de CI |
 | Site público + painel React | `frontend/` | Operacional; rotas públicas `/`, `/produtos`, `/pedir`, `/acompanhar`, `/atendimento`; painel em `/app` e `/admin` |
 | Driver Mobile (React Native) | `mobile/` | CI verde; homologação física pendente (Galaxy S10 não conectado; `adb devices` vazio) |
 | Desktop (Electron) | `desktop/` | CI verde; `dist/` compilado versionado (débito conhecido) |
@@ -47,7 +46,7 @@ Nenhum container, volume, reserva Zrok ou dado operacional foi alterado. O banco
 | Agente de impressão | `agent/` | CI verde |
 | Relay de rastreio | `relay/` | Existe; revisão de credencial compartilhada registrada em auditoria anterior |
 | Infraestrutura | `docker-compose*.yml`, `deploy/` | Operacional; deploy bloqueado por autorização |
-| IA | `backend/app/application/ai` | Guarda de custo zero aplicada em todos os factories (commit anterior `0eec88e`); flag padrão `AI_ZERO_COST_ONLY=true`, `AI_ALLOW_PAID_MODELS=false` |
+| IA | `backend/app/application/ai` | Guarda de custo zero aplicada em todos os factories (`0eec88e`); flag padrão `AI_ZERO_COST_ONLY=true`, `AI_ALLOW_PAID_MODELS=false` (ambas definidas em `.env.production`) |
 | Rust | — | Sem toolchain (`rustc`/`cargo` ausentes), sem `Cargo.toml`, `.rs` ou `src-tauri`; Fase A apenas documental |
 
 ## 4. Matriz de funcionalidades
@@ -61,11 +60,12 @@ Nenhum container, volume, reserva Zrok ou dado operacional foi alterado. O banco
 | Sequência de códigos de pedido/cliente sob concorrência + rollback | CONCLUÍDO E COMPROVADO (local + CI em `c80fda2`) | `test_order_and_client_code_sequence.py`, `test_public_orders.py` |
 | Site público React (rotas e redirects) | CONCLUÍDO E COMPROVADO (Vitest + CI) | `frontend/src/features/public-signup/__tests__`, suíte frontend |
 | Auth/RBAC/sessões | Implementado e testado localmente/CI; **login do admin bloqueado na operação por dados** (`AMBIGUOUS_MEMBERSHIP`) | `test_company_context_fail_closed.py`, diagnóstico seção 5 |
-| Middlewares globais, CORS, rate limit, headers | Sprint 1.3 consolidada em código (ordem dos headers, `/metrics` dedicado, JWT ≥32 bytes em produção) | commit `77189a6`, `test_sprint_1_3_security_hardening.py` |
-| Rate limit distribuído via Redis multi-worker | Implementado (`RATE_LIMIT_MODE=redis`); padrão `memory` fora do compose de produção — validar configuração antes do deploy | `core/rate_limit.py`, `test_rate_limit_redis.py` |
-| Auditoria dos endpoints públicos | Revisão estática concluída nesta rodada; ver `GASFLOW_SECURITY_AUDIT.md` | — |
-| E2E Playwright no CI | CONCLUÍDO E COMPROVADO (workflow E2E success em `c80fda2`) | GitHub Actions |
-| E2E isolado local com cenários extras de segurança/concorrência | PENDENTE (não executado localmente nesta rodada para não sobrecarregar o Home Server com imagens/builds simultâneos à stack operacional; cenários cobertos por testes de backend) | — |
+| Middlewares globais, CORS, rate limit, headers | Sprint 1.3 consolidada em código; fallback local do rate limit agora vale para todas as políticas (`ba5f2d8`) | `test_sprint_1_3_security_hardening.py`, `test_rate_limit_hardening.py` |
+| Rate limit distribuído via Redis multi-worker | Código Redis + fallback local com circuito; `docker-compose.prod.yml` usa `RATE_LIMIT_MODE=${RATE_LIMIT_MODE:-redis}`; `.env.production` define a variável (valor não verificado por não ler segredos/config operacional) e `BACKEND_WORKERS` definido (override homeserver indica 1 worker) | `core/rate_limit.py`, `test_rate_limit_redis.py` |
+| Tokens de integração (`POST /integrations/import`) | **Corrigido em código** (`0bdc75e`): armazenamento só em hash SHA-256, prefixo para identificação, comparação em tempo constante, integração inativa recusada, rotação invalida token antigo; migration com backfill/downgrade testada em SQLite; **deploy da migration NÃO aplicado** | `test_integrations.py`, migration `b3e7f1a5c9d2` |
+| Acompanhamento/auditoria de endpoints públicos | Revisão estática concluída; ver `GASFLOW_SECURITY_AUDIT.md` | — |
+| E2E Playwright no CI | CONCLUÍDO E COMPROVADO (E2E success em `55a967b` e `17cdf45`) | GitHub Actions |
+| E2E isolado local com cenários extras de segurança/concorrência | PENDENTE (janela dedicada; não executado para não sobrecarregar o Home Server) | — |
 | Operação completa pedido → painel → entrega → estoque → financeiro → relatório | PARCIALMENTE IMPLEMENTADO / bloqueado por homologação operacional e login admin | ver seção 5 |
 | Homologação física Driver (S10 Android 12) | BLOQUEADO POR DEPENDÊNCIA EXTERNA (sem dispositivo conectado) | `adb devices` vazio |
 | Homologação real WhatsApp (Baileys) / OSRM / PSP | BLOQUEADO POR DEPENDÊNCIA EXTERNA (sem credenciais/dispositivo autorizados) | — |
@@ -89,37 +89,41 @@ Consulta ao PostgreSQL operacional (`auth_memberships` + `auth_users` associaç�
   5. Rollback: restaurar as 3 linhas a partir do backup/`INSERT` inverso.
 - Não há migration de código necessária.
 
-## 6. PRs Dependabot (revisão individual registrada — nenhum mesclado)
+## 6. PRs Dependabot — revisão individual concluída (21/12/2026)
 
 | PR | Dependência | Avaliação | Decisão |
 |---|---|---|---|
-| 110 | `@playwright/test` 1.65.2 → 1.66.0 (patch) | Baixo risco; CI do PR verde, porém check externo "Workers Builds: gasflow" (Cloudflare) falhou — não é workflow do repo | Não mesclado; validar o check externo ou mesclar em janela dedicada |
-| 111 | `cryptography` >=42 → >=51.0.1 (major) | Salto major; pode afetar TLS/JWT libs | Requer validação dedicada antes do merge |
-| 112 | `protobuf` 6.33.6 → 7.37.0 (major) | Salto major; impacto em dependências gRPC/telemetria | Requer validação dedicada |
-| 113 | `eslint` 10.12.0 → 10.17.0 (minor, dev) | Baixo risco; lockfile com muitas mudanças transitivas | Requer rodar lint do WhatsApp antes |
-| 114 | `pyyaml` 6.0.3 → 6.0.5 (patch) | Baixo risco | Candidato seguro para janela dedicada |
-| 115 | `prometheus-client` 0.26.0 → 0.27.0 (minor) | Baixo/médio risco em `/metrics` | Validar coleta Prometheus antes |
-| 116 | grupo React (react 19.3.1, react-router 7.18.8, jest-dom 8.0.0 major etc.) | Inclui major `@testing-library/jest-dom` 7→8 | Requer validação de testes frontend antes |
-| 117 | grupo Vite (vite 8.4.4, vitest 5.1.2, plugin-react 6.3.1) | Lockfile extenso ($+236/-217$), mas versões minor | Validar build+testes frontend |
-| 118 | `@vitest/coverage-v8` 5.0.1 → 5.1.2 (minor) | Baixo risco; acoplado ao grupo Vite | Avaliar junto com PR 117 |
+| 110 | `@playwright/test` 1.65.2 → 1.66.0 (minor, dev/e2e) | CI do repo verde no PR; mudança minor sem breaking notes | **MESCLADO** |
+| 111 | `cryptography` >=42 → >=51.0.1 (piso) | Python 3.14 tem wheel; API usada (Ed25519/serialization) não afetada; piso sobe para versão já resolvida | **MESCLADO** |
+| 112 | `protobuf` 6.33.6 → 7.37.0 (major) | `ortools==9.15.6755` (pinado em `constraints.txt`) exige `protobuf<6.34,>=6.33.1` — incompatível | **FECHADO sem merge** (comentário registrado no PR) |
+| 113 | `eslint` 10.12.0 → 10.17.0 (minor, dev/whatsapp) | CI do PR verde (lint/testes WhatsApp) | **MESCLADO** |
+| 114 | `pyyaml` 6.0.3 → 6.0.5 (patch) | Baixo risco; CI verde | **MESCLADO** |
+| 115 | `prometheus-client` 0.26.0 → 0.27.0 (minor) | Drop de Python 3.9; projeto em 3.14; CI verde | **MESCLADO** |
+| 116 | grupo React (react 19.3.1, react-router-dom 7.18.8, react-hook-form 7.93.0, `@testing-library/jest-dom` 8.0.0, `@types/react` 19.3.4) | `jest-dom` 8 só remove suporte a Vitest <5; projeto usa Vitest 5; typecheck+build+testes frontend verdes no PR | **MESCLADO** |
+| 117 | grupo Vite (vite 8.4.4, vitest 5.1.2, plugin-react 6.3.1) | Minor/patch; frontend verde no PR | **MESCLADO** |
+| 118 | `@vitest/coverage-v8` 5.0.1 → 5.1.2 | Após o 117, lockfile já resolveu 5.1.2; Dependabot fechou como "up-to-date" | **FECHADO pelo Dependabot (já resolvido)** |
 
-Nenhum PR foi aprovado ou rejeitado definitivamente nesta rodada; todos são `MERGEABLE` no Git.
+Check externo "Workers Builds: gasflow" (Cloudflare) falha em todos os PRs; não é workflow do repositório. Nenhum PR aberto restante.
 
 ## 7. Testes e evidências desta rodada
 
-- `pytest tests/test_sprint_1_3_security_hardening.py tests/test_auth_negative_matrix.py -q` → **29 passed**.
-- `pytest tests/test_public_orders.py tests/test_public_catalog.py tests/test_public_contact.py tests/test_public_tracking.py tests/test_public_signup.py tests/test_company_context_fail_closed.py tests/test_membership_canonical_bootstrap_atomic.py -q` → **96 passed**.
-- `ruff check` nos arquivos alterados → **All checks passed**.
-- `mypy app` → **401 arquivos sem erros**.
-- CI/E2E/Build de `c80fda2` → **success** (runs `50820596978`, `50820597049`, `50820597073`).
-- CI/E2E/Build de `98d5444` → **success** (CI `50830445827`, E2E `50830446167` após 1 repetição, Build `50830445872`). O primeiro E2E falhou por erro externo do runner (apt `packages.microsoft.com` 403); o rerun passou.
+- `pytest tests/test_rate_limit_hardening.py tests/test_rate_limit_redis.py tests/test_rate_limit_behavior.py -q` → **39 passed**.
+- `pytest tests/test_integrations.py tests/test_migrations_schema_alignment.py -q` → **18 passed**.
+- `pytest tests/test_app_integrity.py -q` → **4 passed**.
+- Round-trip da migration `b3e7f1a5c9d2` em SQLite descartável (upgrade a partir de `a9d4e2f7c1b0` com token legado em texto claro → hash/prefixo corretos; downgrade gera tokens novos; re-upgrade re-hasheia) → **OK**.
+- Frontend: `npx vitest run src/features/settings/IntegrationsPage.test.tsx` → **5 passed**; `tsc --noEmit` e ESLint nos arquivos alterados → **OK**.
+- `ruff check app tests migrations` → **All checks passed**; `mypy app` → **401 arquivos sem erros**.
+- `docker compose --env-file .env.production -f docker-compose.prod.yml -f docker-compose.homeserver.yml -f docker-compose.home-server.yml config -q` → **exit 0**.
+- CI/E2E/Build de `55a967b` → **success** (CI `50835367959` inclui Trivy, E2E `50835367553`, Build `50835371684`).
+- `17cdf45`: E2E `50842441518` = success; Build `50842441484` = success; CI `50842441521` com todos os jobs de aplicação (Backend, Frontend, Migrations, Driver, Desktop, Agent, WhatsApp) = **success**; Trivy em execução no fechamento deste documento.
 
 ## 8. Bloqueios
 
 | Item | Tipo | O que falta |
 |---|---|---|
 | Remover memberships de laboratório de `admin-001` | BLOQUEADO POR AUTORIZAÇÃO | Aprovação do dono para alteração de dados + backup prévio |
-| Deploy em produção / migrations / rotação de segredos | BLOQUEADO POR AUTORIZAÇÃO | Aprovação explícita e plano de rollback revisado |
+| Deploy em produção / migrations (inclui `b3e7f1a5c9d2`) / rotação de segredos | BLOQUEADO POR AUTORIZAÇÃO | Aprovação explícita e plano de rollback revisado |
+| Definir `METRICS_KEY` no ambiente operacional | BLOQUEADO POR AUTORIZAÇÃO (decisão do dono) | Criar segredo e aplicar no deploy; compose já repassa a variável ao backend |
 | Homologação Driver S10 | BLOQUEADO POR DEPENDÊNCIA EXTERNA | Dispositivo conectado/autorizado |
 | Homologação WhatsApp real / OSRM / PSP | BLOQUEADO POR DEPENDÊNCIA EXTERNA | Credenciais e autorização de envio controlado |
 | POC Rust/Tauri | BLOQUEADO POR DEPENDÊNCIA EXTERNA | Toolchain Rust instalado (exige decisão do dono) |
@@ -127,12 +131,12 @@ Nenhum PR foi aprovado ou rejeitado definitivamente nesta rodada; todos são `ME
 
 ## 9. Pendências prioritárias
 
-1. Aguardar CI verde de `77189a6`.
+1. Acompanhar até `success` a CI do HEAD atual (`17cdf45`) e do próximo commit documental.
 2. Autorização para corrigir memberships do `admin-001` (plano na seção 5) e comprovar login.
-3. Rodar E2E isolado ampliado em janela dedicada (incluindo os cenários de segurança listados na Sprint 2.3.2).
+3. Rodar E2E isolado ampliado em janela dedicada (incluindo cenários de segurança listados na Sprint 2.3.2).
 4. Validar Caddy/Zrok em ambiente controlado e revisar checklist de publicação.
 5. Homologação operacional controlada (pedido → entrega → estoque → financeiro → relatório).
-6. Revisar e decidir os PRs Dependabot individualmente.
+6. Confirmar valor efetivo de `RATE_LIMIT_MODE` no `.env.production` na janela de deploy (sem expor segredos).
 7. Atualizar docs de arquitetura/Rust quando houver decisão.
 
 ## 10. Próximas ações

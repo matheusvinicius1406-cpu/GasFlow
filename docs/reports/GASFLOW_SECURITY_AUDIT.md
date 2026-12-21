@@ -1,8 +1,16 @@
 # GASFLOW — Auditoria de Segurança (atualizada em 21/12/2026)
 
-Escopo: revisão estática e correções autorizadas de código/testes/configuração versionada. Sem deploy, sem alteração de dados operacionais, sem rotação de credenciais. Commit final com CI/E2E/Build verdes: `98d5444`.
+Escopo: revisão estática e correções autorizadas de código/testes/configuração versionada. Sem deploy, sem alteração de dados operacionais, sem rotação de credenciais. Último commit de código com CI/E2E/Build verdes: `55a967b`. Correções novas desta rodada em `ba5f2d8` e `0bdc75e` (validação de CI em `17cdf45`).
 
-## 1. Correções aplicadas nesta rodada (`77189a6`)
+## 0. Correções desta rodada (ciclo 2)
+
+| Item | Arquivo | Correção | Teste |
+|---|---|---|---|
+| Token de importação em texto claro | `backend/app/infrastructure/repositories/integration_model.py`, `backend/app/presentation/api/integrations.py`, `backend/migrations/versions/b3e7f1a5c9d2_integration_token_hash.py` | Token passa a ser armazenado só como hash SHA-256 (hex único) + prefixo de 10 caracteres. `POST /integrations/import` compara hash em tempo constante (`hmac.compare_digest`) e recusa integração inativa. Listagem/GET nunca devolvem token; token completo só aparece na criação e na rotação. Migration faz backfill dos tokens existentes (agentes atuais continuam válidos) e tem downgrade documentado (gera tokens novos, pois o hash é irreversível). | `test_integrations.py` (token só em hash; rotação invalida antigo; inativa recusada), migration round-trip SQLite |
+| Rate limit em falha do limiter | `backend/app/core/rate_limit.py` | Em exceção do backend (ex.: Redis cai entre o ping e o check), **toda** política tenta o limiter local antes de degradar (antes só `login`; `read`/público liberavam). Falha aberta só quando Redis e limiter local falham em política não sensível; `login` nega com 503. | `test_rate_limit_hardening.py`, `test_rate_limit_redis.py`, `test_rate_limit_behavior.py` |
+| `METRICS_KEY` não repassada pelo compose | `docker-compose.prod.yml` | Backend passa a receber `METRICS_KEY=${METRICS_KEY:-}`; quando definida no deploy tem precedência sobre `WHATSAPP_SERVICE_KEY`. `.env.production` atual **não** define `METRICS_KEY` (verificado sem ler valores); ativação futura exige decisão do dono. | `docker compose config -q` exit 0; `test_sprint_1_3_security_hardening.py` |
+
+## 1. Correções aplicadas no ciclo anterior (`77189a6`)
 
 | Item | Arquivo | Correção | Teste |
 |---|---|---|---|
@@ -20,9 +28,9 @@ Escopo: revisão estática e correções autorizadas de código/testes/configura
 | `/metrics` compartilhava chave do WhatsApp | **Mitigado em código** com `METRICS_KEY` (opcional). Ativar em produção exige definição de nova credencial e deploy — **BLOQUEADO POR AUTORIZAÇÃO**. |
 | Segredo JWT de ambiente sem mínimo de tamanho em produção | **Corrigido** em `77189a6`. |
 | `admin-001` com 4 memberships → `AMBIGUOUS_MEMBERSHIP` | **Causa comprovada por dados** (3 memberships de laboratório + `default`). Comportamento fail-closed do código está correto e testado. Remediação de dados preparada em `GASFLOW_MASTER_STATUS.md` §5 — **BLOQUEADO POR AUTORIZAÇÃO**. |
-| Tokens de integração importados (`POST /integrations/import`) em texto claro | **Pendente** — exige desenho de hash/rotação e migration; não aplicado nesta rodada. |
-| Rate limit padrão `memory` (multi-worker multiplica limite) | **Pendente de validação operacional** — código Redis existe; conferir `RATE_LIMIT_MODE=redis` no compose de produção antes do deploy. |
-| `/metrics` usa chave compartilhada enquanto `METRICS_KEY` não for configurada | **Pendente de decisão do dono** (criar segredo e aplicar no deploy). |
+| Tokens de integração importados (`POST /integrations/import`) em texto claro | **Corrigido em código** em `0bdc75e`: hash SHA-256 + prefixo, comparação em tempo constante, inativa recusada. Migration `b3e7f1a5c9d2` validada em SQLite (backfill/downgrade) e PostgreSQL zerado (CI Migrations). **Deploy da migration e rotação dos tokens existentes ficam para a janela autorizada.** |
+| Rate limit padrão `memory` (multi-worker multiplica limite) | **Mitigado/verificado em código** — `docker-compose.prod.yml` usa `RATE_LIMIT_MODE=${RATE_LIMIT_MODE:-redis}`; `.env.production` define a variável (valor não verificado por política de não ler segredos). `BACKEND_WORKERS` definido; override homeserver indica 1 worker. Fallback local agora cobre todas as políticas (`ba5f2d8`). Confirmar valor efetivo na janela de deploy. |
+| `/metrics` usa chave compartilhada enquanto `METRICS_KEY` não for configurada | **Código e compose prontos** (`METRICS_KEY` repassada em `docker-compose.prod.yml`); `.env.production` não define a chave. **Pendente de decisão do dono** (criar segredo e aplicar no deploy) — BLOQUEADO POR AUTORIZAÇÃO. |
 | `resolve_jwt_secret` com arquivo gerado em produção | Já falha alto se arquivo existir com conteúdo inválido (`strict_if_invalid`). Mantido. |
 | Desktop `dist/` versionado sem assinatura | Débito conhecido, sem alteração. |
 | Sem SAST/DAST (apenas Trivy) | Pendente; Trivy está no CI. |
@@ -41,10 +49,16 @@ Escopo: revisão estática e correções autorizadas de código/testes/configura
 
 Nenhuma falha crítica ou alta foi identificada nesses endpoints nesta revisão. Itens de robustez futuros: rotação do segredo de acompanhamento, observabilidade de abuso (métricas/alertas de 429) e testes de carga controlada.
 
+## 3.1 Dependabot — risco de dependências
+
+- 7 PRs mesclados individualmente após CI verde no repo (110 Playwright, 111 cryptography >=51.0.1, 113 ESLint, 114 PyYAML, 115 prometheus-client, 116 grupo React, 117 grupo Vite); 118 já resolvido pelo 117; 112 (`protobuf` 7.x) **rejeitado** por incompatibilidade com `ortools==9.15.6755` (`protobuf<6.34`).
+- `cryptography` 51.x foi verificado contra o uso do projeto (Ed25519/serialization) — sem breaking changes aplicáveis; wheels cp314 disponíveis.
+- Nenhuma vulnerabilidade crítica/alta conhecida em aberto nos scans do CI (Trivy verde em `55a967b`).
+
 ## 4. Itens que exigem autorização antes de executar
 
 1. Alteração de memberships/usuários no banco operacional para desbloquear o admin.
-2. Deploy das correções desta rodada em produção.
+2. Deploy das correções desta rodada em produção (inclui migration `b3e7f1a5c9d2` que hasheia os tokens de integração existentes; agentes continuam funcionando após o backfill).
 3. Definição/rotação de `METRICS_KEY` e demais segredos ativos.
 4. Aplicação de migrations ou alteração de dados reais.
 5. Publicação de endpoints/testes que gerem pedidos ou mensagens reais.
