@@ -217,15 +217,18 @@ def _consume(key: str, policy_name: str, max_requests: int, window: int) -> Opti
         return _limiter.check(key, max_requests, window)
     except Exception:
         logger.exception("Rate limiter failed (policy=%s)", policy_name)
-        if policy_name not in FAIL_CLOSED_POLICIES:
-            # Endpoint não sensível: indisponibilidade de cache não pode
-            # derrubar a API inteira. O bucket por worker é aceitável aqui.
-            return True, {}
+        # Qualquer política (inclusive endpoints públicos) tenta o limiter
+        # local antes de degradar: proteção por worker ainda conta pedidos e
+        # evita que a falha do contador vire desproteção silenciosa.
         try:
             return _fallback_limiter.check(key, max_requests, window)
         except Exception:
-            logger.exception("Fallback limiter failed — denying %s request", policy_name)
-            return None
+            logger.exception("Fallback limiter failed (policy=%s)", policy_name)
+            if policy_name in FAIL_CLOSED_POLICIES:
+                return None
+            # Só quando os dois contadores falham: endpoint não sensível não
+            # derruba a API inteira (decisão documentada).
+            return True, {}
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):

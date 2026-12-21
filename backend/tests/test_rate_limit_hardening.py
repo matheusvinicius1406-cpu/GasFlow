@@ -131,13 +131,33 @@ class TestFalhaDoLimiter:
 
         assert _consume("k", "login", 5, 300) is None  # chamador responde 503
 
-    def test_politica_nao_sensivel_nao_derruba_a_api(self, monkeypatch):
+    def test_politica_nao_sensivel_cai_para_o_limiter_local(self, monkeypatch):
         def _boom(*_a, **_k):
             raise RuntimeError("redis down")
 
         monkeypatch.setattr(rate_limit._limiter, "check", _boom)
+        monkeypatch.setattr(
+            rate_limit, "_fallback_limiter", rate_limit.SlidingWindowRateLimiter()
+        )
 
-        assert _consume("k", "read", 120, 60) == (True, {})
+        resultado = _consume("k-fallback", "read", 120, 60)
+        assert resultado is not None
+        allowed, headers = resultado
+        assert allowed is True
+        # o balde local respondeu e emite os headers de limite
+        assert headers.get("X-RateLimit-Limit") == "120"
+        assert headers.get("X-RateLimit-Remaining") == "119"
+
+    def test_politica_nao_sensivel_falha_aberta_so_sem_contador(self, monkeypatch):
+        # Documentado: só quando Redis E limiter local falham um endpoint não
+        # sensível libera a requisição, para não derrubar a API inteira.
+        def _boom(*_a, **_k):
+            raise RuntimeError("sem contador")
+
+        monkeypatch.setattr(rate_limit._limiter, "check", _boom)
+        monkeypatch.setattr(rate_limit._fallback_limiter, "check", _boom)
+
+        assert _consume("k-failopen", "read", 120, 60) == (True, {})
 
     def test_cgnat_clientes_diferentes_buckets_diferentes(self):
         # Mesmo IP público, identidades distintas: o balde de um não é o do outro
