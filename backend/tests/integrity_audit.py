@@ -98,22 +98,80 @@ def strip_prefix(path: str) -> str:
 
 # ── Coletores: frontend ───────────────────────────────────────────────────
 
-_ROUTE_RE = re.compile(r'<Route\s+path="([^"]*)"')
+_ROUTE_TAG_RE = re.compile(r"<(/?)(Route)(?=[\s/>])")
+_ROUTE_PATH_RE = re.compile(r"""\bpath\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 _HREF_RE = re.compile(r"""href:\s*'([^']+)'""")
 _TO_RE = re.compile(r"""(?:to|href)\s*=\s*["'`]([^"'`]+)""")
 _NAVIGATE_RE = re.compile(r"""navigate\(\s*["'`]([^"'`]+)""")
 _API_CALL_RE = re.compile(r"""apiClient\.(get|post|put|patch|delete)\(\s*(`[^`]*`|'[^']*'|"[^"]*")""")
 
 
+def _find_tag_end(source: str, start: int) -> int:
+    """Índice do `>` que fecha a tag JSX iniciada em `start`.
+
+    Atributos como `element={<Permissao ...>...}` contêm `>` dentro de
+    chaves; por isso o fechamento só é aceito fora de `{...}` e de strings.
+    """
+    depth = 0
+    quote: str | None = None
+    i = start
+    while i < len(source):
+        ch = source[i]
+        if quote:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+        elif ch in "\"'`":
+            quote = ch
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth = max(0, depth - 1)
+        elif ch == ">" and depth == 0:
+            return i
+        i += 1
+    return len(source) - 1
+
+
+def _route_paths_from_source(source: str) -> set[str]:
+    """Extrai rotas de App.tsx resolvendo `<Route>` aninhados.
+
+    React Router aceita filhos relativos (`path="orders"` sob `path="/app"`):
+    o caminho público é a concatenação com o pai, não `/orders`. Rotas sem
+    `path` (layout) preservam o pai; `index` corresponde ao próprio pai.
+    """
+    routes: set[str] = {"/"}
+    stack: list[str] = []
+    for match in _ROUTE_TAG_RE.finditer(source):
+        if match.group(1) == "/":
+            if stack:
+                stack.pop()
+            continue
+        start = match.start()
+        end = _find_tag_end(source, start)
+        tag = source[start : end + 1]
+        base = stack[-1] if stack else ""
+        path_match = _ROUTE_PATH_RE.search(tag)
+        if path_match:
+            raw = (path_match.group(1) or path_match.group(2) or "").strip()
+            if raw:
+                if raw.startswith("/"):
+                    resolved = normalize_path(raw)
+                else:
+                    parent = base.rstrip("/")
+                    resolved = normalize_path(f"{parent}/{raw}" if parent else f"/{raw}")
+                routes.add(resolved)
+                base = resolved
+        if not tag.rstrip().endswith("/>"):
+            stack.append(base)
+    return routes
+
+
 def frontend_routes() -> set[str]:
     """Toda rota declarada em App.tsx (aninhadas viram caminho absoluto)."""
-    routes: set[str] = {"/"}
-    for raw in _ROUTE_RE.findall(_read(FRONTEND / "App.tsx")):
-        raw = raw.strip()
-        if not raw:
-            continue
-        routes.add(normalize_path(raw if raw.startswith("/") else "/" + raw))
-    return routes
+    return _route_paths_from_source(_read(FRONTEND / "App.tsx"))
 
 
 def nav_hrefs() -> set[str]:

@@ -44,3 +44,40 @@ def test_nav_link_findings_accepts_route_reached_by_link() -> None:
     routes = {"/", "/orders", "/orders/new"}
     findings = audit._nav_link_findings(routes, {"/"}, {"/orders"})
     assert findings == []
+
+
+def test_frontend_routes_resolve_nested_relative_paths_and_pathless_layouts() -> None:
+    source = """
+      <Routes>
+        <Route element={<PublicLayout />}>
+          <Route path="/" element={<Home />} />
+          <Route path="/produtos" element={<Catalog />} />
+        </Route>
+        <Route path="/app" element={<Layout />}>
+          <Route index element={<Dashboard />} />
+          <Route path="orders" element={<Orders />} />
+          <Route path="orders/:codigo" element={<Detail />} />
+          <Route
+            path="finance"
+            element={
+              <PermissionRoute permissions={['finance.read']}>
+                <Finance />
+              </PermissionRoute>
+            }
+          />
+        </Route>
+        <Route path="/admin" element={<Layout />}>
+          <Route path="users" element={<Users />} />
+        </Route>
+      </Routes>
+    """
+    assert audit._route_paths_from_source(source) == {
+        "/",
+        "/produtos",
+        "/app",
+        "/app/orders",
+        "/app/orders/*",
+        "/app/finance",
+        "/admin",
+        "/admin/users",
+    }

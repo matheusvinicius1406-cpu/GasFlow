@@ -99,6 +99,11 @@
       "check": "tela-sem-link",
       "target": "/reports/heatmap",
       "reason": "Redirect legado para /finance?secao=mapa-de-calor; mantido para bookmarks antigos."
+    },
+    {
+      "check": "tela-sem-link",
+      "target": "/login",
+      "reason": "Redirect legado de compatibilidade para /app/login (Sprint 2.2); não é tela nem entrada de menu."
     }
   ]
 }
