@@ -126,6 +126,12 @@ def resolve_jwt_secret(
     if not env_secret:
         env_secret = next((v for v in settings_values if v), "")
     if env_secret:
+        # Em produção, segredo curto de ambiente é erro de configuração —
+        # nunca aceitar silenciosamente (o docstring documenta ≥32 bytes).
+        if environment == "production" and len(env_secret.encode("utf-8")) < 32:
+            raise RuntimeError(
+                f"{env_var} deve ter ao menos 32 bytes em produção."
+            )
         return env_secret
 
     path = os.getenv(file_env_var) or os.path.join(tempfile.gettempdir(), "gasflow", default_file_name)

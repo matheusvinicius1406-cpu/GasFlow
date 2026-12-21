@@ -73,6 +73,9 @@ class Settings(BaseModel):
     # nao le a metrica sem METRICS_PUBLIC=1 (rede interna do compose) ou sem
     # a chave de servico (X-GasFlow-Key / Authorization Bearer).
     metrics_public: bool = env_flag("METRICS_PUBLIC", False)
+    # Credencial dedicada do /metrics (opcional). Quando definida, substitui
+    # o uso da chave de serviço compartilhada (`whatsapp_service_key`).
+    metrics_key: str = os.getenv("METRICS_KEY", "")
 
     # /webhooks/alerts (receiver do Alertmanager) exige o segredo no header
     # `X-Alert-Secret` ou `Authorization: Bearer` quando definido. Sem

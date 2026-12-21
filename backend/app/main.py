@@ -277,19 +277,7 @@ app = FastAPI(
     openapi_url="/openapi.json" if settings.docs_enabled else None,
 )
 
-# Security headers (applied first = outermost)
-app.add_middleware(SecurityHeadersMiddleware)
-
-# Prometheus metrics (requisições + latência)
-app.add_middleware(MetricsMiddleware)
-
-# Request logging
-app.add_middleware(LoggingMiddleware)
-
-# Rate limiting
-app.add_middleware(RateLimitMiddleware)
-
-# CORS
+# CORS (adicionado primeiro = mais interno)
 # F10.4: a página pública de cadastro (Vercel) chama a API direto do
 # navegador — a origem dela entra junto (PUBLIC_SIGNUP_ORIGINS), sem
 # precisar abrir CORS_ORIGINS do admin. Dedup para não repetir entrada.
@@ -301,6 +289,20 @@ app.add_middleware(
     allow_methods=settings.cors_methods,
     allow_headers=settings.cors_headers,
 )
+
+# Rate limiting
+app.add_middleware(RateLimitMiddleware)
+
+# Request logging
+app.add_middleware(LoggingMiddleware)
+
+# Prometheus metrics (requisições + latência)
+app.add_middleware(MetricsMiddleware)
+
+# Security headers — adicionado por último = mais externo. Assim, respostas
+# curtas geradas por CORS (preflight) e rate limit (429/503) também recebem
+# os headers. Em Starlette, o último `add_middleware` fica no topo da pilha.
+app.add_middleware(SecurityHeadersMiddleware)
 
 # Initialize database (creates tables if not using migrations)
 init_db()
@@ -319,7 +321,9 @@ def _metrics_allowed(request: Request) -> bool:
     """
     if settings.metrics_public:
         return True
-    key = settings.whatsapp_service_key
+    # Credencial dedicada (METRICS_KEY) tem precedência. Sem ela, mantém a
+    # chave de serviço atual para compatibilidade (rotação é decisão do dono).
+    key = settings.metrics_key or settings.whatsapp_service_key
     if not key:
         return False
     supplied = request.headers.get("X-GasFlow-Key")
