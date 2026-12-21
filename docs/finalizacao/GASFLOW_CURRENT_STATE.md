@@ -1,5 +1,7 @@
 # GASFLOW — Estado Atual (Fase Zero da missão Ultimate Engineering)
 
+> **Superado em 21/12/2026:** o estado central vigente está em `docs/reports/GASFLOW_MASTER_STATUS.md`. Este documento fica preservado como registro histórico da auditoria de 19/12/2026.
+
 **Data:** 19/12/2026 · **Repositório:** `matheusvinicius1406-cpu/GasFlow` · **HEAD reconciliado:** `fa395a2` (18/12/2026 18:31 -03)
 **Definição permanente:** o GasFlow é sistema de **uma única empresa**, não é SaaS. O código multi-tenant existente será simplificado com segurança, nunca removido indiscriminadamente.
 
