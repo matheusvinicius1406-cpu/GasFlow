@@ -1,14 +1,14 @@
 # GASFLOW — Homologação Operacional
 
 **Data:** 21/12/2026
-**Commit de referência:** `77189a6` (CI em execução); última CI/D/E2E/Build verdes: `c80fda2`.
+**Commit de referência:** `98d5444` — CI, E2E e Build verdes.
 
 ## Ambiente e evidenciado
 
 | Ambiente | Estado | Evidência |
 |---|---|---|
 | Local (testes unitários/focados) | Verificado nesta rodada | 29 + 96 testes backend aprovados; ruff e mypy (401 arquivos) sem erros |
-| CI (GitHub Actions) | Verde em `c80fda2` | CI `50820596978`, E2E `50820597049`, Build & Push `50820597073` = success |
+| CI (GitHub Actions) | Verde em `98d5444` | CI `50830445827`, E2E `50830446167` (após rerun) e Build & Push `50830445872` = success |
 | Ambiente isolado E2E local (`docker-compose.e2e.yml`) | Não executado nesta rodada | Não subir builds pesados simultâneos à stack operacional no Home Server; previsto em janela dedicada |
 | Staging | Não existe separado | Ambiente isolado/E2E é a única pré-produção |
 | Dispositivo físico (Galaxy S10 SM-G973F, Android 12) | Bloqueado | `adb devices` sem dispositivos conectados |

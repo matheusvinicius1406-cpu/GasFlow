@@ -1,6 +1,6 @@
 # GASFLOW — Auditoria de Segurança (atualizada em 21/12/2026)
 
-Escopo: revisão estática e correções autorizadas de código/testes/configuração versionada. Sem deploy, sem alteração de dados operacionais, sem rotação de credenciais.
+Escopo: revisão estática e correções autorizadas de código/testes/configuração versionada. Sem deploy, sem alteração de dados operacionais, sem rotação de credenciais. Commit final com CI/E2E/Build verdes: `98d5444`.
 
 ## 1. Correções aplicadas nesta rodada (`77189a6`)
 

@@ -1,7 +1,7 @@
 # GASFLOW — Prontidão para Publicação
 
 **Data:** 21/12/2026
-**Commit candidato:** `77189a6` (aguardar CI/E2E/Build verdes antes de qualquer publicação)
+**Commit candidato:** `98d5444` (CI, E2E e Build verdes)
 **Estado:** PENDENTE / BLOQUEADO POR AUTORIZAÇÃO — nenhum deploy foi executado.
 
 ## Checklist de prontidão
@@ -9,7 +9,7 @@
 | Item | Estado |
 |---|---|
 | Base de código sincronizada com `origin/main` | OK |
-| CI, E2E e Build & Push verdes no commit candidato | Verificar run de `77189a6`; `c80fda2` estava verde |
+| CI, E2E e Build & Push verdes no commit candidato | OK em `98d5444` (CI `50830445827`, E2E `50830446167`, Build `50830445872`) |
 | Sem segredos no diff | OK (revisão manual; nenhum `.env` alterado) |
 | Correções de segurança da Sprint 1.3 aplicadas em código | OK (`77189a6`) |
 | Login administrativo funcionando | BLOQUEADO por dados (`AMBIGUOUS_MEMBERSHIP`) — requer autorização para corrigir memberships |

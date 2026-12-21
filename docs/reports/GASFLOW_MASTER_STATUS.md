@@ -2,8 +2,8 @@
 
 **Data da auditoria:** 21/12/2026
 **Repositório:** `matheusvinicius1406-cpu/GasFlow` (`main`)
-**Commit-base auditado:** `77189a6` (pós-correções de segurança desta rodada)
-**CI verde comprovada anteriormente:** `c80fda2` (CI, E2E e Build & Push Images = success)
+**Commit-base auditado:** `98d5444` (pós-correções de segurança desta rodada)
+**CI verde comprovada:** `98d5444` — CI (run `50830445827`), E2E (run `50830446167`, repetido uma vez por falha externa de apt do runner) e Build & Push Images (run `50830445872`) = success
 
 Este é o documento central de estado. Relatórios históricos em `docs/reports/` e `docs/finalizacao/` ficam preservados; quando houver divergência, vale este arquivo.
 
@@ -11,7 +11,11 @@ Este é o documento central de estado. Relatórios históricos em `docs/reports/
 
 - Branch local `main` sincronizada com `origin/main`; working tree limpo após os commits desta rodada.
 - Histórico recente: `c80fda2` (timeout do teste offline) ← `191b459` (auditoria de rotas + `/login`) ← `03ef396` (sequência de códigos + rollback) ← `dbe7396` (docs Sprint 2.1/2.2).
-- Novo commit desta rodada: `77189a6` — correções de segurança (ordem dos middlewares, credencial dedicada de `/metrics`, mínimo de 32 bytes para segredo JWT em produção) + testes de regressão.
+- Novos commits desta rodada:
+  - `77189a6` — correções de segurança (ordem dos middlewares, credencial dedicada de `/metrics`, mínimo de 32 bytes para segredo JWT em produção) + testes de regressão;
+  - `7677f4b` — documentos centrais de estado, segurança, homologação e prontidão;
+  - `f8003fa` — teste de ordem dos middlewares comparando por nome (resistente a reload de módulo);
+  - `98d5444` — remoção de import não usado no teste (limpeza de lint).
 - Nenhuma alteração local de terceiros encontrada.
 - 9 PRs Dependabot abertos (110–118), não mesclados em lote; ver seção 6.
 - `.env` e segredos não são rastreados; auditoria anterior confirmou 0 segredos em 1.915 arquivos de texto.
@@ -108,7 +112,7 @@ Nenhum PR foi aprovado ou rejeitado definitivamente nesta rodada; todos são `ME
 - `ruff check` nos arquivos alterados → **All checks passed**.
 - `mypy app` → **401 arquivos sem erros**.
 - CI/E2E/Build de `c80fda2` → **success** (runs `50820596978`, `50820597049`, `50820597073`).
-- CI de `77189a6` → executada após o push; acompanhar status final no GitHub Actions.
+- CI/E2E/Build de `98d5444` → **success** (CI `50830445827`, E2E `50830446167` após 1 repetição, Build `50830445872`). O primeiro E2E falhou por erro externo do runner (apt `packages.microsoft.com` 403); o rerun passou.
 
 ## 8. Bloqueios
 
