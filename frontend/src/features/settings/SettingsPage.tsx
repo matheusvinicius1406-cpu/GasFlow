@@ -100,7 +100,7 @@ export function SettingsPage() {
         {profile?.permissions?.includes('ai.configure') && (
           <Button
             variant={activeTab === 'intelligence' ? 'default' : 'ghost'}
-            onClick={() => navigate('/settings/ai')}
+            onClick={() => navigate('/app/settings/ai')}
           >
             <Brain className="h-4 w-4 mr-1" /> Inteligência
           </Button>

@@ -538,7 +538,7 @@ export function WhatsAppModulePage() {
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => navigate('/whatsapp/accounts')}
+            onClick={() => navigate('/app/whatsapp/accounts')}
             className="ml-auto text-xs"
           >
             Gerenciar contas

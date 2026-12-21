@@ -56,65 +56,65 @@ export interface NavEntry {
 }
 
 export const NAV_GROUPS: NavEntry[] = [
-  { label: 'Dashboard', icon: LayoutDashboard, href: '/' },
+  { label: 'Dashboard', icon: LayoutDashboard, href: '/app' },
   {
     label: 'WhatsApp',
     icon: MessageSquare,
     items: [
-      { label: 'Conversas', href: '/whatsapp', icon: MessageSquare },
-      { label: 'Contatos', href: '/whatsapp/contacts', icon: Contact },
-      { label: 'Organizador', href: '/whatsapp/contacts/organizer', icon: Sparkles },
-      { label: 'Renomeador', href: '/whatsapp/contacts/renomeador', icon: Route },
-  { label: 'Listas', href: '/whatsapp/lists', icon: List },
-  { label: 'Base WhatsApp', href: '/whatsapp/customers', icon: Users },
-      { label: 'Campanhas', href: '/whatsapp/campaigns', icon: Megaphone },
-      { label: 'Automações', href: '/whatsapp/automations', icon: Zap },
-      { label: 'Contas & Conexão', href: '/whatsapp/accounts', icon: Smartphone },
+      { label: 'Conversas', href: '/app/whatsapp', icon: MessageSquare },
+      { label: 'Contatos', href: '/app/whatsapp/contacts', icon: Contact },
+      { label: 'Organizador', href: '/app/whatsapp/contacts/organizer', icon: Sparkles },
+      { label: 'Renomeador', href: '/app/whatsapp/contacts/renomeador', icon: Route },
+  { label: 'Listas', href: '/app/whatsapp/lists', icon: List },
+  { label: 'Base WhatsApp', href: '/app/whatsapp/customers', icon: Users },
+      { label: 'Campanhas', href: '/app/whatsapp/campaigns', icon: Megaphone },
+      { label: 'Automações', href: '/app/whatsapp/automations', icon: Zap },
+      { label: 'Contas & Conexão', href: '/app/whatsapp/accounts', icon: Smartphone },
     ],
   },
   {
     label: 'Pedidos & Entregas',
     icon: ShoppingCart,
     items: [
-      { label: 'Pedidos', href: '/orders', icon: ShoppingCart },
-      { label: 'Central de Despacho', href: '/dispatch', icon: Navigation },
-      { label: 'Entregas', href: '/deliveries', icon: Truck },
-      { label: 'Motoristas', href: '/drivers', icon: UserCog },
+      { label: 'Pedidos', href: '/app/orders', icon: ShoppingCart },
+      { label: 'Central de Despacho', href: '/app/dispatch', icon: Navigation },
+      { label: 'Entregas', href: '/app/deliveries', icon: Truck },
+      { label: 'Motoristas', href: '/app/drivers', icon: UserCog },
     ],
   },
   {
     label: 'Clientes',
     icon: Users,
     items: [
-      { label: 'Lista', href: '/customers', icon: Users },
-      { label: 'Segmentos', href: '/segments', icon: Filter },
-      { label: 'Recompra', href: '/reorder', icon: Repeat },
-      { label: 'Cupons', href: '/promotions', icon: Ticket },
+      { label: 'Lista', href: '/app/customers', icon: Users },
+      { label: 'Segmentos', href: '/app/segments', icon: Filter },
+      { label: 'Recompra', href: '/app/reorder', icon: Repeat },
+      { label: 'Cupons', href: '/app/promotions', icon: Ticket },
     ],
   },
   {
     label: 'Produtos & Estoque',
     icon: Package,
     items: [
-      { label: 'Produtos', href: '/products', icon: Package },
-      { label: 'Estoque', href: '/inventory', icon: Warehouse },
-      { label: 'Notas de Compra', href: '/purchase-notes', icon: FileText },
+      { label: 'Produtos', href: '/app/products', icon: Package },
+      { label: 'Estoque', href: '/app/inventory', icon: Warehouse },
+      { label: 'Notas de Compra', href: '/app/purchase-notes', icon: FileText },
     ],
   },
   // Financeiro virou item único no P11: a Central reúne relatórios, mapa de
   // calor, orçamento e auditoria (as URLs antigas viram redirect).
-  { label: 'Financeiro', icon: DollarSign, href: '/finance' },
+  { label: 'Financeiro', icon: DollarSign, href: '/app/finance' },
   {
     label: 'Configurações',
     icon: Settings,
     items: [
-      { label: 'Geral', href: '/settings', icon: Settings },
-      { label: 'Integrações', href: '/settings/integrations', icon: Plug },
+      { label: 'Geral', href: '/app/settings', icon: Settings },
+      { label: 'Integrações', href: '/app/settings/integrations', icon: Plug },
       { label: 'Usuários', href: '/admin/users', icon: UserCog },
       { label: 'Auditoria', href: '/admin/audit', icon: ShieldCheck },
       { label: 'Backup', href: '/admin/backup', icon: DatabaseBackup },
-      { label: 'Automações', href: '/automation', icon: Workflow },
-      { label: 'IA', href: '/settings/ai', icon: Brain },
+      { label: 'Automações', href: '/app/automation', icon: Workflow },
+      { label: 'IA', href: '/app/settings/ai', icon: Brain },
     ],
   },
 ]
@@ -123,9 +123,9 @@ const linkCls =
   'flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors text-muted-foreground hover:bg-accent hover:text-accent-foreground'
 const activeCls = 'bg-primary/10 text-primary'
 
-/** Atividade por prefixo de rota ('/' é exato). */
+/** Atividade por prefixo de rota ('/app' é exato). */
 function pathMatches(href: string, pathname: string): boolean {
-  if (href === '/') return pathname === '/'
+  if (href === '/app') return pathname === '/app'
   return pathname === href || pathname.startsWith(`${href}/`)
 }
 
@@ -152,7 +152,7 @@ export function NavTree({ onNavigate }: NavTreeProps) {
             <NavLink
               key={entry.label}
               to={entry.href}
-              end={entry.href === '/'}
+              end={entry.href === '/app'}
               onClick={onNavigate}
               className={({ isActive }) => cn(linkCls, isActive && activeCls)}
             >
@@ -188,8 +188,8 @@ export function NavTree({ onNavigate }: NavTreeProps) {
                   key={item.href}
                   to={item.href}
                   // Conversas é home do módulo: sem prefixo, senão ficaria ativa
-                  // em todas as rotas /whatsapp/*.
-                  end={item.href === '/whatsapp'}
+                  // em todas as rotas /app/whatsapp/*.
+                  end={item.href === '/app/whatsapp'}
                   onClick={onNavigate}
                   className={({ isActive }) =>
                     cn(linkCls, 'py-1.5 pl-9 text-[13px]', isActive && activeCls)

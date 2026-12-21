@@ -1,0 +1,202 @@
+/**
+ * Cliente HTTP da superfície pública (site institucional).
+ *
+ * Usa `fetch` cru de propósito: os endpoints `/public/*` não exigem sessão e
+ * não devem passar pelo `apiClient` (que anexa token, renova sessão e
+ * redireciona para o login em 401). Aqui nada de credenciais do operador é
+ * enviado.
+ */
+
+const API_BASE_URL = import.meta.env?.VITE_API_URL || '/api'
+
+export class PublicApiError extends Error {
+  status: number
+  detail?: string
+
+  constructor(message: string, status: number, detail?: string) {
+    super(message)
+    this.name = 'PublicApiError'
+    this.status = status
+    this.detail = detail
+  }
+}
+
+export interface PublicProduct {
+  codigo: string
+  nome: string
+  tipo: string
+  preco: number
+  disponivel: boolean
+  cartao_habilitado: boolean
+  preco_cartao_1x: number | null
+  preco_cartao_2x: number | null
+}
+
+export interface PublicOrderCustomer {
+  nome: string
+  telefone: string
+  rua: string
+  numero: string
+  bairro: string
+  complemento?: string
+  referencia?: string
+}
+
+export interface PublicOrderItemInput {
+  productCodigo: string
+  quantity: number
+}
+
+export interface PublicOrderCreatePayload {
+  customer: PublicOrderCustomer
+  items: PublicOrderItemInput[]
+  paymentMethod?: string
+  notes?: string
+  lgpdConsent: boolean
+  website: string
+}
+
+export interface PublicOrderCreated {
+  order_codigo: string
+  status: string
+  payment_status: string
+  subtotal: number
+  delivery_fee: number
+  discount: number
+  total: number
+  payment_method: string | null
+  created_at: string | null
+  tracking_token: string
+  tracking_expires_in: number
+}
+
+export interface PublicOrderStatus {
+  order_codigo: string
+  status: string
+  payment_status: string
+  total: number
+  created_at: string | null
+  updated_at: string | null
+}
+
+export interface PublicOrderTracked extends PublicOrderStatus {
+  tracking_token: string
+  tracking_expires_in: number
+}
+
+export interface PublicContactInfo {
+  whatsapp_url: string | null
+  privacy_notice_version: string
+}
+
+export interface PublicContactPayload {
+  name: string
+  email: string
+  phone?: string
+  message: string
+  lgpdConsent: boolean
+  website: string
+}
+
+export interface PublicContactResult {
+  success: boolean
+  message: string
+}
+
+interface ApiErrorBody {
+  detail?: unknown
+}
+
+function extractDetail(data: unknown): string | undefined {
+  if (typeof data !== 'object' || data === null) return undefined
+  const detail = (data as ApiErrorBody).detail
+  if (typeof detail === 'string') return detail
+  if (Array.isArray(detail)) {
+    // Erro de validação do FastAPI (lista de campos): não vaza estrutura
+    // interna; o usuário recebe uma orientação única.
+    return 'Dados inválidos. Revise os campos e tente novamente.'
+  }
+  return undefined
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      ...init,
+      headers: {
+        Accept: 'application/json',
+        ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(init?.headers ?? {}),
+      },
+    })
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err
+    throw new PublicApiError(
+      'Não foi possível conectar. Verifique sua internet e tente novamente.',
+      0,
+    )
+  }
+
+  let body: unknown = null
+  try {
+    const text = await response.text()
+    if (text) body = JSON.parse(text)
+  } catch {
+    body = null
+  }
+
+  if (!response.ok) {
+    const detail = extractDetail(body)
+    throw new PublicApiError(
+      detail || 'Não foi possível concluir a solicitação. Tente novamente.',
+      response.status,
+      detail,
+    )
+  }
+
+  return body as T
+}
+
+export function fetchPublicCatalog(): Promise<PublicProduct[]> {
+  return request<PublicProduct[]>('/public/catalog/products')
+}
+
+export function createPublicOrder(
+  payload: PublicOrderCreatePayload,
+  idempotencyKey: string,
+): Promise<PublicOrderCreated> {
+  return request<PublicOrderCreated>('/public/orders', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': idempotencyKey },
+    body: JSON.stringify(payload),
+  })
+}
+
+export function trackPublicOrderByCredentials(
+  orderCodigo: string,
+  telefone: string,
+): Promise<PublicOrderTracked> {
+  return request<PublicOrderTracked>('/public/orders/track', {
+    method: 'POST',
+    body: JSON.stringify({ orderCodigo, telefone }),
+  })
+}
+
+export function trackPublicOrderByToken(token: string): Promise<PublicOrderStatus> {
+  return request<PublicOrderStatus>('/public/orders/track-by-token', {
+    method: 'POST',
+    body: JSON.stringify({ token }),
+  })
+}
+
+export function fetchPublicContactInfo(): Promise<PublicContactInfo> {
+  return request<PublicContactInfo>('/public/contact/info')
+}
+
+export function submitPublicContact(payload: PublicContactPayload): Promise<PublicContactResult> {
+  return request<PublicContactResult>('/public/contact', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}

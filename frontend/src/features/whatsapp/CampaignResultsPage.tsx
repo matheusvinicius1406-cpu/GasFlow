@@ -163,7 +163,7 @@ export function CampaignResultsPage() {
         <PageHeader>
           <div className="flex items-center gap-3">
             <Button
-              onClick={() => navigate('/whatsapp')}
+              onClick={() => navigate('/app/whatsapp')}
               variant="ghost"
               size="sm"
               aria-label="Voltar para WhatsApp"
@@ -177,7 +177,7 @@ export function CampaignResultsPage() {
           <CardContent className="flex flex-col items-center justify-center py-12">
             <AlertTriangle className="h-12 w-12 text-destructive mb-4" />
             <h3 className="text-lg font-semibold">{error || 'Não encontrada'}</h3>
-            <Button onClick={() => navigate('/whatsapp')} className="mt-4" variant="outline">
+            <Button onClick={() => navigate('/app/whatsapp')} className="mt-4" variant="outline">
               Voltar
             </Button>
           </CardContent>
@@ -207,7 +207,7 @@ export function CampaignResultsPage() {
       <PageHeader>
         <div className="flex items-center gap-3">
           <Button
-            onClick={() => navigate('/whatsapp')}
+            onClick={() => navigate('/app/whatsapp')}
             variant="ghost"
             size="sm"
             aria-label="Voltar para WhatsApp"

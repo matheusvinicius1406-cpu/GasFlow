@@ -363,7 +363,7 @@ export function InviteSignupPage() {
           </form>
         </div>
         <p className="mt-4 text-center text-xs text-gray-500 dark:text-gray-500">
-          Já é cliente? <Link to="/login" className="underline hover:text-gray-700 dark:hover:text-gray-300">Entrar no sistema</Link>
+          Já é cliente? <Link to="/app/login" className="underline hover:text-gray-700 dark:hover:text-gray-300">Entrar no sistema</Link>
         </p>
       </div>
     </main>

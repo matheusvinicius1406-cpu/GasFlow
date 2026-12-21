@@ -5,6 +5,7 @@ import { UpdateScreen } from '@/components/UpdateScreen'
 import { UpdateNotifier } from '@/components/UpdateNotifier'
 import { LoginPage } from '@/features/auth/LoginPage'
 import { PermissionRoute, ProtectedRoute } from '@/features/auth/AuthProvider'
+import { LegacyAppRedirect } from '@/features/public/LegacyAppRedirect'
 
 /**
  * Code-splitting por rota (Onda 1, frente C).
@@ -155,12 +156,49 @@ const UsersPage = lazyPage(() => import('@/features/admin/UsersPage'), 'UsersPag
 const AuditPage = lazyPage(() => import('@/features/admin/AuditPage'), 'AuditPage')
 const BackupPage = lazyPage(() => import('@/features/admin/BackupPage'), 'BackupPage')
 const PublicTracking = lazyPage(() => import('@/features/tracking/PublicTracking'), 'PublicTracking')
+const PublicHomePage = lazyPage(() => import('@/features/public/PublicHomePage'), 'PublicHomePage')
+const PublicCatalogPage = lazyPage(() => import('@/features/public/PublicCatalogPage'), 'PublicCatalogPage')
+const PublicOrderPage = lazyPage(() => import('@/features/public/PublicOrderPage'), 'PublicOrderPage')
+const PublicTrackPage = lazyPage(() => import('@/features/public/PublicTrackPage'), 'PublicTrackPage')
+const PublicContactPage = lazyPage(() => import('@/features/public/PublicContactPage'), 'PublicContactPage')
+const PublicLayout = lazy(async () => ({
+  default: (await import('@/features/public/PublicLayout')).PublicLayout,
+}))
+
+const LEGACY_APP_PREFIXES = [
+  'orders',
+  'customers',
+  'products',
+  'whatsapp',
+  'dispatch',
+  'deliveries',
+  'drivers',
+  'inventory',
+  'finance',
+  'segments',
+  'reorder',
+  'promotions',
+  'purchase-notes',
+  'settings',
+  'automation',
+] as const
 
 export function App() {
   return (
     <>
       <Routes>
-      <Route path="/login" element={<LoginPage />} />
+      {/* Site institucional público (Sprint 2.2): sem menu/sessão interna. */}
+      <Route element={<Suspense fallback={routeFallback}><PublicLayout /></Suspense>}>
+        <Route path="/" element={route(PublicHomePage)} />
+        <Route path="/produtos" element={route(PublicCatalogPage)} />
+        <Route path="/pedir" element={route(PublicOrderPage)} />
+        <Route path="/acompanhar" element={route(PublicTrackPage)} />
+        <Route path="/atendimento" element={route(PublicContactPage)} />
+      </Route>
+
+      {/* Login do painel interno sob /app/login; /login mantém compatibilidade. */}
+      <Route path="/app/login" element={<LoginPage />} />
+      <Route path="/login" element={<Navigate to="/app/login" replace />} />
       {/* F10.2: página pública de auto-cadastro por convite (hospedada na Vercel; token GF-INV- via query) */}
       <Route path="/cadastro" element={route(InviteSignupPage)} />
       <Route path="/driver/login" element={route(DriverLoginPage)} />
@@ -168,7 +206,7 @@ export function App() {
       {/* Fase 7.2: link público de rastreio — sem login e sem menu */}
       <Route path="/track/:token" element={route(PublicTracking)} />
       <Route
-        path="/"
+        path="/app"
         element={
           <ProtectedRoute>
             <DashboardLayout />
@@ -202,7 +240,7 @@ export function App() {
         {/* Renomeador .vcf (Fase 2 §9): prévia paginada + job + triagem + export. */}
         <Route path="whatsapp/contacts/renomeador" element={route(ContactsRenamerPage)} />
         {/* Listas de disparo: membros (contatos), sync CRM e seed de teste.
-            Não confundir com os segmentos comerciais em /segments (features/segments). */}
+            Não confundir com os segmentos comerciais em /app/segments (features/segments). */}
         <Route path="whatsapp/lists" element={route(ListsPage)} />
         {/* Base WhatsApp: status de marketing, opt-in/out e promote para contato. */}
         <Route path="whatsapp/customers" element={route(WhatsAppCustomersPage)} />
@@ -225,7 +263,7 @@ export function App() {
         <Route path="drivers/:codigo/edit" element={route(DriverFormPage)} />
         <Route path="inventory" element={route(InventoryPage)} />
         <Route path="inventory/:productCodigo" element={route(InventoryDetailPage)} />
-        {/* Central Financeira — rota final /finance (P11), com guard finance.read. */}
+        {/* Central Financeira — rota final /app/finance (P11), com guard finance.read. */}
         <Route
           path="finance"
           element={
@@ -235,8 +273,8 @@ export function App() {
           }
         />
         {/* URLs antigas viram redirect: relatórios e mapa de calor agora vivem na Central. */}
-        <Route path="reports" element={<Navigate to="/finance" replace />} />
-        <Route path="reports/heatmap" element={<Navigate to="/finance?secao=mapa-de-calor" replace />} />
+        <Route path="reports" element={<Navigate to="/app/finance" replace />} />
+        <Route path="reports/heatmap" element={<Navigate to="/app/finance?secao=mapa-de-calor" replace />} />
         <Route path="segments" element={route(SegmentsPage)} />
         <Route path="reorder" element={route(ReorderPage)} />
         <Route path="promotions" element={route(CouponsPage)} />
@@ -265,7 +303,7 @@ export function App() {
         {/*
           Automações (workflows internos e aprovações).
           É o motor `/automation/*`, separado das regras de WhatsApp
-          (`/whatsapp/automations`, item do menu do WhatsApp). Sem guard porque
+          (`/app/whatsapp/automations`, item do menu do WhatsApp). Sem guard porque
           o backend também não exige permissão nesses endpoints.
         */}
         <Route path="automation" element={route(WorkflowsPage)} />
@@ -279,10 +317,20 @@ export function App() {
             </PermissionRoute>
           }
         />
+      </Route>
 
-        {/* Admin (P0) — guard por permissão efetiva do backend */}
+      {/* Superfície administrativa protegida (/admin) — guard por permissão efetiva do backend */}
+      <Route
+        path="/admin"
+        element={
+          <ProtectedRoute>
+            <DashboardLayout />
+          </ProtectedRoute>
+        }
+      >
+        <Route index element={<Navigate to="/admin/users" replace />} />
         <Route
-          path="admin/users"
+          path="users"
           element={
             <PermissionRoute permissions={['user.read']}>
               {route(UsersPage)}
@@ -290,7 +338,7 @@ export function App() {
           }
         />
         <Route
-          path="admin/audit"
+          path="audit"
           element={
             <PermissionRoute permissions={['audit.view']}>
               {route(AuditPage)}
@@ -299,19 +347,26 @@ export function App() {
         />
         {/* Backup e proteção de dados — mesma superfície admin.* do backend */}
         <Route
-          path="admin/backup"
+          path="backup"
           element={
             <PermissionRoute permissions={['admin.*']}>
               {route(BackupPage)}
             </PermissionRoute>
           }
         />
-        </Route>
+      </Route>
+
+      {/* Compatibilidade: URLs internas antigas → /app/... (preserva path, query e hash). */}
+      <Route path="/reports" element={<Navigate to="/app/finance" replace />} />
+      <Route path="/reports/heatmap" element={<Navigate to="/app/finance?secao=mapa-de-calor" replace />} />
+      {LEGACY_APP_PREFIXES.map((prefix) => (
+        <Route key={prefix} path={`/${prefix}/*`} element={<LegacyAppRedirect />} />
+      ))}
       </Routes>
 
       {/*
         Auto-update (Electron) na raiz de propósito: vale em qualquer rota,
-        inclusive /login e /driver, onde o DashboardLayout não existe.
+        inclusive /app/login e /driver, onde o DashboardLayout não existe.
         `UpdateScreen` = progresso + reiniciar; `UpdateNotifier` = verificando/erro.
       */}
       <UpdateScreen />

@@ -19,7 +19,7 @@ export function ProductDetailPage() {
     if (!product) return
     if (window.confirm(`Deseja desativar o produto ${product.nome}?`)) {
       await disableProduct.mutateAsync(product.codigo)
-      navigate('/products')
+      navigate('/app/products')
     }
   }
 
@@ -47,7 +47,7 @@ export function ProductDetailPage() {
       <div className="flex items-start justify-between">
         <div className="space-y-2">
           <Link
-            to="/products"
+            to="/app/products"
             className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
           >
             <ArrowLeft className="h-4 w-4" />
@@ -65,7 +65,7 @@ export function ProductDetailPage() {
           <p className="text-sm text-muted-foreground">Código: {product.codigo}</p>
         </div>
         <div className="flex gap-2">
-          <Link to={`/products/${product.codigo}/edit`}>
+          <Link to={`/app/products/${product.codigo}/edit`}>
             <Button variant="outline">
               <Edit className="h-4 w-4" />
               Editar
@@ -115,7 +115,7 @@ export function ProductDetailPage() {
           <CardHeader>
             <div className="flex items-center justify-between">
               <CardTitle>Estoque</CardTitle>
-              <Link to={`/inventory/${codigo}`}>
+              <Link to={`/app/inventory/${codigo}`}>
                 <Button variant="ghost" size="sm">Ver Inventário →</Button>
               </Link>
             </div>

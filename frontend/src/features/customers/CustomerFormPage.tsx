@@ -71,10 +71,10 @@ export function CustomerFormPage() {
     try {
       if (isEdit && codigo) {
         await updateCustomer.mutateAsync({ codigo, data })
-        navigate(`/customers/${codigo}`)
+        navigate(`/app/customers/${codigo}`)
       } else {
         const created = await createCustomer.mutateAsync(data)
-        navigate(`/customers/${created.codigo}`)
+        navigate(`/app/customers/${created.codigo}`)
       }
     } catch {
       // Error handled by mutation
@@ -94,7 +94,7 @@ export function CustomerFormPage() {
       <ErrorState
         error={customerError}
         message="Cliente não encontrado."
-        onRetry={() => navigate('/customers')}
+        onRetry={() => navigate('/app/customers')}
       />
     )
   }
@@ -104,7 +104,7 @@ export function CustomerFormPage() {
       <div className="flex items-start justify-between">
         <div className="space-y-2">
           <Link
-            to="/customers"
+            to="/app/customers"
             className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
           >
             <ArrowLeft className="h-4 w-4" />
@@ -276,7 +276,7 @@ export function CustomerFormPage() {
         </Card>
 
         <div className="mt-6 flex justify-end gap-2">
-          <Link to="/customers">
+          <Link to="/app/customers">
             <Button type="button" variant="outline">
               Cancelar
             </Button>

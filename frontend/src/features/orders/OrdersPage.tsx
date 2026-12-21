@@ -128,7 +128,7 @@ export function OrdersPage() {
       <PageHeader>
         <PageTitle subtitle={`${orders?.length ?? 0} pedidos`}>Pedidos</PageTitle>
         <PageActions>
-          <Link to="/orders/new">
+          <Link to="/app/orders/new">
             <Button>
               <Plus className="h-4 w-4" />
               Novo Pedido
@@ -174,7 +174,7 @@ export function OrdersPage() {
           }
           action={
             !search ? (
-              <Link to="/orders/new">
+              <Link to="/app/orders/new">
                 <Button>
                   <Plus className="h-4 w-4" />
                   Criar Pedido
@@ -195,7 +195,7 @@ export function OrdersPage() {
                   key={order.codigo}
                   className="flex items-center justify-between rounded-lg border border-border p-4 transition-colors hover:border-primary/30 hover:bg-accent/50"
                 >
-                  <Link to={`/orders/${order.codigo}`} className="flex-1">
+                  <Link to={`/app/orders/${order.codigo}`} className="flex-1">
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
                         <p className="font-medium text-foreground">#{order.codigo}</p>

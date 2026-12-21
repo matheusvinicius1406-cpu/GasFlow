@@ -42,7 +42,7 @@ export function FloatingCopilot() {
   }, [open])
 
   // Rotas sem a bolinha: login e console do motorista.
-  if (pathname === '/login' || pathname.startsWith('/driver')) return null
+  if (pathname === '/app/login' || pathname.startsWith('/driver')) return null
 
   const toggle = (next: boolean) => {
     setOpen(next)

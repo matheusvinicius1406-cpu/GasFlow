@@ -34,7 +34,7 @@ export function CustomerDetailPage() {
     if (!customer) return
     if (window.confirm(`Deseja desativar o cliente ${customer.nome}?`)) {
       await disableCustomer.mutateAsync(customer.codigo)
-      navigate('/customers')
+      navigate('/app/customers')
     }
   }
 
@@ -62,7 +62,7 @@ export function CustomerDetailPage() {
       <div className="flex items-start justify-between">
         <div className="space-y-2">
           <Link
-            to="/customers"
+            to="/app/customers"
             className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
           >
             <ArrowLeft className="h-4 w-4" />
@@ -89,7 +89,7 @@ export function CustomerDetailPage() {
           </div>
         </div>
         <div className="flex gap-2">
-          <Link to={`/customers/${customer.codigo}/edit`}>
+          <Link to={`/app/customers/${customer.codigo}/edit`}>
             <Button variant="outline">
               <Edit className="h-4 w-4" />
               Editar
@@ -258,7 +258,7 @@ export function CustomerDetailPage() {
                   {orders.map((order) => (
                     <Link
                       key={order.codigo}
-                      to={`/orders/${order.codigo}`}
+                      to={`/app/orders/${order.codigo}`}
                       className="flex items-center justify-between rounded-lg border border-border p-4 transition-colors hover:bg-accent/50"
                     >
                       <div className="space-y-1">

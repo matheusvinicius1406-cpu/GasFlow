@@ -143,7 +143,7 @@ describe('apiClient — renovação do access token', () => {
     // Nada de tentar refresh sem refresh: seria request perdida.
     expect(urls).toEqual(['/dashboard'])
     expect(localStorage.getItem(ACCESS_TOKEN_KEY)).toBeNull()
-    expect(window.location.href).toBe('/login')
+    expect(window.location.href).toBe('/app/login')
   })
 
   it('refresh recusado encerra a sessão em vez de insistir', async () => {
@@ -164,7 +164,7 @@ describe('apiClient — renovação do access token', () => {
     expect(refreshCalls).toBe(1)
     expect(localStorage.getItem(ACCESS_TOKEN_KEY)).toBeNull()
     expect(localStorage.getItem(REFRESH_TOKEN_KEY)).toBeNull()
-    expect(window.location.href).toBe('/login')
+    expect(window.location.href).toBe('/app/login')
   })
 
   it('401 no login é credencial errada — não renova nem redireciona', async () => {

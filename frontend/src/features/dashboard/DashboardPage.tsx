@@ -238,7 +238,7 @@ function ActiveDeliveriesPanel({ deliveries }: { deliveries: DashboardData['acti
             </div>
             <h2 className="text-base font-semibold text-foreground">Entregas em Rota</h2>
           </div>
-          <Link to="/deliveries">
+          <Link to="/app/deliveries">
             <Button variant="ghost" size="sm">
               Ver todas <ArrowRight className="h-3.5 w-3.5 ml-1" />
             </Button>
@@ -249,7 +249,7 @@ function ActiveDeliveriesPanel({ deliveries }: { deliveries: DashboardData['acti
           {deliveries.map((d) => (
             <Link
               key={d.order_codigo}
-              to={`/orders/${d.order_codigo}`}
+              to={`/app/orders/${d.order_codigo}`}
               className={cn(
                 'flex items-center justify-between rounded-lg border border-border p-3',
                 'transition-colors hover:bg-accent/50'
@@ -400,7 +400,7 @@ export function DashboardPage() {
           </p>
         </div>
         <PageActions>
-          <Link to="/orders/new">
+          <Link to="/app/orders/new">
             <Button>
               <ShoppingCart className="h-4 w-4" />
               Novo Pedido
@@ -519,7 +519,7 @@ export function DashboardPage() {
             <CardContent className="p-5">
               <div className="flex items-center justify-between mb-4">
                 <h2 className="text-base font-semibold text-foreground">Pedidos Recentes</h2>
-                <Link to="/orders">
+                <Link to="/app/orders">
                   <Button variant="ghost" size="sm">
                     Ver todos <ArrowRight className="h-3.5 w-3.5 ml-1" />
                   </Button>
@@ -530,7 +530,7 @@ export function DashboardPage() {
                 <div className="flex flex-col items-center justify-center py-8 text-center">
                   <ShoppingCart className="h-10 w-10 text-muted-foreground/50 mb-3" />
                   <p className="text-sm text-muted-foreground">Nenhum pedido ainda</p>
-                  <Link to="/orders/new" className="mt-3">
+                  <Link to="/app/orders/new" className="mt-3">
                     <Button size="sm">
                       <ShoppingCart className="h-3.5 w-3.5" />
                       Criar primeiro pedido
@@ -544,7 +544,7 @@ export function DashboardPage() {
                     return (
                       <Link
                         key={order.codigo}
-                        to={`/orders/${order.codigo}`}
+                        to={`/app/orders/${order.codigo}`}
                         className={cn(
                           'flex items-center justify-between rounded-lg border border-border p-3',
                           'transition-colors hover:bg-accent/50'
@@ -595,7 +595,7 @@ export function DashboardPage() {
               <CardContent className="p-5">
                 <div className="flex items-center justify-between mb-4">
                   <h2 className="text-base font-semibold text-foreground">Estoque</h2>
-                  <Link to="/inventory">
+                  <Link to="/app/inventory">
                     <Button variant="ghost" size="sm">
                       Ver estoque <ArrowRight className="h-3.5 w-3.5 ml-1" />
                     </Button>

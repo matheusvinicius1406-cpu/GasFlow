@@ -21,7 +21,7 @@ export function LoginPage() {
 
     try {
       await login(email, password)
-      navigate('/')
+      navigate('/app')
     } catch {
       setError('Email ou senha inválidos')
     } finally {

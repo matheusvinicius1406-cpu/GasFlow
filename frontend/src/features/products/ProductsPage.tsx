@@ -52,7 +52,7 @@ export function ProductsPage() {
       <PageHeader>
         <PageTitle subtitle={`${products?.length ?? 0} produtos cadastrados`}>Produtos</PageTitle>
         <PageActions>
-          <Link to="/products/new">
+          <Link to="/app/products/new">
             <Button>
               <Plus className="h-4 w-4" />
               Novo Produto
@@ -109,7 +109,7 @@ export function ProductsPage() {
           }
           action={
             !search ? (
-              <Link to="/products/new">
+              <Link to="/app/products/new">
                 <Button>
                   <Plus className="h-4 w-4" />
                   Cadastrar Produto
@@ -128,7 +128,7 @@ export function ProductsPage() {
               {filteredProducts.map((product) => (
                 <Link
                   key={product.codigo}
-                  to={`/products/${product.codigo}`}
+                  to={`/app/products/${product.codigo}`}
                   className="flex items-center justify-between rounded-lg border border-border p-4 transition-colors hover:bg-accent/50"
                 >
                   <div className="space-y-1">

@@ -65,7 +65,7 @@ export function CustomersPage() {
       <PageHeader>
         <PageTitle subtitle={`${total} clientes cadastrados`}>Clientes</PageTitle>
         <PageActions>
-          <Link to="/customers/new">
+          <Link to="/app/customers/new">
             <Button>
               <Plus className="h-4 w-4" />
               Novo Cliente
@@ -132,7 +132,7 @@ export function CustomersPage() {
           }
           action={
             !search ? (
-              <Link to="/customers/new">
+              <Link to="/app/customers/new">
                 <Button>
                   <Plus className="h-4 w-4" />
                   Cadastrar Cliente
@@ -151,7 +151,7 @@ export function CustomersPage() {
               {customers.map((customer) => (
                 <Link
                   key={customer.codigo}
-                  to={`/customers/${customer.codigo}`}
+                  to={`/app/customers/${customer.codigo}`}
                   className="flex items-center justify-between rounded-lg border border-border p-4 transition-colors hover:bg-accent/50"
                 >
                   <div className="space-y-1">

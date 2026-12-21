@@ -24,7 +24,7 @@ export function PermissionDenied({
       title={PERMISSION_DENIED_TITLE}
       description={description}
       action={
-        <Link to="/" className={cn(buttonVariants({ variant: 'outline' }))}>
+        <Link to="/app" className={cn(buttonVariants({ variant: 'outline' }))}>
           Ir para o início
         </Link>
       }

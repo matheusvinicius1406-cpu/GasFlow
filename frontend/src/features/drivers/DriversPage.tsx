@@ -213,7 +213,7 @@ export function DriversPage() {
         <PageTitle subtitle={`${drivers.length} motorista${drivers.length !== 1 ? 's' : ''} cadastrado${drivers.length !== 1 ? 's' : ''}`}>Motoristas</PageTitle>
         <PageActions>
           <Button onClick={fetchData} variant="outline"><RefreshCw className="h-4 w-4" /></Button>
-          <Link to="/drivers/new">
+          <Link to="/app/drivers/new">
             <Button><UserCog className="h-4 w-4" /> Novo Motorista</Button>
           </Link>
         </PageActions>
@@ -239,7 +239,7 @@ export function DriversPage() {
           icon={UserCog}
           title="Nenhum motorista cadastrado"
           description="Comece cadastrando seu primeiro motorista."
-          action={<Link to="/drivers/new"><Button><UserCog className="h-4 w-4" /> Cadastrar Motorista</Button></Link>}
+          action={<Link to="/app/drivers/new"><Button><UserCog className="h-4 w-4" /> Cadastrar Motorista</Button></Link>}
         />
       ) : (
         <Card>
@@ -302,7 +302,7 @@ export function DriversPage() {
                         <Link2Off className="h-4 w-4 mr-1" />
                         {revoking === driver.codigo ? 'Revogando...' : 'Revogar link'}
                       </Button>
-                      <Link to={`/drivers/${driver.codigo}/edit`}>
+                      <Link to={`/app/drivers/${driver.codigo}/edit`}>
                         <Button variant="ghost" size="sm">Editar</Button>
                       </Link>
                       <Button

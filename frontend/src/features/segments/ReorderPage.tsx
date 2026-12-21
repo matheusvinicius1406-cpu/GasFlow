@@ -233,7 +233,7 @@ export function ReorderPage() {
                   {filtered.map((opp) => (
                     <tr key={opp.customer_codigo} className="border-b hover:bg-muted/50">
                       <td className="py-3 px-2">
-                        <Link to={`/customers/${opp.customer_codigo}`} className="font-medium text-foreground hover:underline">
+                        <Link to={`/app/customers/${opp.customer_codigo}`} className="font-medium text-foreground hover:underline">
                           {opp.customer_nome}
                         </Link>
                         <div className="text-xs text-muted-foreground">#{opp.customer_codigo}</div>

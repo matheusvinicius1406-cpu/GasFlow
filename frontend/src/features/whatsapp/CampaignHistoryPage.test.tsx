@@ -77,7 +77,7 @@ describe('CampaignHistoryPage', () => {
       expect(screen.getByText('Nova Campanha')).toBeInTheDocument()
     })
     screen.getByText('Nova Campanha').click()
-    expect(mockNavigate).toHaveBeenCalledWith('/whatsapp/campaigns/new')
+    expect(mockNavigate).toHaveBeenCalledWith('/app/whatsapp/campaigns/new')
   })
 
   it('renders campaigns when data exists', async () => {

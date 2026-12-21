@@ -286,7 +286,7 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
   }
 
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />
+    return <Navigate to="/app/login" replace />
   }
 
   // P0 (3.8): senha provisória (reset admin) — nenhuma rota do app é acessível

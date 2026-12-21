@@ -110,7 +110,7 @@ export function InventoryDetailPage() {
       <div className="flex items-start justify-between">
         <div className="space-y-2">
           <Link
-            to="/inventory"
+            to="/app/inventory"
             className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
           >
             <ArrowLeft className="h-4 w-4" />

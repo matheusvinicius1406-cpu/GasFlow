@@ -77,10 +77,10 @@ export function ProductFormPage() {
     try {
       if (isEdit && codigo) {
         await updateProduct.mutateAsync({ codigo, data })
-        navigate(`/products/${codigo}`)
+        navigate(`/app/products/${codigo}`)
       } else {
         const created = await createProduct.mutateAsync(data)
-        navigate(`/products/${created.codigo}`)
+        navigate(`/app/products/${created.codigo}`)
       }
     } catch {
       // Error handled by mutation
@@ -100,7 +100,7 @@ export function ProductFormPage() {
       <ErrorState
         error={productError}
         message="Produto não encontrado."
-        onRetry={() => navigate('/products')}
+        onRetry={() => navigate('/app/products')}
       />
     )
   }
@@ -110,7 +110,7 @@ export function ProductFormPage() {
       <div className="flex items-start justify-between">
         <div className="space-y-2">
           <Link
-            to="/products"
+            to="/app/products"
             className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
           >
             <ArrowLeft className="h-4 w-4" />
@@ -249,7 +249,7 @@ export function ProductFormPage() {
         </Card>
 
         <div className="mt-6 flex justify-end gap-2">
-          <Link to="/products">
+          <Link to="/app/products">
             <Button type="button" variant="outline">
               Cancelar
             </Button>

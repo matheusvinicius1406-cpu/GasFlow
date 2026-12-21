@@ -140,7 +140,7 @@ apiClient.interceptors.response.use(
 
     if (status === 401 && !isSessionEndpoint) {
       clearSession()
-      window.location.href = '/login'
+      window.location.href = '/app/login'
     }
 
     // P0 (3.8 reforçado): o backend recusa rotas fora de /auth enquanto a troca

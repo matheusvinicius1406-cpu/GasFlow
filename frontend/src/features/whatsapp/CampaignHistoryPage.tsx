@@ -219,7 +219,7 @@ export function CampaignHistoryPage() {
       : campaigns.filter((c) => c.status === filter)
 
   const handleViewResults = (id: number) => {
-    navigate(`/whatsapp/campaigns/${id}`)
+    navigate(`/app/whatsapp/campaigns/${id}`)
   }
 
   return (
@@ -232,7 +232,7 @@ export function CampaignHistoryPage() {
           <Button onClick={fetchCampaigns} variant="outline" size="sm">
             <RefreshCw className="h-4 w-4" />
           </Button>
-          <Button onClick={() => navigate('/whatsapp/campaigns/new')}>
+          <Button onClick={() => navigate('/app/whatsapp/campaigns/new')}>
             <Plus className="h-4 w-4 mr-2" />
             Nova Campanha
           </Button>
@@ -280,7 +280,7 @@ export function CampaignHistoryPage() {
           }
           action={
             filter === 'all' ? (
-              <Button onClick={() => navigate('/whatsapp/campaigns/new')}>
+              <Button onClick={() => navigate('/app/whatsapp/campaigns/new')}>
                 <Plus className="h-4 w-4 mr-2" />
                 Criar campanha
               </Button>

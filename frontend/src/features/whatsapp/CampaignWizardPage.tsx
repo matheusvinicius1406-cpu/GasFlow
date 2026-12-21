@@ -926,7 +926,7 @@ export function CampaignWizardPage() {
       <PageHeader>
         <div className="flex items-center gap-3">
           <Button
-            onClick={() => navigate('/whatsapp')}
+            onClick={() => navigate('/app/whatsapp')}
             variant="ghost"
             size="sm"
             aria-label="Voltar para WhatsApp"
@@ -1039,7 +1039,7 @@ export function CampaignWizardPage() {
             </Button>
           )}
           {step === 4 && (
-            <Button onClick={() => navigate('/whatsapp')}>
+            <Button onClick={() => navigate('/app/whatsapp')}>
               <CheckCircle className="h-4 w-4 mr-2" />
               Concluir
             </Button>

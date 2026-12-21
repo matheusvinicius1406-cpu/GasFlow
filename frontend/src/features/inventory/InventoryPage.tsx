@@ -201,7 +201,7 @@ export function InventoryPage() {
                 return (
                   <Link
                     key={item.product_codigo}
-                    to={`/inventory/${item.product_codigo}`}
+                    to={`/app/inventory/${item.product_codigo}`}
                     className="flex items-center justify-between rounded-lg border border-border p-4 transition-colors hover:bg-accent/50"
                   >
                     <div className="flex items-center gap-4">

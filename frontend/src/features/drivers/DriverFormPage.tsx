@@ -89,7 +89,7 @@ export function DriverFormPage() {
           placa: formData.placa.trim() || null,
           document: formData.document.trim() || null,
         })
-        navigate('/drivers')
+        navigate('/app/drivers')
       } else {
         // Canônico: cria o cadastro e a credencial na mesma transação.
         const { data } = await apiClient.post('/admin/drivers', {
@@ -102,7 +102,7 @@ export function DriverFormPage() {
         if (data?.temporary_password) {
           setCredentials({ username: data.username ?? '', password: data.temporary_password })
         } else {
-          navigate('/drivers')
+          navigate('/app/drivers')
         }
       }
     } catch (err: unknown) {
@@ -123,7 +123,7 @@ export function DriverFormPage() {
   }
 
   if (error && isEdit && !formData.nome) {
-    return <ErrorState error={failure} message={error} onRetry={() => navigate('/drivers')} />
+    return <ErrorState error={failure} message={error} onRetry={() => navigate('/app/drivers')} />
   }
 
   if (credentials) {
@@ -161,7 +161,7 @@ export function DriverFormPage() {
               </code>
             </div>
             <div className="flex justify-end">
-              <Button type="button" onClick={() => navigate('/drivers')}>
+              <Button type="button" onClick={() => navigate('/app/drivers')}>
                 Ir para a lista
               </Button>
             </div>
@@ -175,7 +175,7 @@ export function DriverFormPage() {
     <div className="space-y-6">
       <div className="space-y-2">
         <Link
-          to="/drivers"
+          to="/app/drivers"
           className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
         >
           <ArrowLeft className="h-4 w-4" />
@@ -256,7 +256,7 @@ export function DriverFormPage() {
         </Card>
 
         <div className="mt-6 flex justify-end gap-2">
-          <Link to="/drivers">
+          <Link to="/app/drivers">
             <Button type="button" variant="outline">
               Cancelar
             </Button>
