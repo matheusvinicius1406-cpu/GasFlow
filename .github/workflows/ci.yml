@@ -208,6 +208,8 @@ jobs:
         run: alembic upgrade head
       - name: Idempotência (upgrade repetido)
         run: alembic upgrade head
+      - name: Backfill com dados existentes (upgrade/downgrade/re-upgrade)
+        run: python scripts/ci_migration_backfill.py
 
   # O E2E (Playwright, stack docker-compose.e2e.yml) roda no workflow
   # separado `.github/workflows/e2e.yml` — até 2026-10-09 havia um job `e2e`

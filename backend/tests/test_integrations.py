@@ -200,6 +200,48 @@ def test_sync_all_queues_only_active_integrations(client, admin_token):
     assert inactive["id"] not in body["integration_ids"]
 
 
+def test_auth_config_fica_cifrado_e_nunca_volta_pela_api(client, admin_token, monkeypatch):
+    import base64
+
+    monkeypatch.setenv("INTEGRATION_AUTH_CONFIG_KEY", base64.b64encode(b"z" * 32).decode())
+    res = client.post(
+        "/integrations",
+        headers=_auth(admin_token),
+        json={
+            "name": "Site Cifrado",
+            "base_url": "https://revenda.com",
+            "auth_type": "basic",
+            "auth_config": {"username": "u", "password": "senha-unica-987"},
+        },
+    )
+    assert res.status_code == 201, res.text
+    body = res.json()
+    assert body["has_credentials"] is True
+    assert body["credentials_encrypted"] is True
+    assert "auth_config" not in body
+    assert "senha-unica-987" not in res.text
+    integ_id = body["id"]
+
+    from app.infrastructure.database.connection import SessionLocal
+    from app.infrastructure.repositories.integration_model import IntegrationModel
+
+    db = SessionLocal()
+    try:
+        row = db.query(IntegrationModel).filter(IntegrationModel.id == integ_id).first()
+        assert row is not None
+        assert isinstance(row.auth_config, str)
+        assert row.auth_config.startswith("enc:v1:")
+        assert "senha-unica-987" not in row.auth_config
+    finally:
+        db.close()
+
+    # listagem/GET não expõe credencial
+    res = client.get(f"/integrations/{integ_id}", headers=_auth(admin_token))
+    assert res.status_code == 200
+    assert "auth_config" not in res.json()
+    assert "senha-unica-987" not in res.text
+
+
 def test_import_rejects_invalid_token(client, admin_token):
     integ = _mk_integration(client, admin_token)
     res = client.post(

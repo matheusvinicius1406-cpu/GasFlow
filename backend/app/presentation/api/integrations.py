@@ -26,6 +26,11 @@ from app.application.integrations.import_service import (
     IntegrationError,
     IntegrationImportService,
 )
+from app.core.credential_cipher import (
+    CredentialCipherError,
+    encrypt_auth_config,
+    is_encrypted_auth_config,
+)
 from app.infrastructure.database.dependencies import get_db
 from app.infrastructure.repositories.integration_model import IntegrationModel
 from app.domain.security.models import TenantContext
@@ -92,6 +97,7 @@ def _to_dict(model: IntegrationModel) -> Dict[str, Any]:
         "orders_path": model.orders_path,
         "auth_type": model.auth_type,
         "has_credentials": bool(model.auth_config),
+        "credentials_encrypted": is_encrypted_auth_config(model.auth_config),
         # Token completo nunca é retornado depois da criação/rotação.
         "import_token": None,
         "import_token_prefix": model.import_token_prefix,
@@ -114,6 +120,18 @@ def _or_404(service: IntegrationImportService, integration_id: str) -> Integrati
 
 def _err(e: IntegrationError) -> HTTPException:
     return HTTPException(status_code=e.status_code, detail=e.message)
+
+
+def _seal_credentials(config: Optional[Dict[str, str]]) -> Optional[str]:
+    """Cifra `auth_config` antes de persistir; erro de chave vira 503."""
+    try:
+        return encrypt_auth_config(config)
+    except CredentialCipherError as exc:
+        logger.error("credential encryption unavailable", extra={"reason": str(exc)})
+        raise HTTPException(
+            status_code=503,
+            detail="Armazenamento seguro de credenciais indisponível.",
+        ) from exc
 
 
 # ── CRUD ─────────────────────────────────────────────────
@@ -144,7 +162,7 @@ def create_integration(
         base_url=body.base_url.strip(),
         orders_path=body.orders_path,
         auth_type=body.auth_type,
-        auth_config=body.auth_config or None,
+        auth_config=_seal_credentials(body.auth_config),
         field_mapping=body.field_mapping or None,
         selectors=body.selectors or None,
         sync_interval_minutes=body.sync_interval_minutes,
@@ -176,6 +194,14 @@ def update_integration(
 ):
     model = _or_404(svc, integration_id)
     data = body.model_dump(exclude_unset=True)
+    if "auth_config" in data:
+        data["auth_config"] = _seal_credentials(data["auth_config"])
+    elif isinstance(model.auth_config, dict) and model.auth_config:
+        # Oportunisticamente cifra credenciais legadas em texto claro.
+        try:
+            data["auth_config"] = encrypt_auth_config(model.auth_config)
+        except CredentialCipherError:
+            pass
     for key, value in data.items():
         setattr(model, key, value)
     svc.db.commit()

@@ -571,18 +571,32 @@ class IntegrationImportService:
 
     @staticmethod
     def _auth_for(integration: IntegrationModel) -> Tuple[Optional[Tuple[str, str]], Dict[str, str]]:
-        """Traduz auth_type/auth_config para (httpx auth, headers)."""
+        """Traduz auth_type/auth_config para (httpx auth, headers).
+
+        `auth_config` é decifrado aqui (AES-GCM em repouso); falha de chave
+        ou integridade vira erro fechado, nunca credencial vazia silenciosa.
+        """
+        from app.core.credential_cipher import CredentialCipherError, decrypt_auth_config
+
+        try:
+            config = decrypt_auth_config(integration.auth_config) or {}
+        except CredentialCipherError as exc:
+            raise IntegrationError(
+                "CREDENTIALS_UNAVAILABLE",
+                "Credenciais da integração não podem ser lidas.",
+                503,
+            ) from exc
         auth = None
         headers: Dict[str, str] = {}
         if integration.auth_type == "basic":
-            user = (integration.auth_config or {}).get("username", "")
-            pwd = (integration.auth_config or {}).get("password", "")
+            user = config.get("username", "")
+            pwd = config.get("password", "")
             auth = (user, pwd)
         elif integration.auth_type == "token":
-            token = (integration.auth_config or {}).get("token", "")
+            token = config.get("token", "")
             headers["Authorization"] = f"Bearer {token}"
         elif integration.auth_type == "cookie":
-            cookie = (integration.auth_config or {}).get("cookie", "")
+            cookie = config.get("cookie", "")
             headers["Cookie"] = cookie
         return auth, headers
 

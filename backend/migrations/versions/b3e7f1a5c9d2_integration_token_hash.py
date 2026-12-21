@@ -43,7 +43,11 @@ def upgrade() -> None:
     conn = op.get_bind()
     rows = conn.execute(sa.text("SELECT id, import_token FROM integrations")).fetchall()
     for row in rows:
-        token = row[1] or ""
+        token = (row[1] or "").strip()
+        if not token:
+            # Registro legado sem token utilizável: gera um valor aleatório só
+            # para o hash ficar único; o agente precisa rotacionar depois.
+            token = secrets.token_urlsafe(32)
         conn.execute(
             sa.text(
                 "UPDATE integrations SET import_token_hash = :h, import_token_prefix = :p WHERE id = :i"

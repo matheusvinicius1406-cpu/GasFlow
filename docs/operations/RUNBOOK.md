@@ -330,3 +330,37 @@ Diagnóstico: no modo local o backend registra
 `service_credentials.seed.key_mismatch` quando a env não corresponde ao hash
 registrado; no Desktop o worker/relay reporta “credencial de impressão
 recusada” no estado local e na notificação.
+
+## 5. Integrações: hash do token e cifra de `auth_config` (janela coordenada)
+
+Migrations: `b3e7f1a5c9d2` (token só em hash + prefixo, remove `import_token`)
+e `c4f9a2b7d1e6` (cifra `auth_config` em AES-256-GCM). Estratégia escolhida:
+**Alternativa B — janela de manutenção coordenada**, porque a produção roda um
+único backend (`BACKEND_WORKERS=1`) e a migration remove uma coluna lida pela
+versão antiga. O boot da API não migra implicitamente; o `pg_deploy_gate.py`
+executa o backup verificado e depois `alembic upgrade head` com o ambiente do
+compose.
+
+Pré-requisitos (sem executar sem autorização):
+
+1. Gerar `INTEGRATION_AUTH_CONFIG_KEY` (base64 de 32 bytes) e guardar apenas no
+   ambiente/secrets do host — nunca no Git nem no banco:
+   `python -c "import base64,secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())"`.
+2. Fazer backup lógico verificado pelo gate (`pg_deploy_gate.py`) e confirmar
+   que o dump tem `PGDMP` e hash registrado.
+3. Confirmar que só existe uma instância do backend ligada ao banco.
+4. Parar o backend antigo antes da migration (o schema novo não é compatível
+   com o código antigo).
+5. Rodar a migration pelo gate; confirmar `alembic current` = `c4f9a2b7d1e6`.
+6. Subir somente a imagem nova; aguardar `healthy` dos 6 containers.
+7. Validar: login admin (quando memberships corrigidas), listagem de
+   integrações sem token/credencial, `POST /integrations/import` com token
+   antigo continua aceito (backfill), `test-connection` com credencial cifrada.
+
+Rollback: restaurar o backup validado e subir a imagem anterior **juntos**
+(nunca código novo sobre schema antigo nem código antigo sobre schema novo).
+Um `alembic downgrade a9d4e2f7c1b0` restaura `import_token` com tokens novos
+aletórios: os agentes precisam ser reconfigurados, pois o hash é irreversível.
+O downgrade de `c4f9a2b7d1e6` exige a chave atual/anterior disponível.
+Abortar se: health check falhar, login/pedido público quebrar, agente
+configurado receber 401 ou qualquer segredo aparecer em log.

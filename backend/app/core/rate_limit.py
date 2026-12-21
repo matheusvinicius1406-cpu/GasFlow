@@ -14,6 +14,9 @@ Categories:
 - ADMIN: 30 requests / minute (admin operations)
 - DRIVER: 30 requests / minute (driver app)
 - PUBLIC: 120 requests / minute (health, root)
+- PUBLIC_WRITE: 20 requests / minute (public order/contact/signup)
+- PUBLIC_TRACK: 30 requests / minute (tracking / lookup público)
+- INTEGRATION_IMPORT: 120 requests / minute (agente, por token)
 """
 
 import hashlib
@@ -90,8 +93,9 @@ _limiter_backend = "redis" if settings.rate_limit_mode == "redis" else "memory"
 _fallback_limiter = SlidingWindowRateLimiter()
 
 # Políticas que nunca podem degradar para "sem limite" quando o backend de
-# contagem falha: login/cadastro são justamente o alvo de brute force.
-FAIL_CLOSED_POLICIES = frozenset({"login"})
+# contagem falha: login, escrita pública, consulta pública e importação de
+# integração são superfícies exploráveis (brute force, spam, enumeração).
+FAIL_CLOSED_POLICIES = frozenset({"login", "public_write", "public_track", "integration_import"})
 
 # Rate limit policies: (max_requests, window_seconds)
 #
@@ -105,16 +109,38 @@ RATE_LIMIT_POLICIES = {
     "admin": (30, 60),  # 30 per minute
     "driver": (30, 60),  # 30 per minute
     "public": (120, 60),  # 120 per minute
+    "public_write": (20, 60),  # 20 per minute (pedido/contato/cadastro público)
+    "public_track": (30, 60),  # 30 per minute (acompanhamento/lookup público)
+    "integration_import": (120, 60),  # 120 per minute por token de integração
 }
 
 # Path → policy mapping
 PATH_POLICIES = {
     "/auth/login": "login",
     "/auth/logout": "mutation",
+    "/auth/change-password": "mutation",
     "/auth/users": "admin",
     "/auth/tenants": "admin",
     "/auth/roles": "admin",
     "/auth/audit": "admin",
+    # Superfícies públicas (Sprint 2.1/2.2): escrita e consulta têm política
+    # própria e fail-closed; o prefixo mais longo vence em `_resolve_policy`.
+    "/public/orders/track": "public_track",
+    "/public/orders": "public_write",
+    "/public/contact/info": "read",
+    "/public/contact": "public_write",
+    "/public/referral/invite": "read",
+    "/public/referral/signup": "public_write",
+    "/public/referral": "public_write",
+    "/public/tracking/link": "admin",
+    "/public/tracking/revoke": "admin",
+    "/public/tracking": "public_track",
+    "/public/catalog": "read",
+    # Importação de integração: identidade derivada do hash do
+    # X-Integration-Token (nunca o token cru), fail-closed.
+    "/integrations/import": "integration_import",
+    "/integrations": "mutation",
+    "/webhooks": "mutation",
     "/payment": "mutation",
     "/delivery": "mutation",
     "/dispatch": "admin",
@@ -194,6 +220,15 @@ def _client_id(request: Request) -> str:
       lido diretamente: ``X-Forwarded-For`` é ignorado em todos os casos, e
       ``X-GasFlow-Client-IP`` só vale quando o peer é proxy autorizado.
     """
+    # Importação de integração: o agente se autentica por token dedicado no
+    # header `X-Integration-Token`. O bucket é por hash do token (cada
+    # integração tem seu próprio orçamento) e o header só é honrado nessa
+    # rota — em qualquer outra, variar o header não muda a identidade.
+    if _normalize_path(request.url.path) == "/integrations/import":
+        integration_token = request.headers.get("x-integration-token", "").strip()
+        if integration_token:
+            digest = hashlib.sha256(integration_token.encode("utf-8")).hexdigest()[:24]
+            return "inttok:" + digest
     auth = request.headers.get("authorization", "")
     if auth.startswith("Bearer "):
         token = auth[7:].strip().encode()

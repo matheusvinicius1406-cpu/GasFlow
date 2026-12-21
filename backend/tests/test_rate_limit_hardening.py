@@ -26,13 +26,13 @@ from app.core.rate_limit import (
 )
 
 
-def _req(headers=None, client=("10.0.0.1", 40000)) -> Request:
+def _req(headers=None, client=("10.0.0.1", 40000), path="/clients") -> Request:
     scope = {
         "type": "http",
         "http_version": "1.1",
         "method": "GET",
-        "path": "/clients",
-        "raw_path": b"/clients",
+        "path": path,
+        "raw_path": path.encode(),
         "query_string": b"",
         "headers": [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()],
         "client": client,
@@ -107,6 +107,85 @@ class TestPoliticaEGrupo:
     def test_login_falha_fechado(self):
         # Indisponibilidade do contador não pode virar login sem limite.
         assert "login" in FAIL_CLOSED_POLICIES
+
+    def test_politicas_publicas_e_integracao_tem_politica_propria(self):
+        casos = {
+            "/public/orders": ("public_write", "public/orders"),
+            "/public/contact": ("public_write", "public/contact"),
+            "/public/contact/info": ("read", "public/contact/info"),
+            "/public/referral/signup": ("public_write", "public/referral/signup"),
+            "/public/referral/invite": ("read", "public/referral/invite"),
+            "/public/orders/track": ("public_track", "public/orders/track"),
+            "/public/orders/track-by-token": ("public_track", "public/orders/track"),
+            "/public/tracking/abc": ("public_track", "public/tracking"),
+            "/public/tracking/link": ("admin", "public/tracking/link"),
+            "/integrations/import": ("integration_import", "integrations/import"),
+            "/integrations": ("mutation", "integrations"),
+            "/public/catalog/products": ("read", "public/catalog"),
+        }
+        for path, (politica, grupo) in casos.items():
+            nome, g, limite, janela = _resolve_policy(path)
+            assert nome == politica, path
+            assert g == grupo, path
+            assert limite > 0 and janela > 0
+
+    def test_prefixos_api_normalizam_as_novas_rotas(self):
+        for prefixo in ("/api", "/api/v1"):
+            assert _resolve_policy(f"{prefixo}/public/orders")[:2] == ("public_write", "public/orders")
+            assert _resolve_policy(f"{prefixo}/integrations/import")[:2] == (
+                "integration_import",
+                "integrations/import",
+            )
+
+    def test_categorias_sensiveis_falham_fechadas(self):
+        for politica in ("login", "public_write", "public_track", "integration_import"):
+            assert politica in FAIL_CLOSED_POLICIES
+        assert "read" not in FAIL_CLOSED_POLICIES
+
+    def test_bucket_publico_e_integracao_sao_distintos(self):
+        chave_publica = _bucket_key(*_resolve_policy("/public/orders")[:2], "10.0.0.1")
+        chave_import = _bucket_key(*_resolve_policy("/integrations/import")[:2], "10.0.0.1")
+        assert chave_publica != chave_import
+
+
+class TestIdentidadeIntegracao:
+    """Agentes se autenticam por X-Integration-Token; o token nunca fica cru."""
+
+    def _req_import(self, headers=None):
+        return _req(headers, path="/integrations/import")
+
+    def test_token_de_integracao_vira_hash_com_namespace(self):
+        token = "agente-token-super-secreto-123"
+        chave = _client_id(self._req_import({"X-Integration-Token": token}))
+        assert chave.startswith("inttok:")
+        assert token not in chave
+        assert token[:10] not in chave
+
+    def test_integracoes_diferentes_tem_buckets_diferentes(self):
+        a = _client_id(self._req_import({"X-Integration-Token": "tok-a"}))
+        b = _client_id(self._req_import({"X-Integration-Token": "tok-b"}))
+        assert a != b
+        assert a == _client_id(self._req_import({"X-Integration-Token": "tok-a"}))
+
+    def test_mesmo_token_em_rota_comum_nao_troca_identidade(self):
+        # Header de integração só é honrado em /integrations/import; em outra
+        # rota, variar o header não muda o bucket.
+        a = _client_id(_req({"X-Integration-Token": "tok-a"}))
+        b = _client_id(_req({"X-Integration-Token": "tok-b"}))
+        assert a == b == "10.0.0.1"
+
+    def test_sem_token_de_integracao_cai_para_ip(self):
+        assert _client_id(self._req_import()) == "10.0.0.1"
+
+    def test_import_negado_quando_sem_contador(self, monkeypatch):
+        def _boom(*_a, **_k):
+            raise RuntimeError("sem contador")
+
+        monkeypatch.setattr(rate_limit._limiter, "check", _boom)
+        monkeypatch.setattr(rate_limit._fallback_limiter, "check", _boom)
+        assert _consume("k", "integration_import", 120, 60) is None
+        assert _consume("k", "public_write", 20, 60) is None
+        assert _consume("k", "public_track", 30, 60) is None
 
 
 class TestFalhaDoLimiter:

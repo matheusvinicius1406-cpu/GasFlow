@@ -96,6 +96,11 @@ services:
       # precedência sobre WHATSAPP_SERVICE_KEY. Vazio mantém a compatibilidade
       # anterior; o segredo deve ser definido no ambiente do deploy, nunca aqui.
       - METRICS_KEY=${METRICS_KEY:-}
+      # Criptografia em repouso do auth_config das integrações (AES-256-GCM).
+      # Chave base64 de 32 bytes, definida apenas no ambiente do deploy/secrets;
+      # _PREVIOUS_KEYS aceita chaves antigas durante a rotação.
+      - INTEGRATION_AUTH_CONFIG_KEY=${INTEGRATION_AUTH_CONFIG_KEY:-}
+      - INTEGRATION_AUTH_CONFIG_PREVIOUS_KEYS=${INTEGRATION_AUTH_CONFIG_PREVIOUS_KEYS:-}
       # ── GasFlow AI multi-provedor (orçamento US$ 0,00) ──────────────
       # Repassadas do --env-file do Home Server. Vazio = provedor sem
       # credencial. Configurar chave NÃO habilita o provedor: *_ENABLED e

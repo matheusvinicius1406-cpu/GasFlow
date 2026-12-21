@@ -157,6 +157,38 @@ class TestMiddlewareFallback:
         r = client.get("/ping")
         assert r.status_code == 429
         assert "X-RateLimit-Limit" in r.headers
+        assert "Retry-After" in r.headers
+        assert int(r.headers["Retry-After"]) > 0
+
+    def test_politica_sensivel_responde_503_quando_nem_local_responde(self):
+        app = FastAPI()
+
+        @app.post("/public/orders")
+        def create_order():
+            return {"ok": True}
+
+        app.add_middleware(RateLimitMiddleware)
+
+        class Exploding:
+            available = True
+
+            def check(self, *args, **kwargs):
+                raise RuntimeError("sem contador")
+
+        monkeypatch = pytest.MonkeyPatch()
+        try:
+            monkeypatch.setattr(rate_limit_module, "_limiter_backend", "memory")
+            monkeypatch.setattr(rate_limit_module, "_limiter", Exploding())
+            monkeypatch.setattr(rate_limit_module, "_fallback_limiter", Exploding())
+            client = TestClient(app)
+            r = client.post("/public/orders")
+            assert r.status_code == 503
+            assert "Retry-After" in r.headers
+            # política não sensível continua falhando aberta só nesse cenário
+            r2 = client.get("/ping")
+            assert r2.status_code == 404  # rota inexistente, mas o middleware liberou
+        finally:
+            monkeypatch.undo()
 
     def test_redis_down_falls_back_to_memory(self, app, monkeypatch, fake_redis):
         fake_redis.ping_fails = True

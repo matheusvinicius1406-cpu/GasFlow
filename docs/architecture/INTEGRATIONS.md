@@ -32,6 +32,32 @@ sociais ou anúncios existe hoje — isso é território do módulo Marketing.
 - CRM externo, e-mail marketing, SMS.
 - E-commerce / marketplace.
 
+## Segurança das integrações de revendas (Sprint de finalização)
+
+- **Token de importação (`X-Integration-Token`)**: o banco guarda apenas o
+  hash SHA-256 (`import_token_hash`, único) e o prefixo de 10 caracteres
+  (`import_token_prefix`). O token completo aparece só na criação e na
+  rotação; listagem/GET nunca o devolvem. `POST /integrations/import` compara
+  o hash em tempo constante (`hmac.compare_digest`) e recusa integração
+  inativa. Migration: `b3e7f1a5c9d2`.
+- **Credenciais do site (`auth_config`)**: persistidas cifradas em repouso com
+  AES-256-GCM, formato versionado `enc:v1:<key_id>:<base64url>` (nonce de 12
+  bytes + tag). A chave vem de `INTEGRATION_AUTH_CONFIG_KEY` (base64 de 32
+  bytes) e nunca é armazenada no banco nem no Git; `key_id` identifica a chave
+  sem revelá-la. Para rotação, mova a chave antiga para
+  `INTEGRATION_AUTH_CONFIG_PREVIOUS_KEYS` (lista separada por vírgula); novas
+  escritas usam a chave atual e a leitura aceita as anteriores. A leitura aceita
+  `dict` legado em texto claro apenas para compatibilidade durante o backfill.
+  Falta da chave ou adulteração falha fechado. Migration:
+  `c4f9a2b7d1e6` (backfill/downgrade; downgrade exige a chave).
+- **O que o agente recebe**: `GET /integrations` não expõe `auth_config`
+  (somente `has_credentials` e `credentials_encrypted`). O teste de conexão e
+  o uso server-side decifram a credencial no backend. O runner do agente
+  (`agent/src/runner.ts`) ainda espera `auth_config` na listagem para scraping
+  autenticado; isso é uma **lacuna conhecida** registrada na auditoria — não
+  foi aberta uma rota de entrega de segredo nesta rodada para não ampliar a
+  superfície de exposição.
+
 ## Critérios para adicionar integração
 
 1. Documentação oficial e data de consulta registradas
