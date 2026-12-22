@@ -23,7 +23,7 @@ Stack `gasflow-home-server` com 6 containers **healthy** ao final do ciclo:
 |---|---|
 | `gasflow-caddy` | Up (healthy) |
 | `gasflow-backend` | Up (healthy) — imagem local nova com `c4f9a2b7d1e6` e correção `335e40b` |
-| `gasflow-frontend` | Up (healthy) |
+| `gasflow-frontend` | Up (healthy) — imagem `d3e5e0f66b06` reconstruída em 22/12 com o site público (`/`, `/produtos`, `/pedir`, `/acompanhar`, `/atendimento`) e login em `/app/login` |
 | `gasflow-whatsapp` | Up (healthy) — imagem local nova com `METRICS_KEY` |
 | `gasflow-postgres` | Up (healthy) |
 | `gasflow-redis` | Up (healthy) |

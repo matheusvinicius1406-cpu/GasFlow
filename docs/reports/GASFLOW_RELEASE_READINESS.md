@@ -28,14 +28,14 @@
 | Caddy/Zrok | OK: `https://gasflow.home` health/ready 200; `https://gasflow-server.shares.zrok.io` health/ready 200; tarefa Zrok Running |
 | Tarefas agendadas restauradas | OK: `GasFlow Home Server Official` e `GasFlow Official LAN Refresh` em `Ready` (reativadas após a janela) |
 | Containers | OK: 6 containers `healthy` (`backend`, `whatsapp`, `caddy`, `frontend`, `postgres`, `redis`) |
-| Imagens e deploy | Locais (`gasflow-home-server-backend:latest`, `gasflow-home-server-whatsapp:latest`); GHCR é publicado pelo workflow `Build & Push Images`, sem consumo automático em produção |
+| Imagens e deploy | Locais (`gasflow-home-server-backend:latest`, `gasflow-home-server-whatsapp:latest`, `gasflow-home-server-frontend:latest` `d3e5e0f66b06` com o site público); GHCR é publicado pelo workflow `Build & Push Images`, sem consumo automático em produção |
 | Plano de rollback | Documentado em `docs/operations/RUNBOOK.md` §5 e abaixo |
 
 ## Evidências de execução (ciclo 4)
 
 - Testes locais (ciclo 5): backend **3359 passed / 41 skipped** (2 testes novos de `TestClient`/`httpx2`), ruff OK, mypy OK (402 arquivos), vulture OK, sem warning Starlette/pytest-asyncio; agente **31**; desktop **200**; WhatsApp **198**; mobile/driver **375 + 28 Jest**; frontend build+lint OK e Vitest local no Windows **95 arquivos / 576 testes, exit 0**, sem warnings `act(...)`, sem `DEPRECATED`, sem erros de worker e sem processos órfãos (pool `threads`, `isolate: true`, 2 workers). Detalhes e medições em `docs/reports/GASFLOW_TEST_STABILIZATION_2026-12-22.md`.
 - Homologação isolada: `C:/ProgramData/GasFlow/logs/homolog-isolated.log` (47 PASS, 0 FAIL); containers/rede isolados removidos ao final.
-- Produção: health/ready públicos 200, login admin 200, métricas fechadas, agente autenticado via lease, WhatsApp healthy com métrica dedicada.
+- Produção: health/ready públicos 200, login admin 200, métricas fechadas, agente autenticado via lease, WhatsApp healthy com métrica dedicada. Página pública corrigida em 22/12: `/` renderiza a homepage institucional e `/app/login` permanece exclusivo para o login interno (`docs/reports/GASFLOW_PUBLIC_ROUTING_FIX_2026-12-22.md`).
 - Segurança de segredos: nenhuma chave/token/senha foi impressa; `.env.production` e backups permanecem fora do Git.
 
 ## Pendências externas (não bloqueiam o deploy já realizado)
