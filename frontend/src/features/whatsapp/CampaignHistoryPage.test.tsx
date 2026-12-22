@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
@@ -76,7 +76,7 @@ describe('CampaignHistoryPage', () => {
     await waitFor(() => {
       expect(screen.getByText('Nova Campanha')).toBeInTheDocument()
     })
-    screen.getByText('Nova Campanha').click()
+    fireEvent.click(screen.getByText('Nova Campanha'))
     expect(mockNavigate).toHaveBeenCalledWith('/app/whatsapp/campaigns/new')
   })
 
@@ -116,7 +116,7 @@ describe('CampaignHistoryPage', () => {
     await waitFor(() => {
       expect(screen.getByText('Em execução')).toBeInTheDocument()
     })
-    screen.getByText('Em execução').click()
+    fireEvent.click(screen.getByText('Em execução'))
     // Filter button should be highlighted
     await waitFor(() => {
       expect(screen.getByText('Em execução')).toHaveClass('bg-primary')

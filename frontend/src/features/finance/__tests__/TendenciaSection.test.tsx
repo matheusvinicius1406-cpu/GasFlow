@@ -39,9 +39,10 @@ function fixtureFor(url: string): unknown {
 }
 
 describe('TendenciaSection (P7 — dado)', () => {
-  it('calcula média diária, tendência e projeção', () => {
+  it('calcula média diária, tendência e projeção', async () => {
     renderWithProviders(<TendenciaSection data={periodo} />)
 
+    expect(await screen.findByText('Tendência por dia')).toBeInTheDocument()
     expect(within(screen.getByTestId('tendencia-media')).getByText('R$ 550,00')).toBeInTheDocument()
     expect(screen.getByText('Tendência por dia')).toBeInTheDocument()
     expect(screen.getByText('Projeção 15 dias')).toBeInTheDocument()

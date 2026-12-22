@@ -10,7 +10,7 @@
  * watchPosition/clearWatch sem geolocalização real.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup, waitFor } from '@testing-library/react'
+import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { DriverHomePage } from '../DriverHomePage'
 
@@ -140,7 +140,7 @@ describe('DriverHomePage — gate GPS só em rota (B2)', () => {
 
     // Entregador desliga manualmente
     const offButton = screen.getByRole('button', { name: /GPS Off/i })
-    offButton.click()
+    fireEvent.click(offButton)
 
     await waitFor(() => expect(clearWatchMock).toHaveBeenCalled())
     // Não religa sozinho enquanto a mesma rota continua ativa:

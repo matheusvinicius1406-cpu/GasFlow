@@ -10,17 +10,14 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: './src/test/setup.ts',
-    // Host modesto: cada arquivo cria um jsdom (~4 s) e o pool de forks
-    // padrão abre um worker por núcleo. Com outro processo pesado na máquina
-    // o vitest abortava forks com "Timeout waiting for worker to respond"
-    // (exit 1 apesar de 456 testes passarem). Limitar o pool deixa a suíte
-    // previsível; os timeouts cobrem o boot lento do jsdom em disco de rede.
-    pool: 'forks',
+    // Host modesto (2 núcleos físicos / 4 lógicos). O pool de forks em
+    // `isolate: true` cria um processo por arquivo; no Windows os forks
+    // morriam na inicialização (0xC0000142) e a suíte estourava o timeout.
+    // `threads` mantém o isolamento por arquivo sem criar 95 processos.
+    pool: 'threads',
+    isolate: true,
     maxWorkers: 2,
     minWorkers: 1,
-    poolOptions: {
-      forks: { maxForks: 2, minForks: 1 },
-    },
     testTimeout: 20_000,
     hookTimeout: 30_000,
     teardownTimeout: 15_000,

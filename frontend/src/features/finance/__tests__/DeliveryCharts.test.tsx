@@ -125,7 +125,9 @@ describe('DeliveryCharts (movido para o Financeiro no P8)', () => {
   })
 
   it('estado de erro com retry', async () => {
-    vi.mocked(apiClient.get).mockRejectedValue(new Error('boom'))
+    vi.mocked(apiClient.get)
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValueOnce({ data: report })
 
     renderWithProviders(<DeliveryCharts />)
 
@@ -133,5 +135,7 @@ describe('DeliveryCharts (movido para o Financeiro no P8)', () => {
       expect(screen.getByText('Não foi possível carregar os gráficos')).toBeInTheDocument()
     })
     fireEvent.click(screen.getByRole('button', { name: /tentar novamente/i }))
+    expect(await screen.findByText('Entregas por dia')).toBeInTheDocument()
+    expect(apiClient.get).toHaveBeenCalledTimes(2)
   })
 })

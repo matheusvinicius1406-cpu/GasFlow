@@ -135,6 +135,9 @@ describe('Enforce must_change_password (P0 3.8)', () => {
     await screen.findByText('Troca de senha obrigatória')
 
     fireEvent.click(screen.getByText('Entrar com outra conta'))
-    expect(mockLogoutApi).toHaveBeenCalledTimes(1)
+    await waitFor(() => {
+      expect(mockLogoutApi).toHaveBeenCalledTimes(1)
+      expect(screen.queryByText('Troca de senha obrigatória')).not.toBeInTheDocument()
+    })
   })
 })

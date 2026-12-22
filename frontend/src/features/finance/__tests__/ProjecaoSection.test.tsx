@@ -54,9 +54,10 @@ function fixtureFor(url: string): unknown {
 }
 
 describe('ProjecaoSection (P6 — dado)', () => {
-  it('renderiza saldos, modelo declarado e a série', () => {
+  it('renderiza saldos, modelo declarado e a série', async () => {
     renderWithProviders(<ProjecaoSection data={projecao} />)
 
+    expect(await screen.findByText('Como a projeção é calculada')).toBeInTheDocument()
     expect(within(screen.getByTestId('projecao-saldo-atual')).getByText('R$ 1.200,00')).toBeInTheDocument()
     expect(
       within(screen.getByTestId('projecao-saldo-projetado')).getByText('R$ 1.400,00')

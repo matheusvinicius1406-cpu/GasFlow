@@ -68,9 +68,10 @@ function fixtureFor(url: string): unknown {
 }
 
 describe('ProdutosSection (P6 — dado)', () => {
-  it('lista a margem e marca o produto sem custo conhecido', () => {
+  it('lista a margem e marca o produto sem custo conhecido', async () => {
     renderWithProviders(<ProdutosSection data={produtos} />)
 
+    expect(await screen.findByText('Gás 13kg')).toBeInTheDocument()
     expect(within(screen.getByTestId('produtos-receita')).getByText('R$ 5.000,00')).toBeInTheDocument()
     expect(within(screen.getByTestId('produtos-margem')).getByText('R$ 1.000,00')).toBeInTheDocument()
     expect(screen.getByText('Gás 13kg')).toBeInTheDocument()
@@ -78,15 +79,16 @@ describe('ProdutosSection (P6 — dado)', () => {
     expect(screen.getByText('Margem incompleta')).toBeInTheDocument()
   })
 
-  it('sem itens com custo desconhecido não mostra o aviso', () => {
+  it('sem itens com custo desconhecido não mostra o aviso', async () => {
     renderWithProviders(<ProdutosSection data={{ ...produtos, items: produtos.items.slice(0, 1) }} />)
+    expect(await screen.findByText('Gás 13kg')).toBeInTheDocument()
     expect(screen.queryByText('Margem incompleta')).toBeNull()
   })
 
-  it('mostra o gráfico de receita (top 5) com o líder no rótulo', () => {
+  it('mostra o gráfico de receita (top 5) com o líder no rótulo', async () => {
     renderWithProviders(<ProdutosSection data={produtos} />)
 
-    expect(screen.getByTestId('produtos-top5')).toBeInTheDocument()
+    expect(await screen.findByTestId('produtos-top5')).toBeInTheDocument()
     expect(
       screen.getByRole('img', { name: /^Receita dos cinco produtos que mais faturaram — líder Gás 13kg com R\$\s3\.000,00/ })
     ).toBeInTheDocument()

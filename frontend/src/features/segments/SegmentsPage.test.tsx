@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, fireEvent } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderWithProviders } from '@/test/utils'
 
@@ -93,7 +93,7 @@ describe('SegmentsPage', () => {
     renderWithProviders(<SegmentsPage />)
 
     const retry = await screen.findByRole('button', { name: /Tentar novamente/i })
-    retry.click()
+    fireEvent.click(retry)
 
     await waitFor(() => {
       expect(screen.getByText('VIP 3+ Pedidos')).toBeInTheDocument()
@@ -105,7 +105,7 @@ describe('SegmentsPage', () => {
     renderWithProviders(<SegmentsPage />)
 
     const evaluate = await screen.findByRole('button', { name: 'Avaliar' })
-    evaluate.click()
+    fireEvent.click(evaluate)
 
     await waitFor(() => {
       expect(apiClient.post).toHaveBeenCalledWith('/segments/1/evaluate')

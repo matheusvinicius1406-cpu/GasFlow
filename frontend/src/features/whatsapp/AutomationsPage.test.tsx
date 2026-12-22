@@ -84,7 +84,7 @@ describe('AutomationsPage', () => {
     renderWithProviders(<AutomationsPage />)
 
     const newRule = await screen.findByRole('button', { name: /Nova Regra/i })
-    newRule.click()
+    fireEvent.click(newRule)
 
     const name = await screen.findByPlaceholderText('Ex: Recompra P13')
     fireEvent.change(name, { target: { value: 'Novos 30d' } })
@@ -92,7 +92,7 @@ describe('AutomationsPage', () => {
     fireEvent.change(template, { target: { value: 'Olá! Quer pedir?' } })
 
     const create = screen.getByRole('button', { name: 'Criar Regra' })
-    create.click()
+    fireEvent.click(create)
 
     await waitFor(() => {
       expect(apiClient.post).toHaveBeenCalledWith(
