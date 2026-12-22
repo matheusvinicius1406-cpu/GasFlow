@@ -1,6 +1,6 @@
 # GASFLOW — Prontidão para Publicação
 
-**Data:** 22/12/2026 (ciclo 4 — fechamento)
+**Data:** 22/12/2026 (ciclo 5 — estabilização de testes; ver `GASFLOW_TEST_STABILIZATION_2026-12-22.md`)
 **HEAD de código:** `890284b` (`45f1110` entrega segura de credencial ao agente + rate limit; `335e40b` isolamento multi-tenant no débito de estoque; `890284b` build desktop). Commit documental final: este arquivo.
 **CI/E2E/Build verdes (inclui Trivy):** `45f1110` — CI `50873131516` (Trivy + Migrations PostgreSQL), E2E `50873131464`, Build & Push `50873131543` = success. Runs do commit documental final acompanhados no relatório executivo da sessão.
 **Estado:** **IMPLANTADO EM PRODUÇÃO E HOMOLOGADO EM CÓPIA ISOLADA**; pendências externas de dispositivo/credenciais.
@@ -33,7 +33,7 @@
 
 ## Evidências de execução (ciclo 4)
 
-- Testes locais: backend **3357 passed / 41 skipped**, ruff OK, mypy OK (402 arquivos); agente **31**; desktop **200**; WhatsApp **198**; mobile/driver **375 + 28 Jest**; frontend build+lint OK e Vitest local com **453 testes aprovados** (erros de fork do runner no Windows registrados; job Linux do CI é a referência).
+- Testes locais (ciclo 5): backend **3359 passed / 41 skipped** (2 testes novos de `TestClient`/`httpx2`), ruff OK, mypy OK (402 arquivos), vulture OK, sem warning Starlette/pytest-asyncio; agente **31**; desktop **200**; WhatsApp **198**; mobile/driver **375 + 28 Jest**; frontend build+lint OK e Vitest local no Windows **95 arquivos / 576 testes, exit 0**, sem warnings `act(...)`, sem `DEPRECATED`, sem erros de worker e sem processos órfãos (pool `threads`, `isolate: true`, 2 workers). Detalhes e medições em `docs/reports/GASFLOW_TEST_STABILIZATION_2026-12-22.md`.
 - Homologação isolada: `C:/ProgramData/GasFlow/logs/homolog-isolated.log` (47 PASS, 0 FAIL); containers/rede isolados removidos ao final.
 - Produção: health/ready públicos 200, login admin 200, métricas fechadas, agente autenticado via lease, WhatsApp healthy com métrica dedicada.
 - Segurança de segredos: nenhuma chave/token/senha foi impressa; `.env.production` e backups permanecem fora do Git.

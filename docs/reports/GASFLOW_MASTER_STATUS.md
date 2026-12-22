@@ -85,7 +85,7 @@ Containers isolados `gasflow-homolog-backend`/`gasflow-restore-verify` e a rede 
 - Desktop: typecheck + build + testes → **200 passed**.
 - WhatsApp: typecheck + build + lint + testes → **198 passed**.
 - Mobile/Driver: typecheck + testes → **375 testes node --test + 28 Jest** aprovados.
-- Frontend: `npm run build` e `npm run lint` aprovados; Vitest local no Windows executou **78 arquivos / 453 testes aprovados**, mas o runner registrou erros de fork do Windows (`exit 3221225794`); o job Linux do CI é a referência e passou em `45f1110`.
+- Frontend (ciclo 5): `npm run build` e `npm run lint` aprovados; Vitest local no Windows **95 arquivos / 576 testes, exit 0**, sem warnings `act(...)`, sem `DEPRECATED`, sem erros de worker e sem processos órfãos (pool `threads` com `isolate: true` e 2 workers; `isolate: false` foi testado e rejeitado por vazamento de estado). Backend: **3359 passed / 41 skipped**, `TestClient` migrado para `httpx2==2.18.1` em `requirements-dev.txt`; ver `docs/reports/GASFLOW_TEST_STABILIZATION_2026-12-22.md`.
 - `docker compose ... config -q` → exit 0.
 - CI/E2E/Build/Trivy: `45f1110` verde em CI (`50873131516`, inclui Trivy + Migrations PostgreSQL), E2E (`50873131464`) e Build & Push (`50873131543`); runs do commit documental final acompanhados até `success`.
 - Homologação física Android/Driver: bloqueada por ausência de dispositivo (`adb devices` vazio).
