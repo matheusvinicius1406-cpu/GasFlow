@@ -1,4 +1,8 @@
 # Dependências de desenvolvimento/teste (CI + dev local)
+# Starlette 1.10+ usa httpx2 no TestClient; sem ele cai no httpx legado e
+# emite StarletteDeprecationWarning. É dependência só de teste (a aplicação
+# continua usando httpx em produção).
+httpx2==2.18.1
 pytest>=9.1.1
 pytest-asyncio>=1.4.1
 pytest-timeout>=2.4.0
