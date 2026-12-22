@@ -19,6 +19,7 @@ const DEFAULTS = {
     centralUrl: "",
     gasflowApiUrl: "http://localhost:8000",
     gasflowToken: "",
+    agentServiceKey: "",
     ollamaBaseUrl: "http://localhost:11434",
     ollamaTextModel: "llama3.2",
     ollamaVisionModel: "llama3.2-vision",
@@ -146,7 +147,7 @@ function loadSettings() {
     const userData = electron_1.app.getPath("userData");
     // Segredos vêm do cofre cifrado, quando disponível.
     const stored = (0, secrets_store_1.readSecrets)(userData, secretCrypto, secretIo);
-    for (const field of ["gasflowToken", "waApiKey", "relayToken", "backendAdminPassword", "printServiceKey", "relayServiceKey", "deviceServiceKey"]) {
+    for (const field of ["gasflowToken", "waApiKey", "relayToken", "backendAdminPassword", "printServiceKey", "relayServiceKey", "deviceServiceKey", "agentServiceKey"]) {
         const value = stored[field];
         if (value)
             loaded[field] = value;
@@ -196,6 +197,7 @@ function loadSettings() {
 function persistSecrets(settings) {
     return (0, secrets_store_1.writeSecrets)(electron_1.app.getPath("userData"), {
         gasflowToken: settings.gasflowToken,
+        agentServiceKey: settings.agentServiceKey || "",
         backendAdminPassword: settings.backendAdminPassword,
         waApiKey: settings.waApiKey,
         relayToken: settings.relayToken || "",
@@ -217,7 +219,7 @@ function saveSettings(settings) {
     const persisted = persistSecrets(settings);
     const serializable = { ...settings };
     if (persisted) {
-        for (const field of ["gasflowToken", "backendAdminPassword", "waApiKey", "relayToken", "printServiceKey", "relayServiceKey", "deviceServiceKey"]) {
+        for (const field of ["gasflowToken", "agentServiceKey", "backendAdminPassword", "waApiKey", "relayToken", "printServiceKey", "relayServiceKey", "deviceServiceKey"]) {
             delete serializable[field];
         }
     }

@@ -242,7 +242,11 @@ function ensureAgentBridge() {
             : ["tsx", "src/index.ts", "--ipc"],
         cwd: useDist ? (electron_1.app.isPackaged ? process.resourcesPath : undefined) : path.join(__dirname, "..", "..", "..", "agent"),
         env: useDist ? { ELECTRON_RUN_AS_NODE: "1" } : { AGENT_DEV: "1" },
-        getCredentials: () => ({ apiUrl: backendUrl(), token: settings.gasflowToken }),
+        getCredentials: () => ({
+            apiUrl: backendUrl(),
+            token: settings.gasflowToken,
+            serviceKey: settings.agentServiceKey || "",
+        }),
     });
     bridge.on("log", ({ level, scope, message }) => logger_1.logger[level === "warn" ? "warn" : level](scope, message));
     bridge.on("outcome", (outcome) => {

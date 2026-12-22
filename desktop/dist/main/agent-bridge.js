@@ -69,8 +69,12 @@ class AgentBridge extends node_events_1.EventEmitter {
             throw new Error(`agente encerrou durante a inicialização${this.lastError ? `: ${this.lastError}` : ""}`);
         }
         const creds = this.opts.getCredentials();
-        if (creds.token) {
-            await this.request("configure", { apiUrl: creds.apiUrl, token: creds.token }).catch((e) => {
+        if (creds.token || creds.serviceKey) {
+            await this.request("configure", {
+                apiUrl: creds.apiUrl,
+                token: creds.token,
+                serviceKey: creds.serviceKey,
+            }).catch((e) => {
                 this.emit("log", { level: "error", scope: "agent", message: `configure falhou: ${e.message}` });
             });
         }
@@ -78,7 +82,7 @@ class AgentBridge extends node_events_1.EventEmitter {
             this.emit("log", {
                 level: "warn",
                 scope: "agent",
-                message: "token do GasFlow não configurado — preencha em Configurações e reinicie o agente.",
+                message: "token/credencial do GasFlow não configurados — preencha em Configurações e reinicie o agente.",
             });
         }
         return this.status();
