@@ -363,7 +363,17 @@ class SQLAlchemyDeliveryPersistenceRepository(TenantMixin):
                 return
 
         # Itens do pedido vinculado — sem pedido/itens, nada a debitar.
-        items = self.db.query(OrderItemModel).filter(OrderItemModel.order_codigo == record.order_id).all()
+        # Filtro de tenant obrigatório: códigos de pedido colidem entre tenants
+        # (cada tenant tem sua própria sequência), então consultar só por
+        # `order_codigo` podia debitar produtos de outro tenant.
+        items = (
+            self.db.query(OrderItemModel)
+            .filter(
+                OrderItemModel.order_codigo == record.order_id,
+                OrderItemModel.tenant_id == self.tenant_id,
+            )
+            .all()
+        )
         if not items:
             return
 

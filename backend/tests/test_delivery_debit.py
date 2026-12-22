@@ -424,3 +424,40 @@ def test_migration_idempotent(migration_db):
 
     reversals = session.query(StockMovementModel).filter(StockMovementModel.type == "RESERVATION_REVERSAL").count()
     assert reversals == 1
+
+
+# ═══════════════════════════════════════════════════════════
+# 8. Isolamento multi-tenant no débito da entrega
+# ═══════════════════════════════════════════════════════════
+
+
+def test_delivery_delivered_ignores_order_items_from_other_tenant(db):
+    """Itens de outro tenant com o mesmo código de pedido não são debitados."""
+    _seed(db, codigo="P00001", full=10)
+    _seed(db, codigo="P00002", full=10)
+    _seed_order_items(db, "000001", [("P00001", 4)])
+    # Outro tenant tem pedido de mesmo código com outro produto.
+    db.add(
+        OrderItemModel(
+            tenant_id="lab-outro",
+            order_codigo="000001",
+            product_codigo="P00002",
+            product_nome="Produto P00002",
+            quantity=5,
+            unit_price=100,
+            subtotal=500,
+        )
+    )
+    db.commit()
+
+    delivery_repo = SQLAlchemyDeliveryPersistenceRepository(db, "default")
+    delivery_repo.create_delivery("d-1", "000001", customer_name="Cliente")
+    delivery_repo.arrive_delivery("d-1", 1)
+    result = delivery_repo.complete_delivery("d-1", 2)
+    assert result is not None and result.status == "DELIVERED"
+
+    inv_default = db.query(InventoryModel).filter(InventoryModel.product_codigo == "P00001").first()
+    inv_other = db.query(InventoryModel).filter(InventoryModel.product_codigo == "P00002").first()
+    assert inv_default.quantity == 6
+    assert inv_other.quantity == 10  # não pode ser debitado pelo pedido de outro tenant
+    assert inv_other.quantity_full == 10
