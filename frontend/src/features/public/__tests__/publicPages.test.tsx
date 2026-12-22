@@ -102,6 +102,7 @@ describe('PublicLayout e página inicial', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
       'Peça seu gás de forma simples, do pedido à entrega',
     )
+    expect(screen.getAllByText('Energia que move você.').length).toBeGreaterThan(0)
   })
 })
 

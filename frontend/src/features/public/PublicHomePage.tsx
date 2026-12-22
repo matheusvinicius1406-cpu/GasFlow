@@ -30,7 +30,7 @@ export function PublicHomePage() {
     <div className="mx-auto w-full max-w-5xl px-4 py-12 md:py-16">
       <section className="max-w-3xl">
         <p className="mb-3 text-sm font-medium uppercase tracking-wider text-primary">
-          Pedido online
+          Energia que move você.
         </p>
         <h1 className="font-display text-3xl font-bold leading-tight text-foreground md:text-5xl">
           Peça seu gás de forma simples, do pedido à entrega

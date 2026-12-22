@@ -54,9 +54,14 @@ export function PublicLayout() {
 
       <footer className="border-t border-border bg-card/40">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-2 px-4 py-6 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
-          <p>
-            Seus dados são tratados conforme a LGPD e o Aviso de Privacidade (versão 1.0).
-          </p>
+          <div className="space-y-1">
+            <p className="font-display text-sm font-semibold text-foreground">
+              Energia que move você.
+            </p>
+            <p>
+              Seus dados são tratados conforme a LGPD e o Aviso de Privacidade (versão 1.0).
+            </p>
+          </div>
           <Link
             to="/app/login"
             className="font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
