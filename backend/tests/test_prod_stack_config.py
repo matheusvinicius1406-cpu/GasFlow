@@ -358,6 +358,66 @@ def test_zrok_task_installer_is_persistent_single_instance() -> None:
     assert "Register-ScheduledTask" in installer
 
 
+def test_zrok_watchdog_is_independent_and_never_creates_share() -> None:
+    repo_root = REPO_ROOT / "deploy" / "home-server"
+    watchdog = (repo_root / "watchdog-zrok-share.ps1").read_text(encoding="utf-8")
+    installer = (repo_root / "install-zrok-watchdog-task.ps1").read_text(encoding="utf-8")
+    assert "#requires -Version 5.1" in watchdog
+    assert "GasFlow Official Zrok Share" in watchdog
+    assert "function Test-SupervisorAlive" in watchdog
+    assert "function Test-ManagedWorkerAlive" in watchdog
+    assert "processStartFileTimeUtc" in watchdog
+    assert "HungThresholdRuns" in watchdog
+    assert "CooldownSeconds" in watchdog
+    assert "RECOVERY_TRIGGER" in watchdog
+    assert "RECOVERY_SKIPPED" in watchdog
+    assert "function Protect-LogText" in watchdog
+    assert "function Write-WatchdogLog" in watchdog
+    # O watchdog nunca cria/recria share nem reserva; apenas aciona a tarefa existente.
+    assert "Start-ScheduledTask -TaskName $SupervisorTaskName" in watchdog
+    assert "--headless" not in watchdog
+    assert "--name-selection" not in watchdog
+    assert "delete share" not in watchdog.lower()
+    # O instalador do watchdog e separado do instalador principal do supervisor.
+    assert "GasFlow Official Zrok Watchdog" in installer
+    assert "GasFlow Official Zrok Share" in installer
+    assert "MultipleInstances IgnoreNew" in installer
+    assert "RepetitionInterval" in installer
+    assert "watchdog-zrok-share.ps1" in installer
+    assert "Register-ScheduledTask" in installer
+    # A tarefa principal continua proibida de usar gatilho de repeticao.
+    main_installer = (repo_root / "install-zrok-share-task.ps1").read_text(encoding="utf-8")
+    assert "RepetitionInterval" not in main_installer
+
+
+def test_zrok_watchdog_scripts_parse_in_powershell() -> None:
+    """Valida sintaxe PowerShell 5.1 real dos scripts do watchdog."""
+    import shutil
+    import subprocess
+
+    powershell = shutil.which("powershell") or shutil.which("pwsh")
+    if not powershell:
+        pytest.skip("PowerShell indisponivel neste ambiente")
+    repo_root = REPO_ROOT / "deploy" / "home-server"
+    for script_name in ("watchdog-zrok-share.ps1", "install-zrok-watchdog-task.ps1"):
+        script_path = repo_root / script_name
+        command = (
+            "$e=$null; "
+            "[System.Management.Automation.Language.Parser]::ParseFile('"
+            + str(script_path)
+            + "',[ref]$null,[ref]$e) | Out-Null; "
+            "if($e.Count -gt 0){$e | ForEach-Object { $_.Message }; exit 1} else { 'PARSER_OK' }"
+        )
+        result = subprocess.run(
+            [powershell, "-NoProfile", "-NonInteractive", "-Command", command],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert result.returncode == 0, f"{script_name}: {result.stdout}\n{result.stderr}"
+        assert "PARSER_OK" in result.stdout
+
+
 def test_caddy_public_zrok_block_terminates_tls_without_redirect_loop() -> None:
     caddyfile = _read(CADDYFILE)
     assert "auto_https disable_redirects" in caddyfile
