@@ -45,6 +45,51 @@ def _db() -> Session:
     return Session(bind=engine)
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _cleanup_lgpd_rows():
+    """Remove os registros semeados por este módulo ao final.
+
+    `_seed` grava recebíveis/pedidos/pagamentos no tenant `default` (códigos
+    >= 990000). Sem a limpeza, esses resíduos permanecem no banco isolado da
+    sessão e contaminam módulos seguintes que agregam o tenant padrão (ex.:
+    `test_finance_breakdowns.py`).
+    """
+    yield
+    from app.infrastructure.repositories.whatsapp_automation_model import AutomationExecutionModel
+    from app.infrastructure.repositories.coupon_model import ReferralModel
+    from app.infrastructure.repositories.delivery_persistence_model import DeliveryRecord
+    from app.infrastructure.repositories.financial_models import PaymentModel, ReceivableModel
+    from app.infrastructure.repositories.integration_model import ImportedOrderModel
+    from app.infrastructure.repositories.lead_model import LeadModel
+    from app.infrastructure.repositories.order_item_model import OrderItemModel
+    from app.infrastructure.repositories.order_model import OrderModel
+    from app.infrastructure.repositories.payment_model import PaymentServiceRecord
+    from app.infrastructure.repositories.print_job_model import PrintJobModel
+
+    db = _db()
+    try:
+        db.query(ReceivableModel).filter(ReceivableModel.order_codigo >= "990000").delete(synchronize_session=False)
+        db.query(PaymentModel).filter(PaymentModel.order_codigo >= "990000").delete(synchronize_session=False)
+        db.query(PaymentServiceRecord).filter(PaymentServiceRecord.order_codigo >= "990000").delete(
+            synchronize_session=False
+        )
+        db.query(OrderItemModel).filter(OrderItemModel.order_codigo >= "990000").delete(synchronize_session=False)
+        db.query(PrintJobModel).filter(PrintJobModel.order_id >= "990000").delete(synchronize_session=False)
+        db.query(ImportedOrderModel).filter(ImportedOrderModel.gasflow_order_codigo >= "990000").delete(
+            synchronize_session=False
+        )
+        db.query(DeliveryRecord).filter(DeliveryRecord.order_id >= "990000").delete(synchronize_session=False)
+        db.query(OrderModel).filter(OrderModel.codigo >= "990000").delete(synchronize_session=False)
+        db.query(LeadModel).filter(LeadModel.name == "Titular LGPD").delete(synchronize_session=False)
+        db.query(ReferralModel).filter(ReferralModel.referred_name == "Titular LGPD").delete(synchronize_session=False)
+        db.query(AutomationExecutionModel).filter(AutomationExecutionModel.customer_nome == "Titular LGPD").delete(
+            synchronize_session=False
+        )
+        db.commit()
+    finally:
+        db.close()
+
+
 def _create_client(api: TestClient, headers: dict, telefone: str | None = None) -> tuple[str, str]:
     """Cria cliente via API; devolve (codigo, telefone normalizado)."""
     phone = telefone or f"5591{uuid.uuid4().hex[:9]}"

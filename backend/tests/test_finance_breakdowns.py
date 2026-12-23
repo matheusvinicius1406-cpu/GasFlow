@@ -37,6 +37,22 @@ def admin_token(client):
     return res.json()["token"]
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _cleanup_breakdown_rows():
+    """Remove os registros `AGE-*`/`QPAY-*` criados aqui ao final do módulo."""
+    yield
+    from sqlalchemy.orm import Session
+
+    db = Session(bind=engine)
+    try:
+        db.query(ReceivableModel).filter(ReceivableModel.order_codigo.like("AGE-O-%")).delete(synchronize_session=False)
+        db.query(ReceivableModel).filter(ReceivableModel.order_codigo == "ODUE-O-1").delete(synchronize_session=False)
+        db.query(PaymentModel).filter(PaymentModel.order_codigo.like("QPAY-%")).delete(synchronize_session=False)
+        db.commit()
+    finally:
+        db.close()
+
+
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
