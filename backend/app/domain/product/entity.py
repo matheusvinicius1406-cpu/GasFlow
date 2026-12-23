@@ -31,6 +31,11 @@ class Product:
     preco_cartao_1x: Optional[Decimal] = None
     preco_cartao_2x: Optional[Decimal] = None
 
+    # Vitrine/cadastro (aditivo, opcional).
+    descricao: Optional[str] = None
+    unidade: str = "UN"
+    imagem_url: Optional[str] = None
+
     id: Optional[int] = None
     ativo: bool = True
     created_at: Optional[datetime] = None
@@ -50,6 +55,11 @@ class Product:
             self.preco_cartao_2x = non_negative_money(self.preco_cartao_2x)
         if self.estoque < 0:
             raise ValueError("Estoque do produto não pode ser negativo")
+        self.unidade = (self.unidade or "UN").strip()[:20] or "UN"
+        if self.descricao is not None:
+            self.descricao = self.descricao.strip() or None
+        if self.imagem_url is not None:
+            self.imagem_url = self.imagem_url.strip() or None
 
     def baixar_estoque(self, quantidade: int):
         """Baixa estoque do produto."""

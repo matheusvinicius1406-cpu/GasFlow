@@ -28,6 +28,9 @@ class MovementType(str, Enum):
     # P0 (Decisão B2): troca física cheio→vazio na entrega DELIVERED.
     # Não altera `quantity` (total) — só a composição: empty += qty.
     DELIVERY_EXCHANGE = "DELIVERY_EXCHANGE"
+    # Reserva de estoque do pedido: compromete sem baixar fisicamente.
+    RESERVE = "RESERVE"
+    RELEASE = "RELEASE"
 
 
 @dataclass
@@ -65,8 +68,10 @@ class StockMovement:
         """Retorna +1 para entradas, -1 para saídas."""
         if self.type in (MovementType.ENTRY, MovementType.RETURN, MovementType.INITIAL_BALANCE):
             return 1
-        if self.type in (MovementType.SALE, MovementType.LOSS):
+        if self.type in (MovementType.SALE, MovementType.LOSS, MovementType.RESERVE):
             return -1
+        if self.type == MovementType.RELEASE:
+            return 1
         # ADJUSTMENT pode ser positivo ou negativo — usar signed_quantity
         return 0
 

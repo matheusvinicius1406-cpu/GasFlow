@@ -16,7 +16,11 @@ from sqlalchemy import CursorResult, text
 from app.domain.inventory.entity import Inventory
 from app.domain.inventory.stock_movement import StockMovement, MovementType
 from app.domain.inventory.repository import InventoryRepository
-from app.infrastructure.repositories.inventory_model import InventoryModel, StockMovementModel
+from app.infrastructure.repositories.inventory_model import (
+    InventoryModel,
+    StockMovementModel,
+    StockReservationModel,
+)
 from app.infrastructure.repositories.tenant_mixin import TenantMixin
 
 
@@ -35,6 +39,7 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
             quantity=model.quantity,
             minimum_quantity=model.minimum_quantity,
             maximum_quantity=model.maximum_quantity,
+            reserved_quantity=model.reserved_quantity or 0,
             updated_at=model.updated_at,
         )
 
@@ -123,7 +128,236 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
         )
         return model is not None
 
+    # ── Reservas de estoque (pedido → entrega/cancelamento) ──
+
+    def get_order_reservations(self, order_codigo: str) -> List[StockReservationModel]:
+        return (
+            self._filter_by_tenant(StockReservationModel)
+            .filter(StockReservationModel.order_codigo == order_codigo)
+            .order_by(StockReservationModel.id.asc())
+            .all()
+        )
+
+    def reserve_order_stock(self, order_codigo: str, items: dict) -> List[StockReservationModel]:
+        """Reserva estoque de um pedido de forma atômica (1 commit).
+
+        Para cada produto: UPDATE condicional em `inventory` garantindo reserva
+        dentro do disponível (`quantity - reserved_quantity >= qty`), grava a
+        linha em `stock_reservations` (RESERVED) e o movimento RESERVE para
+        auditoria. Idempotente para reservas já RESERVED do mesmo pedido.
+        Falha em qualquer item → rollback de tudo.
+        """
+        now = datetime.utcnow()
+        reservations: List[StockReservationModel] = []
+        try:
+            for product_codigo, raw_qty in items.items():
+                qty = int(raw_qty or 0)
+                if qty <= 0:
+                    continue
+                existing = (
+                    self._filter_by_tenant(StockReservationModel)
+                    .filter(
+                        StockReservationModel.order_codigo == order_codigo,
+                        StockReservationModel.product_codigo == product_codigo,
+                    )
+                    .first()
+                )
+                if existing is not None:
+                    if existing.status == "RESERVED":
+                        reservations.append(existing)
+                        continue
+                    raise ValueError(
+                        f"Reserva já finalizada para o pedido {order_codigo} no produto {product_codigo}"
+                    )
+
+                inv = (
+                    self._filter_by_tenant(InventoryModel)
+                    .filter(InventoryModel.product_codigo == product_codigo)
+                    .first()
+                )
+                if inv is None:
+                    raise ValueError(f"Inventário não encontrado para produto {product_codigo}")
+
+                result = self.db.execute(
+                    text(
+                        "UPDATE inventory SET reserved_quantity = reserved_quantity + :qty, "
+                        "updated_at = :now "
+                        "WHERE tenant_id = :tenant AND product_codigo = :code "
+                        "AND (quantity - reserved_quantity) >= :qty"
+                    ),
+                    {
+                        "qty": qty,
+                        "now": now,
+                        "code": product_codigo,
+                        "tenant": self.tenant_id,
+                    },
+                )
+                if cast(CursorResult[Any], result).rowcount == 0:
+                    self.db.rollback()
+                    inv_now = (
+                        self._filter_by_tenant(InventoryModel)
+                        .filter(InventoryModel.product_codigo == product_codigo)
+                        .first()
+                    )
+                    available = (
+                        (inv_now.quantity - (inv_now.reserved_quantity or 0))
+                        if inv_now is not None
+                        else 0
+                    )
+                    raise ValueError(
+                        f"Estoque insuficiente para {product_codigo}. Disponível: {available}, solicitado: {qty}"
+                    )
+
+                inv = (
+                    self._filter_by_tenant(InventoryModel)
+                    .populate_existing()
+                    .filter(InventoryModel.product_codigo == product_codigo)
+                    .first()
+                )
+                available_before = inv.quantity - (inv.reserved_quantity or 0) + qty
+                available_after = inv.quantity - (inv.reserved_quantity or 0)
+
+                reservation = StockReservationModel(
+                    tenant_id=self.tenant_id,
+                    order_codigo=order_codigo,
+                    product_codigo=product_codigo,
+                    quantity=qty,
+                    status="RESERVED",
+                    created_at=now,
+                    updated_at=now,
+                )
+                self.db.add(reservation)
+                self.db.add(
+                    StockMovementModel(
+                        product_codigo=product_codigo,
+                        type=MovementType.RESERVE.value,
+                        quantity=qty,
+                        reason=f"Reserva de estoque — pedido #{order_codigo}",
+                        reference_type="ORDER",
+                        reference_id=order_codigo,
+                        balance_before=available_before,
+                        balance_after=available_after,
+                        created_at=now,
+                    )
+                )
+                reservations.append(reservation)
+            self.db.commit()
+            for reservation in reservations:
+                self.db.refresh(reservation)
+            return reservations
+        except Exception:
+            self.db.rollback()
+            raise
+
+    def release_order_reservations(self, order_codigo: str, reason: Optional[str] = None, commit: bool = True) -> int:
+        """Libera reservas RESERVED de um pedido (cancelamento). Idempotente."""
+        reservations = (
+            self._filter_by_tenant(StockReservationModel)
+            .filter(
+                StockReservationModel.order_codigo == order_codigo,
+                StockReservationModel.status == "RESERVED",
+            )
+            .all()
+        )
+        if not reservations:
+            return 0
+        now = datetime.utcnow()
+        released = 0
+        try:
+            for reservation in reservations:
+                qty = int(reservation.quantity or 0)
+                if qty <= 0:
+                    reservation.status = "RELEASED"
+                    reservation.updated_at = now
+                    continue
+                inv = (
+                    self._filter_by_tenant(InventoryModel)
+                    .filter(InventoryModel.product_codigo == reservation.product_codigo)
+                    .first()
+                )
+                result = self.db.execute(
+                    text(
+                        "UPDATE inventory SET reserved_quantity = reserved_quantity - :qty, "
+                        "updated_at = :now "
+                        "WHERE tenant_id = :tenant AND product_codigo = :code "
+                        "AND reserved_quantity >= :qty"
+                    ),
+                    {
+                        "qty": qty,
+                        "now": now,
+                        "code": reservation.product_codigo,
+                        "tenant": self.tenant_id,
+                    },
+                )
+                if cast(CursorResult[Any], result).rowcount == 0:
+                    raise ValueError(
+                        f"Reserva inconsistente para o pedido {order_codigo} no produto {reservation.product_codigo}"
+                    )
+                if inv is not None:
+                    self.db.refresh(inv)
+                    available_before = inv.quantity - (inv.reserved_quantity or 0) - qty
+                    available_after = inv.quantity - (inv.reserved_quantity or 0)
+                else:
+                    available_before = available_after = 0
+                reservation.status = "RELEASED"
+                reservation.updated_at = now
+                self.db.add(
+                    StockMovementModel(
+                        product_codigo=reservation.product_codigo,
+                        type=MovementType.RELEASE.value,
+                        quantity=qty,
+                        reason=reason or f"Liberação de reserva — pedido #{order_codigo}",
+                        reference_type="ORDER",
+                        reference_id=order_codigo,
+                        balance_before=max(0, available_before),
+                        balance_after=max(0, available_after),
+                        created_at=now,
+                    )
+                )
+                released += 1
+            if commit:
+                self.db.commit()
+            else:
+                self.db.flush()
+            return released
+        except Exception:
+            if commit:
+                self.db.rollback()
+            raise
+
     # ── Atomic Write Operations ────────────────────────────
+
+    def _find_delivery_reservation(
+        self, order_codigo: str, product_codigo: str, quantity: int
+    ) -> Optional[StockReservationModel]:
+        """Reserva RESERVED do pedido/produto para converter na entrega.
+
+        Retorna None quando o pedido não tem reserva (fluxos legados sem
+        reserva). Reserva em outro estado ou quantidade divergente falha alto:
+        entregar sem reserva válida quebraria o disponível do estoque.
+        """
+        reservation = (
+            self._filter_by_tenant(StockReservationModel)
+            .filter(
+                StockReservationModel.order_codigo == order_codigo,
+                StockReservationModel.product_codigo == product_codigo,
+            )
+            .first()
+        )
+        if reservation is None:
+            return None
+        if reservation.status != "RESERVED":
+            raise ValueError(
+                f"Reserva do pedido {order_codigo} para {product_codigo} está {reservation.status}; "
+                "não é possível entregar"
+            )
+        reserved_qty = int(reservation.quantity or 0)
+        if reserved_qty != quantity:
+            raise ValueError(
+                f"Reserva do pedido {order_codigo} para {product_codigo} difere do entregue "
+                f"(reservado: {reserved_qty}, entregue: {quantity})"
+            )
+        return reservation
 
     def _create_movement_model(self, movement: StockMovement) -> StockMovementModel:
         return StockMovementModel(
@@ -248,7 +482,7 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
                     f"Movimento já registrado para {reference_type} #{reference_id} no produto {product_codigo}"
                 )
 
-        # Atomic UPDATE: only succeeds if quantity >= requested.
+        # Atomic UPDATE: only succeeds if quantity available (not reserved).
         # O filtro de tenant é obrigatório aqui: sem ele o débito cruzaria
         # tenants (a linha errada de outro tenant seria a atualizada).
         result = self.db.execute(
@@ -256,7 +490,7 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
                 "UPDATE inventory SET quantity = quantity - :qty, "
                 "quantity_full = quantity_full - :qty, "
                 "updated_at = :now "
-                "WHERE product_codigo = :code AND quantity >= :qty "
+                "WHERE product_codigo = :code AND (quantity - reserved_quantity) >= :qty "
                 "AND tenant_id = :tenant"
             ),
             {"qty": quantity, "now": now, "code": product_codigo, "tenant": self.tenant_id},
@@ -268,7 +502,8 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
             inv = self._filter_by_tenant(InventoryModel).filter(InventoryModel.product_codigo == product_codigo).first()
             if inv is None:
                 raise ValueError(f"Inventário não encontrado para produto {product_codigo}")
-            raise ValueError(f"Estoque insuficiente. Disponível: {inv.quantity}, solicitado: {quantity}")
+            available = max(0, inv.quantity - (inv.reserved_quantity or 0))
+            raise ValueError(f"Estoque insuficiente. Disponível: {available}, solicitado: {quantity}")
 
         # Read the updated inventory
         inv_model = (
@@ -314,6 +549,8 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
         reason: str,
         reference_type: Optional[str] = None,
         reference_id: Optional[str] = None,
+        order_codigo: Optional[str] = None,
+        commit: bool = True,
     ) -> dict:
         """Decisão B3(a): débito da venda na ENTREGA (DELIVERED).
 
@@ -321,6 +558,8 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
         - quantity (cheios operáveis) -= quantity
         - quantity_full -= quantity
         - quantity_empty += quantity (cliente devolve os vazios)
+        - se `order_codigo` tem reserva RESERVED: reserved_quantity -= qty e
+          reserva vira CONVERTED na MESMA transação (disponível não muda).
 
         Invariante quantity == quantity_full preservada; quantity_empty é
         rastreamento paralelo da física da troca.
@@ -348,6 +587,15 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
                     f"Movimento já registrado para {reference_type} #{reference_id} no produto {product_codigo}"
                 )
 
+        reservation: Optional[StockReservationModel] = None
+        if order_codigo:
+            reservation = self._find_delivery_reservation(order_codigo, product_codigo, quantity)
+
+        # Com reserva do próprio pedido, o débito consome a reserva e a
+        # invariante quantity >= reserved continua válida. Sem reserva, o
+        # débito só pode usar o disponível (quantity - reserved).
+        stock_guard = "quantity >= :qty" if reservation is not None else "(quantity - reserved_quantity) >= :qty"
+
         # Atomic UPDATE: only succeeds if quantity >= requested.
         # Filtro de tenant obrigatório (mesma razão do deduct_stock_atomic).
         result = self.db.execute(
@@ -356,27 +604,57 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
                 "quantity_full = quantity_full - :qty, "
                 "quantity_empty = quantity_empty + :qty, "
                 "updated_at = :now "
-                "WHERE product_codigo = :code AND quantity >= :qty "
+                f"WHERE product_codigo = :code AND {stock_guard} "
                 "AND tenant_id = :tenant"
             ),
             {"qty": quantity, "now": now, "code": product_codigo, "tenant": self.tenant_id},
         )
 
         if cast(CursorResult[Any], result).rowcount == 0:
-            self.db.rollback()
-            inv = self._filter_by_tenant(InventoryModel).filter(InventoryModel.product_codigo == product_codigo).first()
+            if commit:
+                self.db.rollback()
+            inv = (
+                self._filter_by_tenant(InventoryModel)
+                .populate_existing()
+                .filter(InventoryModel.product_codigo == product_codigo)
+                .first()
+            )
             if inv is None:
                 raise ValueError(f"Inventário não encontrado para produto {product_codigo}")
-            raise ValueError(f"Estoque insuficiente. Disponível: {inv.quantity}, solicitado: {quantity}")
+            available = max(0, inv.quantity - (inv.reserved_quantity or 0))
+            raise ValueError(f"Estoque insuficiente. Disponível: {available}, solicitado: {quantity}")
 
-        # Read the updated inventory
+        # Read the updated inventory (populate_existing evita identidade em cache
+        # desatualizada após o UPDATE SQL direto)
         inv_model = (
-            self._filter_by_tenant(InventoryModel).filter(InventoryModel.product_codigo == product_codigo).first()
+            self._filter_by_tenant(InventoryModel)
+            .populate_existing()
+            .filter(InventoryModel.product_codigo == product_codigo)
+            .first()
         )
         if inv_model is None:
             raise ValueError(f"Inventário não encontrado para produto {product_codigo}")
         balance_before = inv_model.quantity + quantity  # reverse the update
         balance_after = inv_model.quantity
+
+        if reservation is not None:
+            res = self.db.execute(
+                text(
+                    "UPDATE inventory SET reserved_quantity = reserved_quantity - :qty, "
+                    "updated_at = :now "
+                    "WHERE tenant_id = :tenant AND product_codigo = :code "
+                    "AND reserved_quantity >= :qty"
+                ),
+                {"qty": quantity, "now": now, "code": product_codigo, "tenant": self.tenant_id},
+            )
+            if cast(CursorResult[Any], res).rowcount == 0:
+                if commit:
+                    self.db.rollback()
+                raise ValueError(
+                    f"Reserva de estoque inconsistente para {product_codigo} (pedido {order_codigo})"
+                )
+            reservation.status = "CONVERTED"
+            reservation.updated_at = now
 
         movement_model = StockMovementModel(
             product_codigo=product_codigo,
@@ -393,9 +671,17 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
         )
         self.db.add(movement_model)
 
-        # SINGLE COMMIT — atomic
-        self.db.commit()
-        self.db.refresh(movement_model)
+        try:
+            if commit:
+                # SINGLE COMMIT — atomic
+                self.db.commit()
+                self.db.refresh(movement_model)
+            else:
+                self.db.flush()
+        except Exception:
+            if commit:
+                self.db.rollback()
+            raise
 
         return {
             "inventory": self._to_entity(inv_model),
@@ -409,6 +695,8 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
         reason: str,
         reference_type: Optional[str] = None,
         reference_id: Optional[str] = None,
+        order_codigo: Optional[str] = None,
+        commit: bool = True,
     ) -> dict:
         """Decisão B3(a): reverte a entrega (CANCELLED após DELIVERED).
 
@@ -416,6 +704,8 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
         - quantity (cheios operáveis) += quantity
         - quantity_full += quantity
         - quantity_empty -= quantity (clamp em 0)
+        - reserva CONVERTED do pedido vira RELEASED (o reserved_quantity já
+          foi consumido na conversão, então não é tocado de novo).
 
         Idempotente por (reference_type, reference_id, product_codigo, RETURN).
         """
@@ -441,7 +731,8 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
             self._filter_by_tenant(InventoryModel).filter(InventoryModel.product_codigo == product_codigo).first()
         )
         if not inv_model:
-            self.db.rollback()
+            if commit:
+                self.db.rollback()
             raise ValueError(f"Inventário não encontrado para produto {product_codigo}")
 
         balance_before = inv_model.quantity
@@ -453,6 +744,19 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
         inv_model.quantity_full = (inv_model.quantity_full or 0) + quantity
         inv_model.quantity_empty = empty_before - actual_removed
         inv_model.updated_at = now
+
+        if order_codigo:
+            reservation = (
+                self._filter_by_tenant(StockReservationModel)
+                .filter(
+                    StockReservationModel.order_codigo == order_codigo,
+                    StockReservationModel.product_codigo == product_codigo,
+                )
+                .first()
+            )
+            if reservation is not None and reservation.status == "CONVERTED":
+                reservation.status = "RELEASED"
+                reservation.updated_at = now
 
         movement_model = StockMovementModel(
             product_codigo=product_codigo,
@@ -469,10 +773,18 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
         )
         self.db.add(movement_model)
 
-        # SINGLE COMMIT — atomic
-        self.db.commit()
-        self.db.refresh(inv_model)
-        self.db.refresh(movement_model)
+        try:
+            if commit:
+                # SINGLE COMMIT — atomic
+                self.db.commit()
+                self.db.refresh(inv_model)
+                self.db.refresh(movement_model)
+            else:
+                self.db.flush()
+        except Exception:
+            if commit:
+                self.db.rollback()
+            raise
 
         return {
             "inventory": self._to_entity(inv_model),
@@ -489,6 +801,12 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
         if not inv_model:
             self.db.rollback()
             raise ValueError(f"Inventário não encontrado para produto {product_codigo}")
+
+        reserved = inv_model.reserved_quantity or 0
+        if new_quantity < reserved:
+            raise ValueError(
+                f"Estoque ajustado ({new_quantity}) não pode ser menor que o reservado ({reserved})"
+            )
 
         balance_before = inv_model.quantity
         if balance_before == new_quantity:

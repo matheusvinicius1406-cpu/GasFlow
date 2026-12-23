@@ -27,6 +27,9 @@ class CreateProductUseCase:
             cartao_habilitado=data.get("cartao_habilitado", False),
             preco_cartao_1x=data.get("preco_cartao_1x"),
             preco_cartao_2x=data.get("preco_cartao_2x"),
+            descricao=data.get("descricao"),
+            unidade=data.get("unidade") or "UN",
+            imagem_url=data.get("imagem_url"),
             ativo=True,
             created_at=datetime.utcnow(),
             updated_at=datetime.utcnow(),
@@ -84,6 +87,14 @@ class UpdateProductUseCase:
         if "preco_cartao_2x" in data:
             v = data["preco_cartao_2x"]
             product.preco_cartao_2x = non_negative_money(v) if v is not None else None
+        if "descricao" in data:
+            v = data["descricao"]
+            product.descricao = str(v).strip() or None if v is not None else None
+        if data.get("unidade") is not None:
+            product.unidade = str(data["unidade"]).strip()[:20] or "UN"
+        if "imagem_url" in data:
+            v = data["imagem_url"]
+            product.imagem_url = str(v).strip() or None if v is not None else None
 
         product.updated_at = datetime.utcnow()
         return self.repository.atualizar(product)

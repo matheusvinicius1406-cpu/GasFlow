@@ -47,6 +47,11 @@
     },
     {
       "check": "dado-invisivel",
+      "target": "stock_reservations",
+      "reason": "Reservas de estoque por pedido (ledger interno do ciclo RESERVED → CONVERTED/RELEASED); refletidas em inventory.available_quantity e nos movimentos RESERVE/RELEASE."
+    },
+    {
+      "check": "dado-invisivel",
       "target": "vehicle_capacities",
       "reason": "Capacidade por veículo — usada pela elegibilidade do despacho (F7)."
     },

@@ -212,7 +212,7 @@ def create_public_order(
     storage_key = f"public_order:{idempotency_key.strip()}"
     service = PublicOrderService(db)
     try:
-        response, _replayed = service.create_order(
+        response, replayed = service.create_order(
             payload,
             idempotency_key=storage_key,
             ip_address=ip,
@@ -220,6 +220,20 @@ def create_public_order(
         )
     except PublicOrderError as exc:
         _raise_for_order_error(exc)
+    if not replayed:
+        from app.domain.events.event_bus import EventType, publish_order_event
+
+        publish_order_event(
+            EventType.ORDER_CREATED,
+            response["order_codigo"],
+            service.tenant_id,
+            data={
+                "codigo": response["order_codigo"],
+                "status": response["status"],
+                "total": response["total"],
+                "source": "WEB",
+            },
+        )
     return PublicOrderCreatedResponse(**response)
 
 

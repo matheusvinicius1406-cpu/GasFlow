@@ -38,6 +38,7 @@ from app.infrastructure.repositories.whatsapp_retention_repository import (  # n
 from app.infrastructure.repositories.inventory_model import (  # noqa: F401
     InventoryModel,
     StockMovementModel,
+    StockReservationModel,
 )
 from app.infrastructure.repositories.financial_models import (  # noqa: F401
     PaymentModel,

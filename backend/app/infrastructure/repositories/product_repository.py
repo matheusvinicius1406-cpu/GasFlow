@@ -28,6 +28,9 @@ class SQLAlchemyProductRepository(TenantMixin, ProductRepository):
             cartao_habilitado=bool(model.cartao_habilitado),
             preco_cartao_1x=money(model.preco_cartao_1x) if model.preco_cartao_1x is not None else None,
             preco_cartao_2x=money(model.preco_cartao_2x) if model.preco_cartao_2x is not None else None,
+            descricao=model.descricao,
+            unidade=model.unidade or "UN",
+            imagem_url=model.imagem_url,
             estoque=model.estoque or 0,
             ativo=bool(model.ativo),
             created_at=model.created_at,
@@ -45,6 +48,9 @@ class SQLAlchemyProductRepository(TenantMixin, ProductRepository):
                 model.cartao_habilitado = entity.cartao_habilitado
                 model.preco_cartao_1x = float(entity.preco_cartao_1x) if entity.preco_cartao_1x is not None else None
                 model.preco_cartao_2x = float(entity.preco_cartao_2x) if entity.preco_cartao_2x is not None else None
+                model.descricao = entity.descricao
+                model.unidade = entity.unidade
+                model.imagem_url = entity.imagem_url
                 model.estoque = entity.estoque
                 model.ativo = entity.ativo
                 return model
@@ -58,6 +64,9 @@ class SQLAlchemyProductRepository(TenantMixin, ProductRepository):
             cartao_habilitado=entity.cartao_habilitado,
             preco_cartao_1x=float(entity.preco_cartao_1x) if entity.preco_cartao_1x is not None else None,
             preco_cartao_2x=float(entity.preco_cartao_2x) if entity.preco_cartao_2x is not None else None,
+            descricao=entity.descricao,
+            unidade=entity.unidade,
+            imagem_url=entity.imagem_url,
             estoque=entity.estoque,
             ativo=entity.ativo,
         )
@@ -99,8 +108,20 @@ class SQLAlchemyProductRepository(TenantMixin, ProductRepository):
         return self._to_entity(model)
 
     def proximo_codigo(self) -> str:
-        last = self._filter_by_tenant(ProductModel).order_by(ProductModel.id.desc()).first()
-        if not last:
-            return "000001"
-        next_id = int(last.codigo) + 1
-        return f"{next_id:06d}"
+        """Próximo código numérico sequencial do tenant.
+
+        Códigos legados/importados não numéricos (ex.: `P332EE`) são ignorados
+        em vez de quebrar o cadastro; a varredura usa o maior código numérico,
+        como no repositório de pedidos.
+        """
+        rows = (
+            self._filter_by_tenant(ProductModel)
+            .with_entities(ProductModel.codigo)
+            .all()
+        )
+        maior = 0
+        for (codigo,) in rows:
+            texto = str(codigo or "").strip()
+            if texto.isdigit():
+                maior = max(maior, int(texto))
+        return f"{maior + 1:06d}"

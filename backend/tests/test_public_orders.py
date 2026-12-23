@@ -32,7 +32,9 @@ from app.infrastructure.repositories.delivery_persistence_model import Idempoten
 from app.infrastructure.repositories.inventory_repository import SQLAlchemyInventoryRepository
 from app.infrastructure.repositories.order_item_model import OrderItemModel
 from app.infrastructure.repositories.order_model import OrderModel
+from app.infrastructure.repositories.payment_model import PaymentMethodRecord
 from app.infrastructure.repositories.product_repository import SQLAlchemyProductRepository
+from app.infrastructure.repositories.settings_model import SystemSettingModel
 from app.main import app
 
 
@@ -47,6 +49,90 @@ def _isolated_limit_store():
     reset_whatsapp_limit_store()
     yield
     reset_whatsapp_limit_store()
+
+
+_COMMERCE_BASELINE = {
+    "commerce.orders_enabled": True,
+    "commerce.delivery_fee": 0.0,
+    "commerce.minimum_order": 0.0,
+    "commerce.opening_hours": {"start": "00:00", "end": "23:59"},
+    "commerce.working_days": [0, 1, 2, 3, 4, 5, 6],
+    "commerce.delivery_neighborhoods": ["Centro"],
+    "commerce.blocked_product_terms": ["P45"],
+    "commerce.cancellation_policy": "",
+    "timezone": "America/Sao_Paulo",
+}
+
+
+def _ensure_payment_pix(db) -> PaymentMethodRecord:
+    row = (
+        db.query(PaymentMethodRecord)
+        .filter(
+            PaymentMethodRecord.tenant_id == "default",
+            PaymentMethodRecord.code == "PIX",
+        )
+        .first()
+    )
+    if row is None:
+        row = PaymentMethodRecord(
+            id=str(uuid.uuid4()),
+            tenant_id="default",
+            code="PIX",
+            name="PIX",
+            payment_type="PIX",
+            enabled=True,
+            display_order=0,
+        )
+        db.add(row)
+    else:
+        row.enabled = True
+    db.commit()
+    return row
+
+
+def _configure_commerce(db, **overrides) -> None:
+    from app.application.settings.settings_service import SettingsService
+
+    svc = SettingsService(db, "default")
+    svc.seed_defaults()
+    values = dict(_COMMERCE_BASELINE)
+    values.update(overrides)
+    for key, value in values.items():
+        svc.update(key, value, updated_by="test")
+    _ensure_payment_pix(db)
+
+
+@pytest.fixture(autouse=True)
+def _baseline_commercial_config():
+    # Baseline comercial válida para o módulo; cada teste pode sobrescrever.
+    db = SessionLocal()
+    try:
+        _configure_commerce(db)
+    finally:
+        db.close()
+    yield
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _restore_commercial_config():
+    yield
+    db = SessionLocal()
+    try:
+        from app.domain.settings.models import DEFAULT_SETTINGS
+
+        defaults = {key: value for key, _cat, value, _desc in DEFAULT_SETTINGS}
+        for key in _COMMERCE_BASELINE:
+            row = db.get(SystemSettingModel, key)
+            if row is not None and key in defaults:
+                row.value = defaults[key]
+                row.updated_by = "test-restore"
+        db.query(PaymentMethodRecord).filter(
+            PaymentMethodRecord.tenant_id == "default",
+            PaymentMethodRecord.code == "PIX",
+        ).delete(synchronize_session=False)
+        db.commit()
+    finally:
+        db.close()
 
 
 def _code(prefix: str = "P") -> str:
@@ -704,3 +790,191 @@ class TestPublicOrderTracking:
             json={"token": created["tracking_token"]},
         )
         assert third_tok.status_code == 429
+
+
+def _configure_with(**overrides) -> None:
+    db = SessionLocal()
+    try:
+        _configure_commerce(db, **overrides)
+    finally:
+        db.close()
+
+
+class TestPublicOrderCommercialRules:
+    def _code_product(self, client, *, preco="40.00", stock=10, nome="GLP 13kg", quantity=1):
+        db = SessionLocal()
+        try:
+            code = _seed_product(
+                db,
+                codigo=_code(),
+                preco=preco,
+                stock=stock,
+                nome=nome,
+            )
+        finally:
+            db.close()
+        return code
+
+    def test_loja_sem_recebimento_bloqueia_422(self, client):
+        code = self._code_product(client)
+        _configure_with(**{"commerce.orders_enabled": False})
+        res = _post_order(client, _payload(code, phone=_phone(), quantity=1))
+        assert res.status_code == 422, res.text
+        assert "ainda n\u00e3o est\u00e1 recebendo pedidos" in res.json()["detail"]
+
+    def test_p45_bloqueado_para_novas_vendas(self, client):
+        blocked = self._code_product(client, nome="G\u00e1s P45 45kg")
+        allowed = self._code_product(client, nome="G\u00e1s P450")
+        phone = _phone()
+
+        res = _post_order(client, _payload(blocked, phone=phone, quantity=1))
+        assert res.status_code == 422, res.text
+        assert "bloqueado" in res.json()["detail"].lower()
+
+        db = SessionLocal()
+        try:
+            assert (
+                db.query(ClientModel)
+                .filter(ClientModel.tenant_id == "default", ClientModel.telefone == phone)
+                .first()
+                is None
+            )
+        finally:
+            db.close()
+
+        ok = _post_order(client, _payload(allowed, phone=phone, quantity=1))
+        assert ok.status_code == 201, ok.text
+
+    def test_p45_liberavel_por_configuracao(self, client):
+        code = self._code_product(client, nome="G\u00e1s P45 45kg")
+        _configure_with(**{"commerce.blocked_product_terms": []})
+        res = _post_order(client, _payload(code, phone=_phone(), quantity=1))
+        assert res.status_code == 201, res.text
+
+    def test_preco_zero_bloqueia_venda(self, client):
+        code = self._code_product(client, preco="0.00")
+        res = _post_order(client, _payload(code, phone=_phone(), quantity=1))
+        assert res.status_code == 422, res.text
+        assert "pre\u00e7o" in res.json()["detail"].lower()
+
+    def test_pagamento_invalido_ou_ausente_bloqueia(self, client):
+        code = self._code_product(client)
+        bad = _post_order(
+            client,
+            _payload(code, phone=_phone(), quantity=1, payment_method="BOLETO"),
+        )
+        assert bad.status_code == 422, bad.text
+        assert "pagamento" in bad.json()["detail"].lower()
+
+        payload = _payload(code, phone=_phone(), quantity=1)
+        payload.pop("payment_method")
+        missing = _post_order(client, payload)
+        assert missing.status_code == 422, missing.text
+        assert "pagamento" in missing.json()["detail"].lower()
+
+    def test_bairro_nao_atendido_bloqueia(self, client):
+        code = self._code_product(client)
+        payload = _payload(code, phone=_phone(), quantity=1)
+        payload["customer"]["bairro"] = "Bairro Longe"
+        res = _post_order(client, payload)
+        assert res.status_code == 422, res.text
+        assert "Bairro Longe" in res.json()["detail"]
+
+    def test_horario_fechado_bloqueia(self, client, monkeypatch):
+        from datetime import datetime as _dt
+
+        import app.application.order.public_order_service as pos
+
+        code = self._code_product(client)
+        _configure_with(**{"commerce.opening_hours": {"start": "08:00", "end": "18:00"}})
+        monkeypatch.setattr(pos, "now_in_timezone", lambda tz="America/Sao_Paulo": _dt(2026, 12, 22, 3, 0))
+        res = _post_order(client, _payload(code, phone=_phone(), quantity=1))
+        assert res.status_code == 422, res.text
+        assert "fechada" in res.json()["detail"].lower()
+
+    def test_pedido_minimo_bloqueia_e_libera(self, client):
+        code = self._code_product(client, preco="40.00", stock=10)
+        _configure_with(**{"commerce.minimum_order": 100.0})
+
+        low = _post_order(client, _payload(code, phone=_phone(), quantity=1))
+        assert low.status_code == 422, low.text
+        assert "m\u00ednimo" in low.json()["detail"].lower()
+
+        ok = _post_order(client, _payload(code, phone=_phone(), quantity=3))
+        assert ok.status_code == 201, ok.text
+        body = ok.json()
+        assert body["subtotal"] == 120.0
+        assert body["delivery_fee"] == 0.0
+        assert body["total"] == 120.0
+
+    def test_taxa_de_entrega_aplicada_pelo_backend(self, client):
+        code = self._code_product(client, preco="40.00", stock=10)
+        _configure_with(**{"commerce.delivery_fee": 10.5})
+        res = _post_order(client, _payload(code, phone=_phone(), quantity=2))
+        assert res.status_code == 201, res.text
+        body = res.json()
+        assert body["subtotal"] == 80.0
+        assert body["delivery_fee"] == 10.5
+        assert body["total"] == 90.5
+
+    def test_pedido_reserva_estoque(self, client):
+        from app.infrastructure.repositories.inventory_model import (
+            InventoryModel,
+            StockReservationModel,
+        )
+
+        code = self._code_product(client, preco="40.00", stock=10)
+        res = _post_order(client, _payload(code, phone=_phone(), quantity=2))
+        assert res.status_code == 201, res.text
+        order_codigo = res.json()["order_codigo"]
+
+        db = SessionLocal()
+        try:
+            inv = (
+                db.query(InventoryModel)
+                .filter(
+                    InventoryModel.tenant_id == "default",
+                    InventoryModel.product_codigo == code,
+                )
+                .one()
+            )
+            assert inv.quantity == 10
+            assert inv.reserved_quantity == 2
+            reservation = (
+                db.query(StockReservationModel)
+                .filter(
+                    StockReservationModel.tenant_id == "default",
+                    StockReservationModel.order_codigo == order_codigo,
+                    StockReservationModel.product_codigo == code,
+                )
+                .one()
+            )
+            assert reservation.quantity == 2
+            assert reservation.status == "RESERVED"
+        finally:
+            db.close()
+
+    def test_reserva_impede_venda_dupla_do_disponivel(self, client):
+        from app.infrastructure.repositories.inventory_model import InventoryModel
+
+        code = self._code_product(client, preco="40.00", stock=3)
+        first = _post_order(client, _payload(code, phone=_phone(), quantity=2))
+        assert first.status_code == 201, first.text
+
+        second = _post_order(client, _payload(code, phone=_phone(), quantity=2))
+        assert second.status_code == 422, second.text
+        assert "insuficiente" in second.json()["detail"].lower()
+
+        db = SessionLocal()
+        try:
+            inv = (
+                db.query(InventoryModel)
+                .filter(
+                    InventoryModel.tenant_id == "default",
+                    InventoryModel.product_codigo == code,
+                )
+                .one()
+            )
+            assert (inv.quantity, inv.reserved_quantity) == (3, 2)
+        finally:
+            db.close()

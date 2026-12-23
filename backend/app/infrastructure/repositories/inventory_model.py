@@ -33,10 +33,43 @@ class InventoryModel(Base):
 
     __table_args__ = (UniqueConstraint("tenant_id", "product_codigo", name="uq_inventory_tenant_product"),)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Reserva ativa de pedidos (aditivo): quantidade comprometida com pedidos
+    # ainda não entregues. Disponível para venda = quantity - reserved_quantity.
+    reserved_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     quantity_full: Mapped[int] = mapped_column(Integer, nullable=False, default=0)  # P0: cilindros cheios
     quantity_empty: Mapped[int] = mapped_column(Integer, nullable=False, default=0)  # P0: cilindros vazios (devolução)
     minimum_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     maximum_quantity: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class StockReservationModel(Base):
+    """Reserva de estoque de um pedido (1 linha por pedido/produto).
+
+    Ciclo: RESERVED (criada no pedido) → CONVERTED (baixa física na entrega)
+    ou RELEASED (cancelamento). O estoque disponível real é
+    `inventory.quantity - inventory.reserved_quantity`.
+    """
+
+    __tablename__ = "stock_reservations"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "order_codigo",
+            "product_codigo",
+            name="uq_stock_reservation_order_product",
+        ),
+        Index("ix_stock_reservations_order", "order_codigo"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    tenant_id: Mapped[Optional[str]] = mapped_column(String, default="default", index=True)
+    order_codigo: Mapped[str] = mapped_column(String, nullable=False)
+    product_codigo: Mapped[str] = mapped_column(String, nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="RESERVED")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 

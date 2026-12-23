@@ -3,25 +3,37 @@
 `GET /public/catalog/products` é aditivo e sem autenticação. Devolve apenas
 produtos **ativos** do tenant `default` com campos de vitrine:
 
-- `codigo`, `nome`, `tipo`, `preco`, `disponivel` e preços de cartão (quando
-  habilitados);
+- `codigo`, `nome`, `tipo`, `preco`, `disponivel`, preços de cartão (quando
+  habilitados) e campos opcionais de vitrine (`descricao`, `unidade`,
+  `imagem_url`);
 - nada de dados internos: sem id, timestamps, tenant, estoque exato ou
   campos de auditoria.
 
-Disponibilidade usa a mesma autoridade do pedido (`inventory.quantity`; sem
-linha de inventário o pedido também recusa, então o catálogo não pode
-prometer o que o checkout negaria). Rate limit dedicado por IP em cima do
-limite global de leitura.
+Disponibilidade usa a mesma autoridade do pedido (`inventory.available_quantity`
+= `quantity - reserved_quantity`; sem linha de inventário o pedido também
+recusa, então o catálogo não pode prometer o que o checkout negaria). Produtos
+com termo bloqueado para novas vendas (`commerce.blocked_product_terms`) também
+ficam fora da vitrine.
+
+`GET /public/catalog/config` expõe as regras comerciais configuradas pelo
+responsável (mensagem de bloqueio, taxa, mínimo, horário, bairros e formas de
+pagamento ativas) para o site montar o checkout sem valores hardcoded. Rate
+limit dedicado por IP em cima do limite global de leitura.
 """
 
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
+from app.application.commerce.config import (
+    load_blocked_product_terms,
+    load_commercial_config,
+    product_matches_blocked_terms,
+)
 from app.core.client_ip import client_ip
 from app.core.whatsapp_limits import get_whatsapp_limit_store
 from app.domain.money import money_to_json_number
@@ -49,17 +61,45 @@ class PublicProductResponse(BaseModel):
     cartao_habilitado: bool = False
     preco_cartao_1x: Optional[float] = None
     preco_cartao_2x: Optional[float] = None
+    descricao: Optional[str] = None
+    unidade: Optional[str] = None
+    imagem_url: Optional[str] = None
 
 
-@router.get("/products", response_model=List[PublicProductResponse])
-def list_public_products(
-    request: Request,
-    db: Session = Depends(get_db),
-) -> List[PublicProductResponse]:
-    """Lista os produtos ativos disponíveis na vitrine pública."""
+class PublicPaymentMethodOption(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str
+    name: str
+
+
+class PublicOpeningHours(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    start: str
+    end: str
+
+
+class PublicCommerceConfigResponse(BaseModel):
+    """Configuração comercial pública (sem dados internos/credenciais)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ordering_enabled: bool
+    message: Optional[str] = None
+    delivery_fee: Optional[float] = None
+    minimum_order: Optional[float] = None
+    opening_hours: PublicOpeningHours
+    working_days: List[int]
+    delivery_neighborhoods: List[str]
+    payment_methods: List[PublicPaymentMethodOption]
+    cancellation_policy: str
+
+
+def _enforce_catalog_rate_limit(request: Request, scope: str) -> None:
     ip = client_ip(request)
     allowed, _ = get_whatsapp_limit_store().allow(
-        f"public_catalog:ip:{ip}",
+        f"public_catalog:{scope}:ip:{ip}",
         CATALOG_IP_LIMIT,
         CATALOG_WINDOW_S,
     )
@@ -69,13 +109,36 @@ def list_public_products(
             detail="Muitas consultas ao catálogo. Tente novamente em instantes.",
         )
 
+
+@router.get("/config", response_model=PublicCommerceConfigResponse)
+def get_public_commercial_config(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> PublicCommerceConfigResponse:
+    """Regras comerciais que o site precisa para montar o checkout."""
+    _enforce_catalog_rate_limit(request, "config")
+    config = load_commercial_config(db, PUBLIC_TENANT_ID).to_public_dict()
+    return PublicCommerceConfigResponse(**config)
+
+
+@router.get("/products", response_model=List[PublicProductResponse])
+def list_public_products(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> List[PublicProductResponse]:
+    """Lista os produtos ativos disponíveis na vitrine pública."""
+    _enforce_catalog_rate_limit(request, "products")
+
     product_repo = SQLAlchemyProductRepository(db, PUBLIC_TENANT_ID)
     inventory_repo = SQLAlchemyInventoryRepository(db, PUBLIC_TENANT_ID)
+    blocked_terms = load_blocked_product_terms(db, PUBLIC_TENANT_ID)
 
     result: List[PublicProductResponse] = []
     for product in product_repo.listar_todos():
+        if product_matches_blocked_terms(product, blocked_terms):
+            continue
         inventory = inventory_repo.get_by_product(product.codigo)
-        available = int(inventory.quantity) if inventory is not None else 0
+        available = int(inventory.available_quantity) if inventory is not None else 0
         result.append(
             PublicProductResponse(
                 codigo=product.codigo,
@@ -94,6 +157,9 @@ def list_public_products(
                     if product.cartao_habilitado and product.preco_cartao_2x is not None
                     else None
                 ),
+                descricao=product.descricao,
+                unidade=product.unidade,
+                imagem_url=product.imagem_url,
             )
         )
     return result

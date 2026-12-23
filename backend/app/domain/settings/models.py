@@ -45,6 +45,43 @@ DEFAULT_SETTINGS = [
         "Métodos de pagamento disponíveis",
     ),
     ("delivery_estimation_mode", "operations", "heuristic", "heuristic ou osrm"),
+    # ── Operação comercial do site (tenant default) ──────────
+    # Nenhum valor comercial real é presumido: null/lista vazia = não
+    # configurado, e a API pública bloqueia pedidos até o responsável
+    # preencher e ativar. Ver app/application/commerce/config.py.
+    ("commerce.orders_enabled", "operations", False, "Aceitar pedidos pelo site público"),
+    ("commerce.delivery_fee", "operations", None, "Taxa fixa de entrega (R$) ou null se não configurada"),
+    ("commerce.minimum_order", "operations", None, "Pedido mínimo (R$) ou null se não configurado"),
+    (
+        "commerce.opening_hours",
+        "operations",
+        {"start": "", "end": ""},
+        "Horário de funcionamento (HH:MM início/fim); vazio = não configurado",
+    ),
+    (
+        "commerce.working_days",
+        "operations",
+        [],
+        "Dias de funcionamento (0=segunda ... 6=domingo); vazio = não configurado",
+    ),
+    (
+        "commerce.delivery_neighborhoods",
+        "operations",
+        [],
+        "Bairros atendidos; vazio = não configurado (bloqueia pedidos pelo site)",
+    ),
+    (
+        "commerce.blocked_product_terms",
+        "operations",
+        ["P45"],
+        "Termos de produto bloqueados para novas vendas (ex.: P45)",
+    ),
+    (
+        "commerce.cancellation_policy",
+        "operations",
+        "",
+        "Texto informativo da política de cancelamento exibido no site",
+    ),
     # ── IA (Item 3) ─────────────────────────────────────────
     # Toggle admin da IA. O provider_factory lê esta chave em runtime;
     # desligar aqui derruba TODA a IA (Copilot, WhatsApp agent) de imediato,

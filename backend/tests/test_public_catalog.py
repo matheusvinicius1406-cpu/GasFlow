@@ -1,4 +1,4 @@
-"""Catálogo público (Sprint 2.1) — Vitrine sem dados internos."""
+﻿"""Cat├ílogo p├║blico (Sprint 2.1) ÔÇö Vitrine sem dados internos."""
 
 from __future__ import annotations
 
@@ -33,7 +33,9 @@ def _code(prefix: str = "K") -> str:
 
 
 def _seed_product(db, *, codigo: str, preco: str = "100.00", stock: int = 0, ativo: bool = True,
-                  tenant_id: str = "default", cartao: bool = False, nome: str = "GLP 13kg"):
+                  tenant_id: str = "default", cartao: bool = False, nome: str = "GLP 13kg",
+                  descricao: str | None = None, unidade: str = "UN",
+                  imagem_url: str | None = None):
     repo = SQLAlchemyProductRepository(db, tenant_id)
     product = Product(
         codigo=codigo,
@@ -45,11 +47,14 @@ def _seed_product(db, *, codigo: str, preco: str = "100.00", stock: int = 0, ati
         cartao_habilitado=cartao,
         preco_cartao_1x="105.00" if cartao else None,
         preco_cartao_2x="110.00" if cartao else None,
+        descricao=descricao,
+        unidade=unidade,
+        imagem_url=imagem_url,
     )
     repo.criar(product)
     if stock > 0:
         SQLAlchemyInventoryRepository(db, tenant_id).add_stock_atomic(
-            codigo, stock, reason="seed teste catálogo"
+            codigo, stock, reason="seed teste cat├ílogo"
         )
     return codigo
 
@@ -64,8 +69,8 @@ class TestPublicCatalog:
             outro_tenant = _seed_product(
                 db, codigo=_code(), preco="55.00", stock=9, tenant_id="outra_empresa"
             )
-            # Produto com estoque no cadastro, mas sem linha de inventário:
-            # o pedido também recusaria, então a vitrine não pode prometer.
+            # Produto com estoque no cadastro, mas sem linha de invent├írio:
+            # o pedido tamb├®m recusaria, ent├úo a vitrine n├úo pode prometer.
             sem_inventario = _seed_product(db, codigo=_code(), preco="70.00", stock=0)
         finally:
             db.close()
@@ -92,7 +97,13 @@ class TestPublicCatalog:
             "cartao_habilitado",
             "preco_cartao_1x",
             "preco_cartao_2x",
+            "descricao",
+            "unidade",
+            "imagem_url",
         }
+        assert item["descricao"] is None
+        assert item["unidade"] == "UN"
+        assert item["imagem_url"] is None
         assert item["nome"] == "GLP 13kg"
         assert item["tipo"] == "GAS"
         assert item["preco"] == 120.5
@@ -128,3 +139,126 @@ class TestPublicCatalog:
         assert client.get("/public/catalog/products").status_code == 200
         third = client.get("/public/catalog/products")
         assert third.status_code == 429
+
+    def test_expoe_campos_de_vitrine(self, client):
+        db = SessionLocal()
+        try:
+            code = _seed_product(
+                db,
+                codigo=_code(),
+                stock=2,
+                descricao="Botij\u00e3o de 13kg",
+                unidade="CILINDRO",
+                imagem_url="https://cdn.example/glp13.png",
+            )
+        finally:
+            db.close()
+
+        res = client.get("/public/catalog/products")
+        assert res.status_code == 200, res.text
+        item = {p["codigo"]: p for p in res.json()}[code]
+        assert item["descricao"] == "Botij\u00e3o de 13kg"
+        assert item["unidade"] == "CILINDRO"
+        assert item["imagem_url"] == "https://cdn.example/glp13.png"
+
+    def test_produto_bloqueado_p45_fica_fora_da_vitrine(self, client):
+        db = SessionLocal()
+        try:
+            blocked = _seed_product(db, codigo=_code(), stock=5, nome="G\u00e1s P45 45kg")
+            allowed = _seed_product(db, codigo=_code(), stock=5, nome="G\u00e1s P450")
+        finally:
+            db.close()
+
+        res = client.get("/public/catalog/products")
+        assert res.status_code == 200, res.text
+        codes = {p["codigo"] for p in res.json()}
+        assert blocked not in codes
+        assert allowed in codes
+
+    def test_disponibilidade_desconta_reserva_de_pedido(self, client):
+        db = SessionLocal()
+        try:
+            code = _seed_product(db, codigo=_code(), stock=5)
+            SQLAlchemyInventoryRepository(db, "default").reserve_order_stock(
+                f"order-{code}", {code: 5}
+            )
+        finally:
+            db.close()
+
+        res = client.get("/public/catalog/products")
+        assert res.status_code == 200, res.text
+        item = {p["codigo"]: p for p in res.json()}[code]
+        assert item["disponivel"] is False
+
+    def test_endpoint_config_expoe_regras_comerciais(self, client):
+        from app.application.settings.settings_service import SettingsService
+        from app.domain.settings.models import DEFAULT_SETTINGS
+        from app.infrastructure.repositories.payment_model import PaymentMethodRecord
+        from app.infrastructure.repositories.settings_model import SystemSettingModel
+
+        values = {
+            "commerce.orders_enabled": True,
+            "commerce.delivery_fee": 12.5,
+            "commerce.minimum_order": 40.0,
+            "commerce.opening_hours": {"start": "08:00", "end": "18:00"},
+            "commerce.working_days": [0, 1, 2, 3, 4],
+            "commerce.delivery_neighborhoods": ["Centro", "Batista Campos"],
+            "commerce.cancellation_policy": "Cancelamento at\u00e9 10 min antes.",
+        }
+        db = SessionLocal()
+        try:
+            svc = SettingsService(db, "default")
+            svc.seed_defaults()
+            for key, value in values.items():
+                svc.update(key, value, updated_by="test")
+            pix = db.query(PaymentMethodRecord).filter(
+                PaymentMethodRecord.tenant_id == "default",
+                PaymentMethodRecord.code == "PIX",
+            ).first()
+            if pix is None:
+                db.add(
+                    PaymentMethodRecord(
+                        id=str(uuid.uuid4()),
+                        tenant_id="default",
+                        code="PIX",
+                        name="PIX",
+                        payment_type="PIX",
+                        enabled=True,
+                        display_order=0,
+                    )
+                )
+            else:
+                pix.enabled = True
+            db.commit()
+
+            res = client.get("/public/catalog/config")
+            assert res.status_code == 200, res.text
+            body = res.json()
+            assert body["ordering_enabled"] is True
+            assert body["message"] is None
+            assert body["delivery_fee"] == 12.5
+            assert body["minimum_order"] == 40.0
+            assert body["opening_hours"] == {"start": "08:00", "end": "18:00"}
+            assert body["working_days"] == [0, 1, 2, 3, 4]
+            assert body["delivery_neighborhoods"] == ["Centro", "Batista Campos"]
+            assert body["payment_methods"] == [{"code": "PIX", "name": "PIX"}]
+            assert body["cancellation_policy"] == "Cancelamento at\u00e9 10 min antes."
+
+            # Desligar pedidos reflete imediatamente no site com motivo.
+            svc.update("commerce.orders_enabled", False, updated_by="test")
+            disabled = client.get("/public/catalog/config").json()
+            assert disabled["ordering_enabled"] is False
+            assert disabled["message"]
+        finally:
+            defaults = {k: v for k, _c, v, _d in DEFAULT_SETTINGS}
+            for key in values:
+                row = db.get(SystemSettingModel, key)
+                if row is not None:
+                    row.value = defaults[key]
+                    row.updated_by = "test-restore"
+            db.query(PaymentMethodRecord).filter(
+                PaymentMethodRecord.tenant_id == "default",
+                PaymentMethodRecord.code == "PIX",
+            ).delete(synchronize_session=False)
+            db.commit()
+            db.close()

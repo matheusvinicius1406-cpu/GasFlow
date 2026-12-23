@@ -20,11 +20,17 @@ import json
 import logging
 import uuid
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any, Dict, Optional, Tuple
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.application.commerce.config import (
+    load_commercial_config,
+    normalize_code,
+    now_in_timezone,
+)
 from app.application.order.use_cases import CreateOrderUseCase
 from app.application.tracking.public_order_tracking import (
     DEFAULT_TTL_S,
@@ -341,6 +347,10 @@ class PublicOrderService:
             "updated_at": order.updated_at.isoformat() if order.updated_at else None,
         }
 
+    def public_commercial_config(self) -> Dict[str, Any]:
+        """Configuração comercial exposta ao site (sem dados internos)."""
+        return load_commercial_config(self.db, self.tenant_id).to_public_dict()
+
     # ── Operações ──────────────────────────────────────────────
 
     def create_order(
@@ -417,6 +427,32 @@ class PublicOrderService:
         if not isinstance(customer, dict) or not items:
             raise PublicOrderError("Pedido inválido.")
 
+        config = load_commercial_config(self.db, self.tenant_id)
+        block_reason = config.block_reason()
+        if block_reason:
+            raise PublicOrderError(block_reason)
+
+        bairro = str(customer.get("bairro") or "").strip()
+        if not config.serves_neighborhood(bairro):
+            if bairro:
+                raise PublicOrderError(f"Não entregamos no bairro {bairro}.")
+            raise PublicOrderError("Informe o bairro de entrega.")
+
+        if not config.is_open_at(now_in_timezone(config.timezone)):
+            raise PublicOrderError(
+                "A loja está fechada neste horário. Tente novamente no horário de funcionamento."
+            )
+
+        raw_payment = str(payload.get("payment_method") or "").strip()
+        if not raw_payment:
+            raise PublicOrderError("Informe a forma de pagamento.")
+        allowed_payments = {
+            normalize_code(option.code): option.code for option in config.payment_methods
+        }
+        payment_method = allowed_payments.get(normalize_code(raw_payment))
+        if payment_method is None:
+            raise PublicOrderError("Forma de pagamento indisponível.")
+
         items_data = [
             {
                 "product_codigo": str(item.get("product_codigo") or ""),
@@ -431,6 +467,7 @@ class PublicOrderService:
             product_repo=self.product_repo,
             inventory_repo=self.inventory_repo,
             pricing_repo=self.pricing_repo,
+            blocked_product_terms=config.blocked_product_terms,
         )
         try:
             # Falha antes de criar cliente/qualquer efeito colateral.
@@ -439,13 +476,23 @@ class PublicOrderService:
             raise PublicOrderError(str(exc)) from exc
 
         client = self._resolve_client(customer)
+
+        try:
+            subtotal = use_case.quote_subtotal(items_data, getattr(client, "tipo", None))
+        except ValueError as exc:
+            raise PublicOrderError(str(exc)) from exc
+        if config.minimum_order is not None and subtotal < Decimal(str(config.minimum_order)):
+            minimum = Decimal(str(config.minimum_order))
+            raise PublicOrderError(
+                f"Pedido mínimo de R$ {minimum:.2f}. Adicione mais itens para finalizar."
+            )
+
         order_data: Dict[str, Any] = {
             "client_codigo": client.codigo,
             "address_snapshot": self._format_address(customer),
             "items": items_data,
-            "payment_method": (
-                str(payload.get("payment_method") or "").strip().upper() or None
-            ),
+            "delivery_fee": Decimal(str(config.delivery_fee or 0)),
+            "payment_method": payment_method,
             "source": "WEB",
             "notes": (str(payload.get("notes") or "").strip() or None),
         }

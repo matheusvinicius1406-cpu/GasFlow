@@ -17,6 +17,9 @@ class ProductCreate(BaseModel):
     cartao_habilitado: bool = False
     preco_cartao_1x: Optional[NonNegativeMoney] = None
     preco_cartao_2x: Optional[NonNegativeMoney] = None
+    descricao: Optional[str] = None
+    unidade: Optional[str] = None
+    imagem_url: Optional[str] = None
 
 
 class ProductUpdate(BaseModel):
@@ -29,6 +32,9 @@ class ProductUpdate(BaseModel):
     cartao_habilitado: Optional[bool] = None
     preco_cartao_1x: Optional[NonNegativeMoney] = None
     preco_cartao_2x: Optional[NonNegativeMoney] = None
+    descricao: Optional[str] = None
+    unidade: Optional[str] = None
+    imagem_url: Optional[str] = None
 
 
 class ProductResponse(BaseModel):
@@ -43,5 +49,8 @@ class ProductResponse(BaseModel):
     cartao_habilitado: bool = False
     preco_cartao_1x: Optional[Money] = None
     preco_cartao_2x: Optional[Money] = None
+    descricao: Optional[str] = None
+    unidade: Optional[str] = None
+    imagem_url: Optional[str] = None
     created_at: datetime
     updated_at: datetime

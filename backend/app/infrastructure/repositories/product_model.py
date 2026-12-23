@@ -9,7 +9,7 @@ anotação reproduz a do modelo legado/Alembic).
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Boolean, DateTime, Float, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Float, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.database.base import Base
@@ -31,6 +31,10 @@ class ProductModel(Base):
     cartao_habilitado: Mapped[Optional[bool]] = mapped_column(Boolean, default=False)
     preco_cartao_1x: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     preco_cartao_2x: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    # Vitrine/cadastro (aditivo): descrição, unidade de venda e imagem.
+    descricao: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    unidade: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    imagem_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     estoque: Mapped[Optional[int]] = mapped_column(Integer, default=0)
     ativo: Mapped[Optional[bool]] = mapped_column(Boolean, default=True)
     updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

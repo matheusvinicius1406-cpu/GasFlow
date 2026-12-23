@@ -32,6 +32,7 @@ class Inventory:
     quantity: int
     minimum_quantity: int = 0
     maximum_quantity: Optional[int] = None
+    reserved_quantity: int = 0
 
     id: Optional[int] = None
     updated_at: Optional[datetime] = None
@@ -42,6 +43,8 @@ class Inventory:
             raise ValueError("product_codigo é obrigatório")
         if self.quantity < 0:
             raise ValueError("quantity não pode ser negativo")
+        if self.reserved_quantity < 0:
+            raise ValueError("reserved_quantity não pode ser negativo")
         if self.minimum_quantity < 0:
             raise ValueError("minimum_quantity não pode ser negativo")
         if self.maximum_quantity is not None and self.maximum_quantity < self.minimum_quantity:
@@ -58,8 +61,8 @@ class Inventory:
 
     @property
     def available_quantity(self) -> int:
-        """Quantidade disponível (sem reserva por enquanto)."""
-        return self.quantity
+        """Quantidade disponível para novas vendas (descontando reservas)."""
+        return max(0, self.quantity - self.reserved_quantity)
 
     def entry(self, quantity: int) -> int:
         """Registra entrada e retorna novo saldo."""
