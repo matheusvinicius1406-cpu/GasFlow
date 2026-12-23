@@ -10,10 +10,13 @@
 </p>
 
 <p align="center">
+  <b>Energia que move você.</b>
+</p>
+
+<p align="center">
   <a href="https://github.com/matheusvinicius1406-cpu/GasFlow/actions/workflows/ci.yml"><img src="https://github.com/matheusvinicius1406-cpu/GasFlow/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/matheusvinicius1406-cpu/GasFlow/actions/workflows/build-push.yml"><img src="https://github.com/matheusvinicius1406-cpu/GasFlow/actions/workflows/build-push.yml/badge.svg" alt="Build & Push"></a>
   <a href="https://github.com/matheusvinicius1406-cpu/GasFlow/actions/workflows/e2e.yml"><img src="https://github.com/matheusvinicius1406-cpu/GasFlow/actions/workflows/e2e.yml/badge.svg" alt="E2E"></a>
-  <a href="https://github.com/matheusvinicius1406-cpu/GasFlow"><img src="https://img.shields.io/badge/cobertura-57%25-yellowgreen" alt="Cobertura"></a>
   <a href="https://github.com/matheusvinicius1406-cpu/GasFlow/releases"><img src="https://img.shields.io/badge/version-1.2.1-blue" alt="Versão"></a>
 </p>
 
@@ -21,15 +24,19 @@
 <summary><b>Sumário</b></summary>
 
 - [Visão geral](#visão-geral)
+- [Problema que resolve](#problema-que-resolve)
 - [Aplicações do monorepo](#aplicações-do-monorepo)
 - [Arquitetura](#arquitetura)
 - [Início rápido](#início-rápido)
 - [Funcionalidades](#funcionalidades)
 - [Fluxos](#fluxos)
+- [Segurança e configuração](#segurança-e-configuração)
 - [WhatsApp — integração e automação](#whatsapp--integração-e-automação)
 - [Stack](#stack)
 - [Desenvolvimento](#desenvolvimento)
 - [Releases e versionamento](#releases-e-versionamento)
+- [Estado real do projeto](#estado-real-do-projeto)
+- [Roadmap](#roadmap)
 - [Documentação](#documentação)
 - [Licença](#licença)
 
@@ -37,14 +44,27 @@
 
 ## Visão geral
 
-Quatro aplicações cooperando sobre o mesmo domínio:
+O GasFlow integra, em uma única plataforma, o atendimento ao cliente, o
+catálogo público, os pedidos, o estoque, as entregas, o financeiro e a
+operação de WhatsApp de um depósito de gás e água.
+
+## Problema que resolve
+
+Depósitos de gás e água normalmente controlam pedidos, estoque, entregas e
+cobranças em canais separados (mensagens, cadernos, planilhas). O GasFlow
+conecta esses processos: o cliente pede pelo site ou WhatsApp, o pedido vira
+entrega com estoque controlado e o financeiro acompanha o recebível — com
+rastreamento e regras comerciais no próprio sistema.
+
+### Aplicações que cooperam sobre o mesmo domínio
 
 | Aplicação | Papel |
 |-----------|-------|
-| **Painel web** (`frontend/`) | React 19 + Vite — clientes, pedidos, produtos, entregadores, mapa de rastreio, Integrações e Automações. |
+| **Painel web** (`frontend/`) | React 19 + Vite — clientes, pedidos, produtos, entregadores, mapa de rastreio, Integrações e Automações, além do catálogo e acompanhamento públicos. |
 | **Desktop Windows** (`desktop/`) | Electron — o painel original embarcado com backend FastAPI, agente de impressão/etiqueta e serviço WhatsApp como subprocessos, com **auto-update** via GitHub Releases. |
 | **App do Entregador** (`mobile/`) | React Native (Android) — rota do dia, ações de entrega e envio de localização, com **auto-update de APK** pelo `GET /mobile/version`. |
 | **Serviço WhatsApp** (`whatsapp/`) | Node.js + Baileys — conexão da conta, contatos/CRM, listas, campanhas e automações (canal não-oficial embutido). |
+| **Agent** (`agent/`) | Node.js + TypeScript — importa pedidos de uma origem autorizada (ex.: site do próprio revendedor) para o GasFlow, com normalização e preço de origem validado. |
 
 O backend (`backend/`) é a espinha dorsal: API REST, domínio, persistência e
 o `mobile_version.json` que alimenta o updater do app.
@@ -58,10 +78,11 @@ o `mobile_version.json` que alimenta o updater do app.
 | `desktop/` | Electron 44 · electron-builder 26 | App Windows com backend embutido + auto-update | **1.2.1** |
 | `mobile/` | React Native 0.76 | App Android do entregador + APK | **1.2.1** |
 | `whatsapp/` | Node.js · Baileys · Express 5 | Conexão WhatsApp, CRM, campanhas | 1.1.7 |
-| `agent/` | Node.js | Agente de integração (impressão/etiquetas) | 1.1.7 |
+| `agent/` | Node.js · TypeScript | Agente de importação de pedidos (scraping autorizado da origem) | 1.1.7 |
 | `e2e/` | Playwright | Testes E2E sobre a stack real em Docker | 1.0.0-rc.3 |
-| `relay/` · `monitoring/` | Go/Compose · Prometheus/Grafana | Relay de rastreio na nuvem e observabilidade | infra |
-| `scripts/` · `docs/` · `auditoria/` | Python · Markdown | Ferramentas, specs e auditorias | — |
+| `relay/` | Python · FastAPI | Relay de rastreio (opcional, fora do compose padrão) | infra |
+| `monitoring/` | Prometheus · Alertmanager · Grafana | Observabilidade (profile opcional) | infra |
+| `scripts/` · `docs/` | Python · Bash · Markdown | Ferramentas, documentação e auditorias | — |
 
 `frontend`, `desktop` e `mobile` são versionados **em lockstep** (mesma tag
 `vX.Y.Z`).
@@ -177,14 +198,27 @@ A receita de build (caminho ASCII, JDK 17, `newArchEnabled=false`) está em
 - ✅ Clientes com código permanente, múltiplos telefones e endereço (com
   enriquecimento por IA a partir do nome do contato)
 - ✅ Pedidos com status (`PENDING → CONFIRMED → PREPARING → DELIVERING →
-  DELIVERED`), estoque baixado automaticamente ao criar pedido
-- ✅ Produtos com código único, tipo (GÁS/ÁGUA), preço e estoque
+  DELIVERED`), preço congelado pelo servidor e reserva atômica de estoque
+- ✅ Baixa física do estoque na conclusão da entrega, com reversão em
+  cancelamento pós-entrega e proteção contra saldo negativo
+- ✅ Produtos com código único, tipo (GÁS/ÁGUA), preço e estoque; bloqueio
+  reversível de itens fora de linha (ex.: P45) pela configuração comercial
+- ✅ Catálogo público e pedido pelo site consumindo dados reais do backend,
+  com validação de forma de pagamento, bairro, horário, taxa e pedido mínimo
+- ✅ Acompanhamento público por código+telefone ou token, sem expor PII
+- ✅ Entrega vinculada ao pedido (idempotente), com sincronização de status
+  pedido ↔ entrega e entrega → estoque/financeiro
+- ✅ Financeiro com recebíveis, pagamento manual, caixa, ledger e estorno
+- ✅ Integração de pedidos via Agent, com normalização e exigência de preço
+  válido da origem
 - ✅ Entregadores com CRUD no painel e ações `/driver/*` no app
 - ✅ Rastreamento em tempo real (mapa do painel + telemetria do app)
 - ✅ Roteirização com otimização de sequência (OR-Tools) e sugestão de
   despacho — flags `DELIVERY_SMART_ROUTING_ENABLED` /
   `DELIVERY_SMART_DISPATCH_ENABLED`
 - ✅ Notas/etiquetas via impressão RAW no Windows (agente desktop)
+- ✅ IA multi-provedor com custo zero (sem Ollama, sem fallback pago),
+  com ações de escrita sujeitas a aprovação humana
 
 **WhatsApp e automação**
 
@@ -312,8 +346,31 @@ Comportamento atual:
 | Desktop | Electron 44 · electron-builder 26 (NSIS + blockmap) · electron-updater (auto-update via GitHub Releases) |
 | App do entregador | React Native 0.76 (Android) |
 | WhatsApp | Node.js · Baileys · Express 5 · SQLite |
-| Testes | pytest (backend) · Vitest (frontend) · node:test (mobile/desktop) · Playwright (e2e) |
+| Agent | Node.js · TypeScript |
+| Automações | n8n (stack opcional preparada em `docker-compose.n8n.yml`; **não implantada**) |
+| Testes | pytest (backend) · Vitest (frontend) · node:test (mobile/desktop/agent) · Playwright (e2e) |
 | Infra | Docker/Docker Compose · GH Actions · Prometheus/Grafana · relay de rastreio |
+
+## Segurança e configuração
+
+- **Autenticação e autorização:** login com senha (bcrypt), sessões com TTL,
+  RBAC por papel/permissão e escopo de tenant em todas as consultas.
+- **Isolamento:** tenant oficial `default` (single-company); dados de
+  laboratório ficam em outro tenant e nunca devem ser importados para a operação.
+- **Proteções dos endpoints públicos:** rate limit (Redis em produção),
+  honeypot, consentimento LGPD versionado e prova de aceite sem PII,
+  idempotência persistente no pedido público e tokens HMAC com TTL.
+- **Segredos:** `.env` e `.env.*` são ignorados pelo Git (apenas exemplos
+  `*.example` são versionados); chaves de IA/integração ficam só no ambiente
+  do deploy; credenciais de integração são cifradas em repouso.
+- **Borda:** Caddy/nginx com TLS, CSP, HSTS, `X-Frame-Options`,
+  `X-Content-Type-Options`, `Referrer-Policy` e `Permissions-Policy`;
+  `/metrics` autenticado e bloqueado na borda.
+- **Exemplos de configuração:** [`.env.example`](.env.example),
+  [`.env.production.example`](.env.production.example),
+  [`.env.n8n.example`](.env.n8n.example).
+- **Documentação:** [arquitetura de segurança](docs/architecture/SECURITY.md)
+  e [checklist lgpd](docs/compliance/).
 
 ## Desenvolvimento
 
@@ -383,6 +440,35 @@ A UI do app do entregador segue o design system escuro em `mobile/src/theme`
 
 Detalhes do updater: [`desktop/README.md`](desktop/README.md#auto-update-electron-updater--github-releases).
 
+## Estado real do projeto
+
+Estados separados — não confundir código/teste com homologação ou operação:
+
+| Área | Estado | Observação |
+|---|---|---|
+| Backend, frontend, Agent, WhatsApp (código) | **IMPLEMENTADO e TESTADO** | Suíte backend, testes frontend/mobile/agent e CI verdes |
+| Catálogo/pedidos públicos, entrega↔pedido, estoque com reserva, financeiro, regras comerciais | **IMPLEMENTADO e TESTADO** | Falta dados reais e homologação em produção |
+| Imagens/containers publicados no GHCR | **PUBLICADO** | Publicação não é implantação |
+| Operação no Home Server | **IMPLANTADO** (stack oficial) | Catálogo/pedidos reais dependem de configuração comercial e dados no tenant `default` |
+| IA — OpenRouter (modelo gratuito) | **HOMOLOGADO em vivo** (23/12/2026) | Custo 0 confirmado; demais provedores bloqueados por credencial/verificação |
+| WhatsApp real (pareamento/QR/envio) | **BLOQUEADO** | Requer número autorizado e pareamento presencial |
+| Driver em dispositivo físico | **BLOQUEADO** | Requer dispositivo Android e homologação presencial |
+| Agent em produção | **BLOQUEADO** | Requer integração/origem e credencial reais |
+| n8n | **IMPLEMENTADO (config/workflows), NÃO IMPLANTADO** | Aguarda autorização, backup e janela |
+| Fleetbase | **NÃO ADOTADO** | Auditoria em `docs/architecture/FLEETBASE_AUDIT.md` |
+| Rust | **NÃO ADOTADO AGORA** | Avaliação e ADR em `docs/architecture/RUST_STRATEGY.md` |
+
+## Roadmap
+
+- [ ] Cadastrar catálogo, preços, estoque e regras comerciais reais no tenant `default`
+- [ ] Homologar pedido público → painel → entrega → estoque → financeiro com dados reais
+- [ ] Parear WhatsApp com número autorizado e homologar envio/recebimento
+- [ ] Homologar o app do entregador em dispositivo físico
+- [ ] Ativar Agent com integração/origem real
+- [ ] Implantar n8n no Home Server conforme runbook (após autorização)
+- [ ] Definir política de pagamento (manual × PSP) e cadastrar formas de pagamento
+- [ ] Evoluir roteirização/OSRM e observabilidade conforme necessidade medida
+
 ## Documentação
 
 | Documento | Conteúdo |
@@ -390,6 +476,10 @@ Detalhes do updater: [`desktop/README.md`](desktop/README.md#auto-update-electro
 | [CHANGELOG.md](CHANGELOG.md) | Histórico de releases |
 | [DEPLOY.md](DEPLOY.md) | Deploy, atualização, rollback, GHCR, troubleshooting |
 | **[docs/README.md](docs/README.md)** | **Índice oficial da documentação (técnica, funcional, comercial, operacional e Marketing)** |
+| [docs/architecture/FLEETBASE_AUDIT.md](docs/architecture/FLEETBASE_AUDIT.md) | Auditoria e decisão sobre o Fleetbase |
+| [docs/architecture/RUST_STRATEGY.md](docs/architecture/RUST_STRATEGY.md) | Estratégia de adoção do Rust (+ ADR) |
+| [docs/architecture/N8N_INTEGRATION.md](docs/architecture/N8N_INTEGRATION.md) | Arquitetura, workflows e runbook do n8n |
+| [docs/architecture/GASFLOW_AI_ARCHITECTURE.md](docs/architecture/GASFLOW_AI_ARCHITECTURE.md) | Arquitetura e auditoria da IA (custo zero) |
 | [docs/STATUS_E_PLANO.md](docs/STATUS_E_PLANO.md) | Status do projeto e plano mestre |
 | [docs/CHECKPOINT_2026_10_21.md](docs/CHECKPOINT_2026_10_21.md) | Último checkpoint de trabalho |
 | [docs/reports/](docs/reports/) | Relatórios de auditoria e de marcos (movidos da raiz em 2026-12-06) |

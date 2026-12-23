@@ -55,9 +55,14 @@ explicitamente "não verificado" em vez de assumir que o recurso existe.
 | 18 | [Deploy e manutenção](architecture/DEPLOY_MAINTENANCE.md) | Produção, atualização, rollback |
 | 19 | [Testes e homologação](architecture/TESTING.md) | pytest, Vitest, node:test, Playwright |
 | 20 | [Procedimentos de desenvolvimento](architecture/DEVELOPMENT.md) | Setup, convenções, gates de qualidade |
+| 21 | [Auditoria Fleetbase](architecture/FLEETBASE_AUDIT.md) | Estado no repo/ambiente, recursos oficiais, matriz, decisão: não adotar |
+| 22 | [Estratégia Rust](architecture/RUST_STRATEGY.md) + [ADR-0001](architecture/adr/ADR-0001-estrategia-rust.md) | Candidatos, métricas, decisão: não adotar agora |
+| 23 | [Integração n8n](architecture/N8N_INTEGRATION.md) | Compose separado, workflows sem segredos, runbook, backup/restauração |
+| 24 | [Arquitetura e auditoria da IA](architecture/GASFLOW_AI_ARCHITECTURE.md) | Provedores, custo zero, auditoria real, privacidade e limites |
 
 Complementos existentes: [Mapa DDD](architecture/DDD_MAP.md),
-[OSRM](routing/osrm.md), [modo central do Desktop](desktop/CENTRAL_MODE.md).
+[OSRM](routing/osrm.md), [modo central do Desktop](desktop/CENTRAL_MODE.md),
+[Roadmap Rust anterior](architecture/GASFLOW_RUST_ROADMAP.md).
 
 ## 2. Funcional
 
