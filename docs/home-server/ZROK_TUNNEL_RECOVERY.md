@@ -108,3 +108,34 @@ Se a tarefa já estiver rodando, não inicie um segundo supervisor: o lock e
 - Testes: `backend/tests/test_prod_stack_config.py` valida a redação via
   PowerShell real e o parser do script.
 - O supervisor nunca recria nem renomeia a reserva; somente reanexa.
+
+## Watchdog independente (23/12/2026)
+
+O supervisor persistente cobre a queda do processo filho e a perda de
+conectividade, mas não reinicia a si mesmo se o processo supervisor morrer por
+completo (a tarefa ficaria em `Ready` até o próximo boot/logon). Foi criada uma
+tarefa separada, `GasFlow Official Zrok Watchdog`, que executa a cada 1 minuto:
+
+- `deploy/home-server/watchdog-zrok-share.ps1` verifica o lock (PID, linha de
+  comando e horário de início do processo do supervisor) e a existência do
+  worker `zrok.exe`;
+- se o supervisor está vivo e com worker, não faz nada;
+- se o supervisor morreu, inicia **a tarefa existente**
+  `GasFlow Official Zrok Share` (nunca cria share/reserva);
+- se o supervisor está vivo mas sem worker por 2 verificações consecutivas,
+  religa a mesma tarefa;
+- cooldown evita acionamentos repetidos; o instalador usa `MultipleInstances =
+  IgnoreNew` e a tarefa principal continua sem gatilho de repetição.
+- `deploy/home-server/install-zrok-watchdog-task.ps1` registra/remove a tarefa.
+- Log em `C:\ProgramData\GasFlow\logs\zrok-watchdog.log` (sem segredos) e
+  estado em `C:\ProgramData\GasFlow\zrok-watchdog-state.json`.
+
+### Validação real (23/12/2026)
+
+| Cenário | Evidência |
+|---|---|
+| Supervisor vivo | watchdog não grava ação (exit 0, log inalterado) |
+| Morte forçada do supervisor (`taskkill /T /F`) | watchdog registrou `RECOVERY_TRIGGER reason=supervisor_dead` e `RECOVERY_STARTED`; novo supervisor (PID 7960) reanexou o mesmo share; URL pública voltou a `200`; log `ATTACH_EXISTING_SHARE token=<redacted>` |
+| Morte forçada só do `zrok.exe` | supervisor registrou `ZROK_EXIT` e `RECOVERY_SCHEDULED delay=5s`; novo worker (PID 3356) reanexou o mesmo share; URL pública `200` |
+| Logs | 0 ocorrências de `--share-token <token>`; 33 marcações `<redacted>` |
+| Testes | `pytest tests/test_prod_stack_config.py -q` → 25 passed (inclui parser PowerShell 5.1 real dos dois scripts) |

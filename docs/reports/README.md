@@ -20,6 +20,10 @@ Ver [MISSION_IA2_INDEX.md](MISSION_IA2_INDEX.md).
 | [D1_DRIVER_APP_MILESTONE_REPORT.md](D1_DRIVER_APP_MILESTONE_REPORT.md) | Marco do app do entregador |
 | [D1_1_DRIVER_AUTH_INTEGRATION_REPORT.md](D1_1_DRIVER_AUTH_INTEGRATION_REPORT.md) | Auth do entregador |
 | [DRIVER_CLIENT_UPDATE_REPORT_2026-12-05.md](DRIVER_CLIENT_UPDATE_REPORT_2026-12-05.md) | Atualização dos clientes |
+| [GASFLOW_FINALIZACAO_EVOLUCAO_2026-12-23.md](GASFLOW_FINALIZACAO_EVOLUCAO_2026-12-23.md) | Auditoria das etapas 0–6 (isolamento de testes, Fleetbase, Rust, n8n, IA) |
+| [GASFLOW_INTEGRATION_GAP_AUDIT_2026-12-22.md](GASFLOW_INTEGRATION_GAP_AUDIT_2026-12-22.md) | Auditoria de integração site ↔ operação |
+| [GASFLOW_MISSAO_FINAL_2026-12-23.md](GASFLOW_MISSAO_FINAL_2026-12-23.md) | Relatório final da missão de continuação (deploy, Zrok, bloqueios) |
+| [GASFLOW_500_FUNCIONALIDADES_BLOQUEIO.md](GASFLOW_500_FUNCIONALIDADES_BLOQUEIO.md) | Bloqueio do inventário das 500 funcionalidades (fonte ausente) |
 
 ## Outros
 

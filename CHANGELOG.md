@@ -2,6 +2,28 @@
 
 Todas as mudanças relevantes do GasFlow, agrupadas por release.
 
+## [1.2.2] - 2026-12-23
+
+### Operação e Zrok — deploy controlado, watchdog e honestidade de dados
+
+- **Deploy controlado em produção** (`424117c`): backup oficial verificado
+  (`20261223-133853`, hash + restauração de teste em banco descartável), parada
+  do backend antigo, `alembic upgrade head` (`c4f9a2b7d1e6 → d7f3b5a9c1e2`) e
+  recriação de backend/frontend com imagens novas; 6/6 containers healthy.
+  `/api/public/catalog/config` passou de 404 para 200; catálogo continua `[]`
+  porque **não há dados comerciais reais no tenant `default`** (nenhum preço ou
+  estoque foi inventado).
+- **Zrok:** logs históricos sanitizados (`<redacted>`, 0 tokens crus);
+  supervisor reinstalado com o script novo e reanexado ao mesmo share;
+  **watchdog independente** (`GasFlow Official Zrok Watchdog`, 1 min) criado,
+  testado e instalado — recuperação comprovada após morte forçada do
+  supervisorinteiro e do processo filho, sem criar nova reserva.
+- **Testes:** `test_prod_stack_config.py` 25 passed (inclui watchdog e parser
+  PowerShell 5.1); CI/E2E/Build & Push/Trivy do commit `424117c` verdes.
+- **Documentação:** relatório final da missão, registro do bloqueio do
+  inventário das 500 funcionalidades (fonte ausente) e recuperação do Zrok
+  atualizada.
+
 ## [1.2.1] - 2026-10-21
 
 ### Identidade visual unificada — app do entregador, desktop e web (21/10/2026)
