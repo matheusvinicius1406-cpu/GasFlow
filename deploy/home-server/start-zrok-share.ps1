@@ -38,7 +38,11 @@ param(
     [int]$MaxRestartDelaySeconds = 60,
     [int]$StopTimeoutSeconds = 10,
     [int]$DuplicateCheckIntervalSeconds = 30,
-    [int]$HealthyRunSeconds = 120
+    [int]$HealthyRunSeconds = 120,
+    [int]$HealthCheckIntervalSeconds = 30,
+    [int]$HealthCheckTimeoutSeconds = 10,
+    [int]$HealthCheckFailureThreshold = 3,
+    [int]$HealthCheckStartupGraceSeconds = 25
 )
 
 Set-StrictMode -Off
@@ -56,6 +60,10 @@ if ($RestartDelaySeconds -lt 1) { $RestartDelaySeconds = 1 }
 if ($MaxRestartDelaySeconds -lt $RestartDelaySeconds) { $MaxRestartDelaySeconds = $RestartDelaySeconds }
 if ($DuplicateCheckIntervalSeconds -lt 5) { $DuplicateCheckIntervalSeconds = 5 }
 if ($ShareLookupTimeoutSeconds -lt 5) { $ShareLookupTimeoutSeconds = 5 }
+if ($HealthCheckIntervalSeconds -lt 5) { $HealthCheckIntervalSeconds = 5 }
+if ($HealthCheckTimeoutSeconds -lt 1) { $HealthCheckTimeoutSeconds = 1 }
+if ($HealthCheckFailureThreshold -lt 1) { $HealthCheckFailureThreshold = 1 }
+if ($HealthCheckStartupGraceSeconds -lt 0) { $HealthCheckStartupGraceSeconds = 0 }
 
 function Invoke-LogRotation {
     for ($i = $MaxLogFiles - 1; $i -ge 1; $i--) {
@@ -552,11 +560,43 @@ function Release-SupervisorLock {
     } catch { }
 }
 
+function Test-PublicTunnelHealthy {
+    $status = 0
+    $errorText = ''
+    $healthy = $false
+    try {
+        try { [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12 } catch { }
+        $uri = 'https://' + $PublicHost + '/'
+        $request = [System.Net.HttpWebRequest]::Create($uri)
+        $request.Method = 'GET'
+        $request.Timeout = $HealthCheckTimeoutSeconds * 1000
+        $request.ReadWriteTimeout = $HealthCheckTimeoutSeconds * 1000
+        $request.AllowAutoRedirect = $false
+        $request.UserAgent = 'GasFlow-ZrokSupervisor/1.0'
+        $response = $request.GetResponse()
+        try { $status = [int]$response.StatusCode } finally { $response.Close() }
+        if (($status -ge 200) -and ($status -lt 400)) { $healthy = $true }
+    } catch [System.Net.WebException] {
+        $resp = $_.Exception.Response
+        if ($null -ne $resp) {
+            try { $status = [int]$resp.StatusCode } catch { }
+            try { $resp.Close() } catch { }
+        }
+        $errorText = $_.Exception.Message
+    } catch {
+        $errorText = $_.Exception.Message
+    }
+    return [pscustomobject]@{ Healthy = $healthy; Status = $status; Error = $errorText }
+}
+
 function Wait-ForAdoptedProcess {
     param($ProcessInfo)
     $targetPid = [int]$ProcessInfo.ProcessId
     $started = Get-Date
     $lastDuplicateCheck = Get-Date
+    $lastHealthCheck = Get-Date
+    $healthFailures = 0
+    $healthGraceUntil = $started.AddSeconds($HealthCheckStartupGraceSeconds)
     $script:ActiveManagedPid = $targetPid
     Write-Log INFO ("ADOPT_SHARE pid={0} ppid={1} cmd={2}" -f $targetPid, $ProcessInfo.ParentProcessId, $ProcessInfo.CommandLine)
     while ($true) {
@@ -566,6 +606,22 @@ function Wait-ForAdoptedProcess {
         if (((Get-Date) - $lastDuplicateCheck).TotalSeconds -ge $DuplicateCheckIntervalSeconds) {
             Remove-ExtraManagedZrok -KeepPid $targetPid
             $lastDuplicateCheck = Get-Date
+        }
+        if ((((Get-Date) - $lastHealthCheck).TotalSeconds -ge $HealthCheckIntervalSeconds) -and ((Get-Date) -ge $healthGraceUntil)) {
+            $lastHealthCheck = Get-Date
+            $probe = Test-PublicTunnelHealthy
+            if ($probe.Healthy) {
+                if ($healthFailures -gt 0) { Write-Log INFO ("TUNNEL_HEALTH_RECOVERED pid={0} status={1}" -f $targetPid, $probe.Status) }
+                $healthFailures = 0
+            } else {
+                $healthFailures++
+                Write-Log WARN ("TUNNEL_HEALTH_FAIL pid={0} count={1}/{2} status={3}" -f $targetPid, $healthFailures, $HealthCheckFailureThreshold, $probe.Status)
+                if ($healthFailures -ge $HealthCheckFailureThreshold) {
+                    Write-Log WARN ("TUNNEL_UNHEALTHY_RESTART pid={0} status={1}" -f $targetPid, $probe.Status)
+                    Stop-ManagedProcessTree -RootPid $targetPid -ProtectedPids @()
+                    break
+                }
+            }
         }
         Start-Sleep -Seconds 2
     }
@@ -619,6 +675,9 @@ function Start-ManagedShare {
     $outTask = $process.StandardOutput.ReadLineAsync()
     $errTask = $process.StandardError.ReadLineAsync()
     $lastDuplicateCheck = Get-Date
+    $lastHealthCheck = Get-Date
+    $healthFailures = 0
+    $healthGraceUntil = $started.AddSeconds($HealthCheckStartupGraceSeconds)
 
     while (-not $process.HasExited) {
         if ((-not $outClosed) -and $outTask.IsCompleted) {
@@ -644,6 +703,21 @@ function Start-ManagedShare {
         if (((Get-Date) - $lastDuplicateCheck).TotalSeconds -ge $DuplicateCheckIntervalSeconds) {
             Remove-ExtraManagedZrok -KeepPid $childPid
             $lastDuplicateCheck = Get-Date
+        }
+        if ((((Get-Date) - $lastHealthCheck).TotalSeconds -ge $HealthCheckIntervalSeconds) -and ((Get-Date) -ge $healthGraceUntil)) {
+            $lastHealthCheck = Get-Date
+            $probe = Test-PublicTunnelHealthy
+            if ($probe.Healthy) {
+                if ($healthFailures -gt 0) { Write-Log INFO ("TUNNEL_HEALTH_RECOVERED pid={0} status={1}" -f $childPid, $probe.Status) }
+                $healthFailures = 0
+            } else {
+                $healthFailures++
+                Write-Log WARN ("TUNNEL_HEALTH_FAIL pid={0} count={1}/{2} status={3}" -f $childPid, $healthFailures, $HealthCheckFailureThreshold, $probe.Status)
+                if ($healthFailures -ge $HealthCheckFailureThreshold) {
+                    Write-Log WARN ("TUNNEL_UNHEALTHY_RESTART pid={0} status={1}" -f $childPid, $probe.Status)
+                    Stop-ManagedProcessTree -RootPid $childPid -ProtectedPids @()
+                }
+            }
         }
         Start-Sleep -Milliseconds 200
     }

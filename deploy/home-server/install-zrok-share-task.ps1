@@ -3,11 +3,13 @@
 Registra/atualiza a tarefa persistente do supervisor oficial do zrok.
 
 Caracteristicas:
-- Executa start-zrok-share.ps1 em primeiro plano (sem repeticao de 5 min);
+- Executa start-zrok-share.ps1 em primeiro plano (supervisor persistente);
+- Login S4U: roda no boot e sobrevive a logoff da sessao interativa;
+- Disparo no boot (AtStartup), no logon e watchdog a cada 5 minutos;
 - MultipleInstances = IgnoreNew (nunca duas instancias do supervisor);
 - ExecutionTimeLimit ilimitado (PT0S);
 - Reinicio automatico da tarefa em falha (3 tentativas, 1 min);
-- Disparo no logon do usuario atual, com nivel mais alto.
+- Nivel mais alto.
 #>
 [CmdletBinding()]
 param(
@@ -15,6 +17,7 @@ param(
     [string]$ScriptPath = '',
     [string]$WorkingDirectory = '',
     [string]$UserId = '',
+    [int]$WatchdogIntervalMinutes = 5,
     [switch]$Disable
 )
 
@@ -29,6 +32,7 @@ if (-not $WorkingDirectory) {
 if (-not $UserId) {
     $UserId = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 }
+if ($WatchdogIntervalMinutes -lt 1) { $WatchdogIntervalMinutes = 5 }
 
 if (-not (Test-Path -LiteralPath $ScriptPath -PathType Leaf)) {
     throw "Script do supervisor ausente em $ScriptPath"
@@ -39,8 +43,12 @@ $action = New-ScheduledTaskAction `
     -Argument ('-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}"' -f $ScriptPath) `
     -WorkingDirectory $WorkingDirectory
 
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $UserId
-$principal = New-ScheduledTaskPrincipal -UserId $UserId -LogonType Interactive -RunLevel Highest
+$triggers = @(
+    (New-ScheduledTaskTrigger -AtStartup),
+    (New-ScheduledTaskTrigger -AtLogOn -User $UserId),
+    (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes $WatchdogIntervalMinutes))
+)
+$principal = New-ScheduledTaskPrincipal -UserId $UserId -LogonType S4U -RunLevel Highest
 $settings = New-ScheduledTaskSettingsSet `
     -MultipleInstances IgnoreNew `
     -ExecutionTimeLimit ([TimeSpan]::Zero) `
@@ -50,12 +58,12 @@ $settings = New-ScheduledTaskSettingsSet `
     -RestartCount 3 `
     -RestartInterval (New-TimeSpan -Minutes 1)
 
-$description = 'Supervisor persistente do share publico zrok (public:gasflow-server -> http://127.0.0.1:80). Lock atomico, instancia unica e recuperacao controlada.'
+$description = 'Supervisor persistente do share publico zrok (public:gasflow-server -> http://127.0.0.1:80). S4U, boot + logon + watchdog 5 min, lock atomico, instancia unica e recuperacao controlada.'
 
 Register-ScheduledTask `
     -TaskName $TaskName `
     -Action $action `
-    -Trigger $trigger `
+    -Trigger $triggers `
     -Principal $principal `
     -Settings $settings `
     -Description $description `
