@@ -341,8 +341,9 @@ class IntegrationImportService:
         if not name:
             raise IntegrationError("ITEM_INVALID", "Item sem nome nem código de produto.")
 
-        # preço: unit_price informado > total/qty do pedido > 0 (operador ajusta)
-        price = item.unit_price or 0.0
+        # Preço da origem já validado como positivo em process_order; o
+        # produto auto-criado nasce com esse preço (sem inventar valor).
+        price = float(item.unit_price)
         model = ProductModel(
             tenant_id=self.tenant_id,
             codigo=item.product_codigo.strip() if item.product_codigo else self._product_codigo(),
@@ -412,11 +413,25 @@ class IntegrationImportService:
 
             client = self._ensure_client(order)
 
-            # resolve itens → product_codigo (criando quando necessário)
+            # Preço da origem é obrigatório e positivo: sem ele, rejeita o
+            # pedido com erro explícito e recuperável (nunca inventa preço).
             items_payload = []
             for item in order.items:
+                label = item.product_name.strip() or item.product_codigo.strip() or "item"
+                if item.unit_price is None or item.unit_price <= 0:
+                    raise IntegrationError(
+                        "ITEM_PRICE_REQUIRED",
+                        f"Preço do produto {label} não informado pela origem.",
+                    )
+                # resolve itens → product_codigo (criando quando necessário)
                 product = self._ensure_product(item)
-                items_payload.append({"product_codigo": product.codigo, "quantity": item.quantity})
+                items_payload.append(
+                    {
+                        "product_codigo": product.codigo,
+                        "quantity": item.quantity,
+                        "unit_price": item.unit_price,
+                    }
+                )
 
             use_case = CreateOrderUseCase(
                 order_repo=SQLAlchemyOrderRepository(self.db, self.tenant_id),
@@ -424,6 +439,7 @@ class IntegrationImportService:
                 client_repo=SQLAlchemyClientRepository(self.db, self.tenant_id),
                 product_repo=SQLAlchemyProductRepository(self.db, self.tenant_id),
                 inventory_repo=SQLAlchemyInventoryRepository(self.db, self.tenant_id),
+                accept_item_price=True,
             )
             created = use_case.execute(
                 {

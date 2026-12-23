@@ -344,7 +344,7 @@ def test_sync_run_batch_and_logs(client, admin_token):
             "external_id": f"B{i}",
             "cliente": f"Cliente B{i}",
             "telefone": f"919900000{i}",
-            "itens": [{"produto": f"Produto B{i}", "quantidade": 1}],
+            "itens": [{"produto": f"Produto B{i}", "quantidade": 1, "preco": "100,00"}],
         }
         for i in range(3)
     ]
@@ -391,7 +391,11 @@ def test_reprocess_error_order(client, admin_token):
     res = client.get(f"/integrations/{integ['id']}/orders/{imported_id}", headers=_auth(admin_token))
     assert res.status_code == 200
 
-    svc_data = {"external_id": "R1", "cliente": "Repro Client", "itens": [{"produto": "Item Repro", "quantidade": 2}]}
+    svc_data = {
+        "external_id": "R1",
+        "cliente": "Repro Client",
+        "itens": [{"produto": "Item Repro", "quantidade": 2, "preco": "50,00"}],
+    }
     from app.infrastructure.database.connection import SessionLocal
 
     from app.infrastructure.repositories.integration_model import ImportedOrderModel
@@ -469,7 +473,9 @@ def test_sync_status_transitions():
 
         # tudo sucesso → success
         log = svc.process_sync_run(
-            integ, orders=[{"external_id": "U1", "itens": [{"produto": "Item U1"}]}], trigger="manual"
+            integ,
+            orders=[{"external_id": "U1", "itens": [{"produto": "Item U1", "preco": "80,00"}]}],
+            trigger="manual",
         )
         assert log.status == "success", f"{log.status}: {log.error_details}"
 
@@ -491,3 +497,163 @@ def test_sync_status_transitions():
                 conn.commit()
         except Exception:
             pass
+
+
+# ── Regressões: preço da origem, reprocess, estoque e idempotência ──────
+
+
+def _import(client, integ, order):
+    return client.post(
+        "/integrations/import",
+        json={"integration_id": integ["id"], "order": order},
+        headers={"X-Integration-Token": integ["import_token"]},
+    )
+
+
+def _set_external_data(imported_id: str, data: dict) -> None:
+    from app.infrastructure.database.connection import SessionLocal
+    from app.infrastructure.repositories.integration_model import ImportedOrderModel
+
+    db = SessionLocal()
+    try:
+        row = db.query(ImportedOrderModel).filter(ImportedOrderModel.id == imported_id).first()
+        row.external_data = data
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_import_propaga_preco_positivo_da_origem(client, admin_token):
+    integ = _mk_integration(client, admin_token, "Preco Origem Site")
+    ext = f"PRICE-{id(integ)}"
+    payload = {
+        "external_id": ext,
+        "cliente": "Cliente Preco Origem",
+        "telefone": "91980001111",
+        "itens": [{"produto": f"Produto Preco {ext}", "quantidade": 2, "preco": "45,50"}],
+    }
+    res = _import(client, integ, payload)
+    assert res.status_code == 201, res.text
+    body = res.json()
+    assert body["status"] == "success", body.get("error_message")
+
+    order = client.get(f"/orders/{body['gasflow_order_codigo']}", headers=_auth(admin_token)).json()
+    assert order["subtotal"] == 91.0
+    assert order["total"] == 91.0
+    assert len(order["items"]) == 1
+    assert order["items"][0]["unit_price"] == 45.5
+    assert order["items"][0]["quantity"] == 2
+    assert order["source"] == "INTEGRATION"
+
+
+def test_import_sem_preco_rejeita_e_reprocessa_recuperavel(client, admin_token):
+    integ = _mk_integration(client, admin_token, "Sem Preco Site")
+    ext = f"NOPRICE-{id(integ)}"
+    payload = {
+        "external_id": ext,
+        "cliente": "Cliente Sem Preco",
+        "telefone": "91980002222",
+        "itens": [{"produto": f"Produto Sem Preco {ext}", "quantidade": 1}],
+    }
+    res = _import(client, integ, payload)
+    assert res.status_code == 201, res.text
+    body = res.json()
+    assert body["status"] == "error"
+    assert "Preço" in body["error_message"]
+    assert body["gasflow_order_codigo"] is None
+    imported_id = body["imported_order_id"]
+
+    # não inventa produto com preço zero
+    from app.infrastructure.database.connection import SessionLocal
+    from app.infrastructure.repositories.product_model import ProductModel
+
+    db = SessionLocal()
+    try:
+        prod = (
+            db.query(ProductModel)
+            .filter(ProductModel.nome == f"Produto Sem Preco {ext}")
+            .first()
+        )
+        assert prod is None or prod.preco > 0
+    finally:
+        db.close()
+
+    # corrigido com preço → reprocessa com sucesso
+    fixed = {**payload, "itens": [{"produto": f"Produto Sem Preco {ext}", "quantidade": 1, "preco": "33,90"}]}
+    _set_external_data(imported_id, fixed)
+    res = client.post(
+        f"/integrations/{integ['id']}/orders/{imported_id}/reprocess", headers=_auth(admin_token)
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["status"] == "success", res.json().get("error_message")
+    order = client.get(f"/orders/{res.json()['gasflow_order_codigo']}", headers=_auth(admin_token)).json()
+    assert order["items"][0]["unit_price"] == 33.9
+
+
+def test_import_produto_indisponivel_e_estoque_insuficiente(client, admin_token):
+    integ = _mk_integration(client, admin_token, "Estoque Site")
+    ext = f"STOCK-{id(integ)}"
+    payload = {
+        "external_id": ext,
+        "cliente": "Cliente Estoque",
+        "telefone": "91980003333",
+        "itens": [{"produto": f"Produto Estoque {ext}", "quantidade": 1, "preco": "20,00"}],
+    }
+    res = _import(client, integ, payload)
+    assert res.status_code == 201
+    assert res.json()["status"] == "success", res.json().get("error_message")
+    product_name = f"Produto Estoque {ext}"
+
+    # estoque insuficiente: quantidade acima do saldo inicial
+    over = {
+        **payload,
+        "external_id": ext + "-OVER",
+        "itens": [{"produto": product_name, "quantidade": 100000, "preco": "20,00"}],
+    }
+    res = _import(client, integ, over)
+    assert res.status_code == 201
+    assert res.json()["status"] == "error"
+    assert "Estoque" in res.json()["error_message"]
+
+    # produto indisponível (desativado) → erro controlado
+    from app.infrastructure.database.connection import SessionLocal
+    from app.infrastructure.repositories.product_model import ProductModel
+
+    db = SessionLocal()
+    try:
+        prod = db.query(ProductModel).filter(ProductModel.nome == product_name).first()
+        assert prod is not None
+        prod.ativo = False
+        db.commit()
+    finally:
+        db.close()
+
+    inactive = {
+        **payload,
+        "external_id": ext + "-INACTIVE",
+        "itens": [{"produto": product_name, "quantidade": 1, "preco": "20,00"}],
+    }
+    res = _import(client, integ, inactive)
+    assert res.status_code == 201
+    assert res.json()["status"] == "error"
+    assert "desativado" in res.json()["error_message"]
+
+
+def test_import_idempotente_nao_duplica_pedido(client, admin_token):
+    integ = _mk_integration(client, admin_token, "Idem Site")
+    ext = f"IDEM-{id(integ)}"
+    payload = {
+        "external_id": ext,
+        "cliente": "Cliente Idem",
+        "telefone": "91980004444",
+        "itens": [{"produto": f"Produto Idem {ext}", "quantidade": 1, "preco": "15,00"}],
+    }
+    first = _import(client, integ, payload).json()
+    assert first["status"] == "success", first.get("error_message")
+
+    second = _import(client, integ, payload).json()
+    assert second["status"] == "success"
+    assert second["gasflow_order_codigo"] == first["gasflow_order_codigo"]
+
+    listed = client.get(f"/integrations/{integ['id']}/orders", headers=_auth(admin_token)).json()["orders"]
+    assert [o["external_id"] for o in listed].count(ext) == 1
