@@ -1,0 +1,127 @@
+{
+  "name": "GasFlow — Resumo diário da operação",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 20 * * *"
+            }
+          ]
+        }
+      },
+      "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+      "name": "Diariamente às 20:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "http://backend:8000/dashboard",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "id": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+      "name": "GET /dashboard",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "GASFLOW_API_TOKEN",
+          "name": "GasFlow API Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Resumo somente leitura do dashboard do GasFlow (fonte de verdade).\nconst d = $input.first().json || {};\nconst s = d.summary && typeof d.summary === 'object' ? d.summary : {};\nconst f = d.financial && typeof d.financial === 'object' ? d.financial : {};\nconst alerts = Array.isArray(d.alerts) ? d.alerts : [];\nconst valor = (v) => Number(v ?? 0).toFixed(2);\nconst linhas = [\n  `Pedidos hoje: ${s.today_orders ?? 0}`,\n  `Pedidos pendentes: ${s.pending_orders ?? 0}`,\n  `Pedidos confirmados: ${s.confirmed_orders ?? 0}`,\n  `Pedidos em entrega: ${s.delivering_orders ?? 0}`,\n  `Pedidos entregues: ${s.delivered_orders ?? 0}`,\n  `Recebido hoje: R$ ${valor(f.today_received)}`,\n  `Recebido acumulado: R$ ${valor(f.total_received)}`,\n  `Pendente a receber: R$ ${valor(f.total_pending)}`,\n  `Despesas hoje: R$ ${valor(f.today_expenses)}`,\n  `Saldo de caixa: R$ ${valor(f.cash_balance)}`,\n  `Alertas do painel: ${alerts.length}`\n];\nif (alerts.length) {\n  linhas.push('');\n  for (const a of alerts) {\n    linhas.push(`- ${a.title ?? a.type ?? 'alerta'}: ${a.description ?? ''}`);\n  }\n}\nreturn [{\n  json: {\n    subject: 'GasFlow — resumo diário da operação',\n    text: `${linhas.join('\\n')}\\n\\nGerado em: ${new Date().toISOString()}`\n  }\n}];"
+      },
+      "id": "99999999-9999-4999-8999-999999999999",
+      "name": "Montar resumo",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "CHANGE_ME_FROM_EMAIL",
+        "toEmail": "CHANGE_ME_OPERATOR_EMAIL",
+        "subject": "={{ $json.subject }}",
+        "text": "={{ $json.text }}",
+        "options": {}
+      },
+      "id": "12121212-1212-4212-8212-121212121212",
+      "name": "Enviar resumo (SMTP)",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        720,
+        0
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "GASFLOW_OPERATOR_SMTP",
+          "name": "GasFlow Operator SMTP"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Diariamente às 20:00": {
+      "main": [
+        [
+          {
+            "node": "GET /dashboard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET /dashboard": {
+      "main": [
+        [
+          {
+            "node": "Montar resumo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Montar resumo": {
+      "main": [
+        [
+          {
+            "node": "Enviar resumo (SMTP)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

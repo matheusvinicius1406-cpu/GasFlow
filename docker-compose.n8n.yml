@@ -1,0 +1,130 @@
+# GasFlow — n8n no Home Server (stack OPCIONAL e separada do stack oficial).
+#
+# Objetivo: orquestrar automações (alertas de estoque, saúde dos serviços,
+# resumo diário) sem substituir as regras do backend FastAPI.
+#
+# Segurança:
+# - painel administrativo acessível apenas em 127.0.0.1:5678 (SSH tunnel/VPN);
+#   não é publicado na internet nem exposto pelo Caddy do stack oficial;
+# - PostgreSQL próprio da automação (não usa o banco do GasFlow);
+# - credenciais dos workflows ficam cifradas pelo n8n com N8N_ENCRYPTION_KEY,
+#   nunca nos arquivos de workflow versionados;
+# - n8n fala com o backend pela rede interna do stack oficial
+#   (gasflow-home-server_internal), sem publicar portas;
+# - credenciais do n8n vêm de `.env.n8n` (ignorado pelo Git), nunca do repo.
+#
+# Uso (com o stack oficial já rodando):
+#   cp .env.n8n.example .env.n8n   # preencher valores reais, nunca commitar
+#   docker compose -f docker-compose.n8n.yml --env-file .env.n8n up -d
+#
+# Validação sem subir nada:
+#   docker compose -f docker-compose.n8n.yml --env-file .env.n8n.example config
+
+name: gasflow-n8n
+
+services:
+  n8n-postgres:
+    image: postgres:16-alpine
+    container_name: gasflow-n8n-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${N8N_POSTGRES_USER:-n8n}
+      POSTGRES_PASSWORD: ${N8N_POSTGRES_PASSWORD:?Defina N8N_POSTGRES_PASSWORD no .env.n8n}
+      POSTGRES_DB: ${N8N_POSTGRES_DB:-n8n}
+    volumes:
+      - n8n_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.5"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - n8n_internal
+
+  n8n:
+    # Versão exata (nunca latest/stable): 3.7.4 é a stable de 23/12/2026.
+    image: docker.n8n.io/n8nio/n8n:${N8N_VERSION:-3.7.4}
+    container_name: gasflow-n8n
+    restart: unless-stopped
+    # Administração só na interface local do host (SSH tunnel/VPN).
+    ports:
+      - "127.0.0.1:5678:5678"
+    environment:
+      - NODE_ENV=production
+      # Banco próprio da automação — não compartilha o PostgreSQL do GasFlow.
+      - DB_TYPE=postgresdb
+      - DB_POSTGRESDB_HOST=n8n-postgres
+      - DB_POSTGRESDB_PORT=5432
+      - DB_POSTGRESDB_DATABASE=${N8N_POSTGRES_DB:-n8n}
+      - DB_POSTGRESDB_USER=${N8N_POSTGRES_USER:-n8n}
+      - DB_POSTGRESDB_PASSWORD=${N8N_POSTGRES_PASSWORD:?Defina N8N_POSTGRES_PASSWORD no .env.n8n}
+      # Cifra as credenciais salvas nos workflows. Gerar com `openssl rand -hex 32`.
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:?Defina N8N_ENCRYPTION_KEY no .env.n8n}
+      - N8N_HOST=localhost
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=http
+      # Acesso local por 127.0.0.1 (HTTP) — cookie sem Secure para o login local.
+      - N8N_SECURE_COOKIE=false
+      - N8N_DIAGNOSTICS_ENABLED=false
+      - N8N_VERSION_NOTIFICATIONS_ENABLED=false
+      - N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=true
+      # Impede workflows de ler variáveis de ambiente do processo n8n.
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=true
+      - GENERIC_TIMEZONE=America/Sao_Paulo
+      - TZ=America/Sao_Paulo
+    volumes:
+      - n8n_data:/home/node/.n8n
+    depends_on:
+      n8n-postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:5678/healthz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "1.0"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - n8n_internal
+      - gasflow_internal
+
+networks:
+  # Rede interna do n8n: banco e n8n; sem saída direta para a internet.
+  n8n_internal:
+    driver: bridge
+    internal: true
+  # Rede interna já existente do stack oficial (backend:8000, whatsapp:3000).
+  # Dependência: stack oficial (docker-compose.prod.yml + overlays) no ar.
+  gasflow_internal:
+    external: true
+    name: gasflow-home-server_internal
+
+volumes:
+  n8n_data:
+    name: gasflow-n8n_data
+  n8n_postgres_data:
+    name: gasflow-n8n_postgres_data

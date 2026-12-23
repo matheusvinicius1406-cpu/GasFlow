@@ -1,0 +1,127 @@
+{
+  "name": "GasFlow — Alerta diário de estoque baixo",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 7 * * *"
+            }
+          ]
+        }
+      },
+      "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "name": "Diariamente às 07:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "http://backend:8000/inventory/?stock_status=LOW_STOCK",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      "name": "GET /inventory LOW_STOCK",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "GASFLOW_API_TOKEN",
+          "name": "GasFlow API Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Lista apenas produtos em LOW_STOCK; sem itens, encerra sem enviar e-mail.\nconst payload = $input.first().json || {};\nconst items = Array.isArray(payload.items) ? payload.items : [];\nif (items.length === 0) {\n  return [];\n}\nconst linhas = items.map((i) => {\n  const codigo = i.product_codigo ?? '?';\n  const disponivel = i.available_quantity ?? '?';\n  const saldo = i.quantity ?? '?';\n  const minimo = i.minimum_quantity ?? '?';\n  return `- ${codigo}: disponível ${disponivel} (saldo ${saldo}, mínimo ${minimo})`;\n}).join('\\n');\nreturn [{\n  json: {\n    subject: `GasFlow — ${items.length} produto(s) com estoque baixo`,\n    text: `Produtos com estoque baixo (LOW_STOCK):\\n${linhas}\\n\\nHorário: ${new Date().toISOString()}`\n  }\n}];"
+      },
+      "id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      "name": "Montar alerta",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "CHANGE_ME_FROM_EMAIL",
+        "toEmail": "CHANGE_ME_OPERATOR_EMAIL",
+        "subject": "={{ $json.subject }}",
+        "text": "={{ $json.text }}",
+        "options": {}
+      },
+      "id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+      "name": "Notificar operador (SMTP)",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        720,
+        0
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "GASFLOW_OPERATOR_SMTP",
+          "name": "GasFlow Operator SMTP"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Diariamente às 07:00": {
+      "main": [
+        [
+          {
+            "node": "GET /inventory LOW_STOCK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET /inventory LOW_STOCK": {
+      "main": [
+        [
+          {
+            "node": "Montar alerta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Montar alerta": {
+      "main": [
+        [
+          {
+            "node": "Notificar operador (SMTP)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
