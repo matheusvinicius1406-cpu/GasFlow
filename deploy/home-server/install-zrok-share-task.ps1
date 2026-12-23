@@ -3,9 +3,9 @@
 Registra/atualiza a tarefa persistente do supervisor oficial do zrok.
 
 Caracteristicas:
-- Executa start-zrok-share.ps1 em primeiro plano (supervisor persistente);
+- Executa start-zrok-share.ps1 em primeiro plano (supervisor persistente, sem repeticao);
 - Login S4U: roda no boot e sobrevive a logoff da sessao interativa;
-- Disparo no boot (AtStartup), no logon e watchdog a cada 5 minutos;
+- Disparos no boot (AtStartup) e no logon;
 - MultipleInstances = IgnoreNew (nunca duas instancias do supervisor);
 - ExecutionTimeLimit ilimitado (PT0S);
 - Reinicio automatico da tarefa em falha (3 tentativas, 1 min);
@@ -17,7 +17,6 @@ param(
     [string]$ScriptPath = '',
     [string]$WorkingDirectory = '',
     [string]$UserId = '',
-    [int]$WatchdogIntervalMinutes = 5,
     [switch]$Disable
 )
 
@@ -32,7 +31,6 @@ if (-not $WorkingDirectory) {
 if (-not $UserId) {
     $UserId = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 }
-if ($WatchdogIntervalMinutes -lt 1) { $WatchdogIntervalMinutes = 5 }
 
 if (-not (Test-Path -LiteralPath $ScriptPath -PathType Leaf)) {
     throw "Script do supervisor ausente em $ScriptPath"
@@ -45,8 +43,7 @@ $action = New-ScheduledTaskAction `
 
 $triggers = @(
     (New-ScheduledTaskTrigger -AtStartup),
-    (New-ScheduledTaskTrigger -AtLogOn -User $UserId),
-    (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes $WatchdogIntervalMinutes))
+    (New-ScheduledTaskTrigger -AtLogOn -User $UserId)
 )
 $principal = New-ScheduledTaskPrincipal -UserId $UserId -LogonType S4U -RunLevel Highest
 $settings = New-ScheduledTaskSettingsSet `
@@ -58,7 +55,7 @@ $settings = New-ScheduledTaskSettingsSet `
     -RestartCount 3 `
     -RestartInterval (New-TimeSpan -Minutes 1)
 
-$description = 'Supervisor persistente do share publico zrok (public:gasflow-server -> http://127.0.0.1:80). S4U, boot + logon + watchdog 5 min, lock atomico, instancia unica e recuperacao controlada.'
+$description = 'Supervisor persistente do share publico zrok (public:gasflow-server -> http://127.0.0.1:80). S4U, boot + logon, lock atomico, instancia unica e recuperacao controlada.'
 
 Register-ScheduledTask `
     -TaskName $TaskName `

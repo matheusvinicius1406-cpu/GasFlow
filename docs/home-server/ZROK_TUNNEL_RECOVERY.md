@@ -12,11 +12,13 @@ o acesso local (`http://127.0.0.1/`) e os containers `gasflow-caddy`,
 1. **Túnel sem worker local.** O edge do Zrok mantinha a reserva
    `public:gasflow-server`, mas não havia processo `zrok.exe share` conectado ao
    Caddy local (`http://127.0.0.1:80`). O edge devolvia 502.
-2. **Tarefa agendada parada sem watchdog.** A tarefa `GasFlow Official Zrok
-   Share` rodava como usuário interativo (`LogonType Interactive`) e só tinha
-   gatilho `AtLogOn`. Ela foi encerrada com código `0xC000013A`
+2. **Tarefa agendada presa ao logon interativo.** A tarefa `GasFlow Official
+   Zrok Share` rodava como usuário interativo (`LogonType Interactive`) e só
+   tinha gatilho `AtLogOn`. Ela foi encerrada com código `0xC000013A`
    (`STATUS_CONTROL_C_EXIT`) em 23/12/2026 07:19 e ficou em `Ready` sem
-   religar. O lock `C:\ProgramData\GasFlow\zrok-share.lock` ficou obsoleto com
+   religar; como o supervisor só sobe em sessão interativa e não há gatilho de
+   boot, um logoff ou encerramento de sessão derruba o túnel até o próximo
+   logon. O lock `C:\ProgramData\GasFlow\zrok-share.lock` ficou obsoleto com
    PID morto.
 3. **Sem detecção de conexão perdida.** O supervisor só percebia o fim quando o
    processo filho `zrok.exe` terminava. Em 22/12/2026 o log mostrou timeouts
@@ -49,9 +51,11 @@ Caddy, frontend e backend não foram a causa. Nenhuma alteração foi feita nele
     obsoleto, instância única, limpeza de duplicatas, rotação de log.
 - `deploy/home-server/install-zrok-share-task.ps1`:
   - principal `S4U` (roda sem sessão interativa e sobrevive a logoff);
-  - gatilhos: boot (`AtStartup`), logon e watchdog a cada 5 minutos;
+  - gatilhos: boot (`AtStartup`) e logon;
   - `MultipleInstances = IgnoreNew`, `ExecutionTimeLimit = PT0S`, reinício em
-    falha.
+    falha;
+  - sem gatilho de repetição: o supervisor é persistente em primeiro plano e o
+    lock impede instâncias duplicadas (invariante coberta por teste).
 - A reserva `public:gasflow-server` e a URL
   `https://gasflow-server.shares.zrok.io` foram preservadas; o túnel continua
   apontando para `http://127.0.0.1:80`. Nenhum volume, banco ou migration foi
@@ -90,8 +94,9 @@ Se a tarefa já estiver rodando, não inicie um segundo supervisor: o lock e
 
 ## Proteções contra recorrência
 
-- Boot + logon + watchdog de 5 min com instância única.
+- Boot + logon com instância única (sem gatilho de repetição).
 - S4U: a queda/logoff do usuário interativo não encerra o túnel.
+- Após falha do processo filho, o supervisor religa sozinho com backoff.
 - Sonda de saúde recicla worker conectado mas sem service updates.
 - Backoff progressivo (5 s até 60 s) e reset após execução saudável.
 - Logs rotativos por tamanho (`5 MB`, 5 arquivos), sem tokens ou segredos.
