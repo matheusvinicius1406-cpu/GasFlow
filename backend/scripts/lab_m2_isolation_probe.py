@@ -66,7 +66,7 @@ def login(username: str, password: str, platform: str = "desktop"):
     return status, body
 
 
-def main() -> int:
+def main() -> int:  # noqa: C901 — script de sonda com passos sequenciais
     if not ADMIN_PW:
         print("FAIL ADMIN_PASSWORD ausente no ambiente")
         return 2
@@ -225,7 +225,6 @@ def main() -> int:
 
     st, b = call("GET", "/products/", ta_tok)
     prod_items = b if isinstance(b, list) else (b.get("items") or [])
-    prod_codes = [i.get("codigo") for i in prod_items] if isinstance(prod_items, list) else []
     prod_names = [i.get("nome") for i in prod_items] if isinstance(prod_items, list) else []
     check(
         "catálogo A não contém produto de B",
