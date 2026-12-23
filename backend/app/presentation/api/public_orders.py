@@ -66,6 +66,8 @@ class PublicOrderCustomer(BaseModel):
     bairro: str = Field(..., min_length=1, max_length=100)
     complemento: Optional[str] = Field(default=None, max_length=120)
     referencia: Optional[str] = Field(default=None, max_length=120)
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
 
 
 class PublicOrderItem(BaseModel):
@@ -89,6 +91,8 @@ class PublicOrderCreate(BaseModel):
     customer: PublicOrderCustomer
     items: List[PublicOrderItem] = Field(..., min_length=1, max_length=50)
     payment_method: Optional[str] = Field(default=None, max_length=40, alias="paymentMethod")
+    payment_timing: Optional[str] = Field(default=None, max_length=20, alias="paymentTiming")
+    installments: Optional[int] = Field(default=None, alias="installments")
     notes: Optional[str] = Field(default=None, max_length=1000)
     lgpd_consent: bool = Field(..., alias="lgpdConsent")
     website: str = Field(default="", max_length=64)  # honeypot — deve ficar vazio
@@ -118,6 +122,11 @@ class PublicOrderCreatedResponse(BaseModel):
     discount: float
     total: float
     payment_method: Optional[str] = None
+    payment_timing: Optional[str] = None
+    installments: int = 1
+    installments_amount: Optional[float] = None
+    route_distance_km: Optional[float] = None
+    warnings: List[str] = []
     created_at: Optional[str] = None
     tracking_token: str
     tracking_expires_in: int

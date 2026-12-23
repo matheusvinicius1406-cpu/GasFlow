@@ -93,7 +93,7 @@ def test_operator_permissions_from_db(loader, db) -> None:
     perms = loader.load_for_user("user-1", role_id)
 
     assert "order.create" in perms
-    assert "inventory.read" in perms
+    assert "inventory.read" not in perms  # estoque só por override individual
     assert "user.create" not in perms  # OPERATOR não gerencia usuários
 
 
@@ -113,7 +113,7 @@ def test_override_granted_false_removes(loader, db) -> None:
     perms = loader.load_for_user("u1", role_id)
 
     assert "order.create" not in perms
-    assert "inventory.read" in perms  # demais preservadas
+    assert "product.read" in perms  # demais preservadas
 
 
 def test_override_granted_true_adds(loader, db) -> None:
@@ -147,14 +147,15 @@ def test_wildcard_admin_star(loader, db) -> None:
 
 
 def test_wildcard_module_star(loader, db) -> None:
-    """MANAGER (inventory.*) resolve para todo o módulo inventory."""
+    """MANAGER (finance.*) resolve para todo o módulo finance; estoque não é herdado."""
     role_id = _role_id(db, "MANAGER")
 
     perms = loader.load_for_user("mgr-1", role_id)
 
-    assert "inventory.read" in perms
-    assert "inventory.adjust" in perms
-    assert "inventory.snapshot" in perms
+    assert "finance.read" in perms
+    assert "finance.write" in perms
+    assert "inventory.read" not in perms  # estoque exige override individual
+    assert "inventory.adjust" not in perms
     assert "user.create" not in perms  # fora do módulo
 
 

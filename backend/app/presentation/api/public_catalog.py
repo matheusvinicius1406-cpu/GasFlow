@@ -23,7 +23,8 @@ limit dedicado por IP em cima do limite global de leitura.
 
 from __future__ import annotations
 
-from typing import List, Optional
+import hashlib
+from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
@@ -91,6 +92,7 @@ class PublicCommerceConfigResponse(BaseModel):
     minimum_order: Optional[float] = None
     opening_hours: PublicOpeningHours
     working_days: List[int]
+    weekly_schedule: Dict[str, Optional[PublicOpeningHours]] = {}
     delivery_neighborhoods: List[str]
     payment_methods: List[PublicPaymentMethodOption]
     cancellation_policy: str
@@ -119,6 +121,58 @@ def get_public_commercial_config(
     _enforce_catalog_rate_limit(request, "config")
     config = load_commercial_config(db, PUBLIC_TENANT_ID).to_public_dict()
     return PublicCommerceConfigResponse(**config)
+
+
+class PublicCatalogVersionResponse(BaseModel):
+    """Versão opaca do catálogo para polling/reconexão do site.
+
+    Muda a cada commit que altera produtos ativos, disponibilidade ou preços.
+    O cliente compara o valor e recarrega a vitrine; idempotente e seguro
+    (nenhum dado interno, sem contagem de estoque).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: str
+
+
+def _catalog_version(db: Session) -> str:
+    product_repo = SQLAlchemyProductRepository(db, PUBLIC_TENANT_ID)
+    inventory_repo = SQLAlchemyInventoryRepository(db, PUBLIC_TENANT_ID)
+    blocked_terms = load_blocked_product_terms(db, PUBLIC_TENANT_ID)
+    parts: List[str] = []
+    for product in sorted(product_repo.listar_todos(), key=lambda p: p.codigo):
+        if product_matches_blocked_terms(product, blocked_terms):
+            continue
+        inventory = inventory_repo.get_by_product(product.codigo)
+        available = int(inventory.available_quantity) if inventory is not None else 0
+        updated = getattr(inventory, "updated_at", None) or getattr(product, "updated_at", None)
+        parts.append(
+            "|".join(
+                [
+                    str(product.codigo),
+                    str(product.nome),
+                    str(product.preco),
+                    str(bool(product.cartao_habilitado)),
+                    str(getattr(product, "preco_cartao_1x", None)),
+                    str(getattr(product, "preco_cartao_2x", None)),
+                    "1" if available > 0 else "0",
+                    updated.isoformat() if updated is not None and hasattr(updated, "isoformat") else str(updated),
+                ]
+            )
+        )
+    raw = "\n".join(parts) + "\n" + str(round(float(load_commercial_config(db, PUBLIC_TENANT_ID).delivery_fee or 0), 2))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+
+
+@router.get("/version", response_model=PublicCatalogVersionResponse)
+def get_public_catalog_version(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> PublicCatalogVersionResponse:
+    """Versão do catálogo público para atualização automática por polling."""
+    _enforce_catalog_rate_limit(request, "version")
+    return PublicCatalogVersionResponse(version=_catalog_version(db))
 
 
 @router.get("/products", response_model=List[PublicProductResponse])

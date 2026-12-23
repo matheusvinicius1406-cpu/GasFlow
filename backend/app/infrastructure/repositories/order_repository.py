@@ -34,6 +34,9 @@ class SQLAlchemyOrderRepository(TenantMixin, OrderRepository):
             total=model.total or Decimal("0.00"),
             payment_method=model.payment_method,
             payment_status=PaymentStatus(model.payment_status or "PENDING"),
+            payment_timing=getattr(model, "payment_timing", None),
+            installments=int(getattr(model, "installments", 1) or 1),
+            route_distance_km=getattr(model, "route_distance_km", None),
             delivery_driver_codigo=model.delivery_driver_codigo,
             source=OrderSource(model.source or "MANUAL"),
             notes=model.notes,
@@ -55,6 +58,9 @@ class SQLAlchemyOrderRepository(TenantMixin, OrderRepository):
                 model.total = entity.total
                 model.payment_method = entity.payment_method
                 model.payment_status = entity.payment_status.value
+                model.payment_timing = entity.payment_timing
+                model.installments = entity.installments
+                model.route_distance_km = entity.route_distance_km
                 model.delivery_driver_codigo = entity.delivery_driver_codigo
                 model.source = entity.source.value
                 model.notes = entity.notes
@@ -72,6 +78,9 @@ class SQLAlchemyOrderRepository(TenantMixin, OrderRepository):
             total=entity.total,
             payment_method=entity.payment_method,
             payment_status=entity.payment_status.value,
+            payment_timing=entity.payment_timing,
+            installments=entity.installments,
+            route_distance_km=entity.route_distance_km,
             delivery_driver_codigo=entity.delivery_driver_codigo,
             source=entity.source.value,
             notes=entity.notes,

@@ -37,7 +37,7 @@ from app.presentation.schemas.order import (
     AssignDriverRequest,
 )
 from app.domain.money import money_to_json_number
-from app.presentation.dependencies import get_tenant_context
+from app.presentation.dependencies import get_tenant_context, require_permission
 from app.domain.security.models import TenantContext
 from app.domain.events.event_bus import (
     EventType,
@@ -90,7 +90,7 @@ def _get_repositories(db: Session = Depends(get_db), ctx: TenantContext = Depend
 def create_order(
     order: OrderCreate,
     repos: dict = Depends(_get_repositories),
-    ctx: TenantContext = Depends(get_tenant_context),
+    ctx: TenantContext = Depends(require_permission("order.create")),
 ):
     try:
         use_case = CreateOrderUseCase(
@@ -130,7 +130,7 @@ def create_order(
 def list_orders(
     status: Optional[str] = Query(default=None),
     repos: dict = Depends(_get_repositories),
-    _ctx: TenantContext = Depends(get_tenant_context),
+    _ctx: TenantContext = Depends(require_permission("order.read")),
 ):
     use_case = ListOrdersUseCase(repos["order"])
     return use_case.execute(status=status)
@@ -140,7 +140,7 @@ def list_orders(
 def get_order(
     codigo: str,
     repos: dict = Depends(_get_repositories),
-    _ctx: TenantContext = Depends(get_tenant_context),
+    _ctx: TenantContext = Depends(require_permission("order.read")),
 ):
     use_case = GetOrderUseCase(
         order_repo=repos["order"],
@@ -157,7 +157,7 @@ def update_order_status(
     codigo: str,
     data: OrderStatusUpdate,
     repos: dict = Depends(_get_repositories),
-    ctx: TenantContext = Depends(get_tenant_context),
+    ctx: TenantContext = Depends(require_permission("order.update")),
 ):
     try:
         use_case = UpdateOrderStatusUseCase(
@@ -169,7 +169,7 @@ def update_order_status(
             receivable_repo=SQLAlchemyReceivableRepository(repos["db"], ctx.tenant_id),
             ledger_repo=SQLAlchemyFinancialLedgerRepository(repos["db"], ctx.tenant_id),
         )
-        order = use_case.execute(codigo, data.status)
+        order = use_case.execute(codigo, data.status, actor_id=ctx.user_id)
         if not order:
             raise HTTPException(status_code=404, detail="Pedido não encontrado")
         publish_order_event(
@@ -207,7 +207,7 @@ def assign_driver(
     codigo: str,
     data: AssignDriverRequest,
     repos: dict = Depends(_get_repositories),
-    ctx: TenantContext = Depends(get_tenant_context),
+    ctx: TenantContext = Depends(require_permission("order.update")),
 ):
     try:
         use_case = AssignDriverUseCase(

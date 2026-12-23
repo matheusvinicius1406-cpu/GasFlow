@@ -54,6 +54,11 @@ class InventoryResponse(BaseModel):
     quantity: int
     minimum_quantity: int
     maximum_quantity: Optional[int] = None
+    reserved_quantity: int = 0
+    in_transit_quantity: int = 0
+    pending_inspection_quantity: int = 0
+    quantity_full: int = 0
+    quantity_empty: int = 0
     stock_status: str  # IN_STOCK, LOW_STOCK, OUT_OF_STOCK
     available_quantity: int
     updated_at: Optional[datetime] = None

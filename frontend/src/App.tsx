@@ -140,6 +140,7 @@ const ProductDetailPage = lazyPage(() => import('@/features/products/ProductDeta
 const ProductFormPage = lazyPage(() => import('@/features/products/ProductFormPage'), 'ProductFormPage')
 const InventoryPage = lazyPage(() => import('@/features/inventory/InventoryPage'), 'InventoryPage')
 const InventoryDetailPage = lazyPage(() => import('@/features/inventory/InventoryDetailPage'), 'InventoryDetailPage')
+const StockControlPage = lazyPage(() => import('@/features/inventory/StockControlPage'), 'StockControlPage')
 const CentralFinanceiraPage = lazyPage(() => import('@/features/finance/CentralFinanceiraPage'), 'CentralFinanceiraPage')
 const SettingsPage = lazyPage(() => import('@/features/settings/SettingsPage'), 'SettingsPage')
 const AISettingsPage = lazyPage(() => import('@/features/settings/AISettings'), 'AISettingsPage')
@@ -263,6 +264,7 @@ export function App() {
         <Route path="drivers/:codigo/edit" element={route(DriverFormPage)} />
         <Route path="inventory" element={route(InventoryPage)} />
         <Route path="inventory/:productCodigo" element={route(InventoryDetailPage)} />
+        <Route path="inventory-control" element={route(StockControlPage)} />
         {/* Central Financeira — rota final /app/finance (P11), com guard finance.read. */}
         <Route
           path="finance"

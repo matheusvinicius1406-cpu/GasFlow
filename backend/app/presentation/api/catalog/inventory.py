@@ -6,7 +6,7 @@ FASE 7: Inventory Core — stock management, movements, adjustments.
 
 from typing import Optional
 from fastapi import APIRouter, HTTPException, Depends, Query
-from app.presentation.dependencies import get_tenant_context
+from app.presentation.dependencies import get_tenant_context, require_admin, require_permission
 from app.domain.security.models import TenantContext
 from sqlalchemy.orm import Session
 
@@ -40,6 +40,23 @@ from app.presentation.schemas.inventory import (
 router = APIRouter(prefix="/inventory", tags=["Inventory"])
 
 
+def _inventory_response(inv) -> InventoryResponse:
+    return InventoryResponse(
+        product_codigo=inv.product_codigo,
+        quantity=inv.quantity,
+        minimum_quantity=inv.minimum_quantity,
+        maximum_quantity=inv.maximum_quantity,
+        reserved_quantity=inv.reserved_quantity,
+        in_transit_quantity=inv.in_transit_quantity,
+        pending_inspection_quantity=inv.pending_inspection_quantity,
+        quantity_full=inv.quantity_full,
+        quantity_empty=inv.quantity_empty,
+        stock_status=inv.stock_status.value,
+        available_quantity=inv.available_quantity,
+        updated_at=inv.updated_at,
+    )
+
+
 def _get_inventory_repo(
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
@@ -67,7 +84,7 @@ def list_inventory(
     ),
     product_type: Optional[str] = Query(default=None, description="Filtrar por tipo de produto"),
     db: Session = Depends(get_db),
-    _ctx: TenantContext = Depends(get_tenant_context),
+    _ctx: TenantContext = Depends(require_permission("inventory.read")),
 ):
     """Lista todos os itens de inventário com filtros."""
     inv_repo = SQLAlchemyInventoryRepository(db, _ctx.tenant_id)
@@ -83,15 +100,7 @@ def list_inventory(
         if product and product_type and product.tipo != product_type:
             continue
         items.append(
-            InventoryResponse(
-                product_codigo=inv.product_codigo,
-                quantity=inv.quantity,
-                minimum_quantity=inv.minimum_quantity,
-                maximum_quantity=inv.maximum_quantity,
-                stock_status=inv.stock_status.value,
-                available_quantity=inv.available_quantity,
-                updated_at=inv.updated_at,
-            )
+            _inventory_response(inv)
         )
 
     return InventoryListResponse(items=items, total=len(items))
@@ -104,22 +113,14 @@ def list_inventory(
 def get_inventory(
     product_codigo: str,
     repository: SQLAlchemyInventoryRepository = Depends(_get_inventory_repo),
-    _ctx: TenantContext = Depends(get_tenant_context),
+    _ctx: TenantContext = Depends(require_permission("inventory.read")),
 ):
     """Busca inventário de um produto específico."""
     use_case = GetInventoryByProductUseCase(repository)
     inventory = use_case.execute(product_codigo)
     if not inventory:
         raise HTTPException(status_code=404, detail="Inventário não encontrado")
-    return InventoryResponse(
-        product_codigo=inventory.product_codigo,
-        quantity=inventory.quantity,
-        minimum_quantity=inventory.minimum_quantity,
-        maximum_quantity=inventory.maximum_quantity,
-        stock_status=inventory.stock_status.value,
-        available_quantity=inventory.available_quantity,
-        updated_at=inventory.updated_at,
-    )
+    return _inventory_response(inventory)
 
 
 # ── Get Movements by Product ──────────────────────────────
@@ -131,7 +132,7 @@ def get_movements(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     repository: SQLAlchemyInventoryRepository = Depends(_get_inventory_repo),
-    _ctx: TenantContext = Depends(get_tenant_context),
+    _ctx: TenantContext = Depends(require_permission("inventory.read")),
 ):
     """Lista movimentações de estoque de um produto."""
     use_case = GetMovementsUseCase(repository)
@@ -153,27 +154,20 @@ def add_stock(
     product_codigo: str,
     data: StockEntryRequest,
     repository: SQLAlchemyInventoryRepository = Depends(_get_inventory_repo),
-    _ctx: TenantContext = Depends(get_tenant_context),
+    _ctx: TenantContext = Depends(require_admin),
 ):
-    """Registra entrada de estoque."""
+    """Registra entrada de estoque (abastecimento — exclusivo do admin)."""
     use_case = AddStockUseCase(repository)
     try:
         result = use_case.execute(
             product_codigo=product_codigo,
             quantity=data.quantity,
             reason=data.reason,
+            actor_id=_ctx.user_id,
         )
         inv = result["inventory"]
         return StockOperationResponse(
-            inventory=InventoryResponse(
-                product_codigo=inv.product_codigo,
-                quantity=inv.quantity,
-                minimum_quantity=inv.minimum_quantity,
-                maximum_quantity=inv.maximum_quantity,
-                stock_status=inv.stock_status.value,
-                available_quantity=inv.available_quantity,
-                updated_at=inv.updated_at,
-            ),
+            inventory=_inventory_response(inv),
             movement=StockMovementResponse.model_validate(result["movement"]) if result["movement"] else None,
         )
     except ValueError as e:
@@ -188,7 +182,7 @@ def adjust_stock(
     product_codigo: str,
     data: StockAdjustRequest,
     repository: SQLAlchemyInventoryRepository = Depends(_get_inventory_repo),
-    _ctx: TenantContext = Depends(get_tenant_context),
+    _ctx: TenantContext = Depends(require_permission("inventory.adjust")),
 ):
     """Ajusta estoque (contagem física)."""
     use_case = AdjustStockUseCase(repository)
@@ -197,18 +191,11 @@ def adjust_stock(
             product_codigo=product_codigo,
             new_quantity=data.new_quantity,
             reason=data.reason,
+            actor_id=_ctx.user_id,
         )
         inv = result["inventory"]
         return StockOperationResponse(
-            inventory=InventoryResponse(
-                product_codigo=inv.product_codigo,
-                quantity=inv.quantity,
-                minimum_quantity=inv.minimum_quantity,
-                maximum_quantity=inv.maximum_quantity,
-                stock_status=inv.stock_status.value,
-                available_quantity=inv.available_quantity,
-                updated_at=inv.updated_at,
-            ),
+            inventory=_inventory_response(inv),
             movement=StockMovementResponse.model_validate(result["movement"]) if result["movement"] else None,
         )
     except ValueError as e:
@@ -223,7 +210,7 @@ def record_loss(
     product_codigo: str,
     data: StockLossRequest,
     repository: SQLAlchemyInventoryRepository = Depends(_get_inventory_repo),
-    _ctx: TenantContext = Depends(get_tenant_context),
+    _ctx: TenantContext = Depends(require_permission("inventory.adjust")),
 ):
     """Registra perda de estoque."""
     use_case = LossStockUseCase(repository)
@@ -232,18 +219,11 @@ def record_loss(
             product_codigo=product_codigo,
             quantity=data.quantity,
             reason=data.reason,
+            actor_id=_ctx.user_id,
         )
         inv = result["inventory"]
         return StockOperationResponse(
-            inventory=InventoryResponse(
-                product_codigo=inv.product_codigo,
-                quantity=inv.quantity,
-                minimum_quantity=inv.minimum_quantity,
-                maximum_quantity=inv.maximum_quantity,
-                stock_status=inv.stock_status.value,
-                available_quantity=inv.available_quantity,
-                updated_at=inv.updated_at,
-            ),
+            inventory=_inventory_response(inv),
             movement=StockMovementResponse.model_validate(result["movement"]) if result["movement"] else None,
         )
     except ValueError as e:
@@ -256,7 +236,7 @@ def record_loss(
 @router.get("/reconciliation/check", response_model=list[ReconciliationResponse])
 def reconciliation_check(
     db: Session = Depends(get_db),
-    _ctx: TenantContext = Depends(get_tenant_context),
+    _ctx: TenantContext = Depends(require_permission("inventory.read")),
 ):
     """Verifica consistência entre inventory e ledger."""
     repo = SQLAlchemyInventoryRepository(db, _ctx.tenant_id)
@@ -272,7 +252,7 @@ def set_minimum(
     product_codigo: str,
     data: SetMinimumRequest,
     repository: SQLAlchemyInventoryRepository = Depends(_get_inventory_repo),
-    _ctx: TenantContext = Depends(get_tenant_context),
+    _ctx: TenantContext = Depends(require_permission("inventory.adjust")),
 ):
     """Define estoque mínimo de um produto."""
     use_case = SetMinimumUseCase(repository)
@@ -280,14 +260,6 @@ def set_minimum(
         inventory = use_case.execute(product_codigo, data.minimum_quantity)
         if not inventory:
             raise HTTPException(status_code=404, detail="Inventário não encontrado")
-        return InventoryResponse(
-            product_codigo=inventory.product_codigo,
-            quantity=inventory.quantity,
-            minimum_quantity=inventory.minimum_quantity,
-            maximum_quantity=inventory.maximum_quantity,
-            stock_status=inventory.stock_status.value,
-            available_quantity=inventory.available_quantity,
-            updated_at=inventory.updated_at,
-        )
+        return _inventory_response(inventory)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e

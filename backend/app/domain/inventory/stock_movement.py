@@ -31,6 +31,17 @@ class MovementType(str, Enum):
     # Reserva de estoque do pedido: compromete sem baixar fisicamente.
     RESERVE = "RESERVE"
     RELEASE = "RELEASE"
+    # FASE 4: saída física do depósito no despacho (entra em trânsito).
+    DISPATCH = "DISPATCH"
+    # FASE 4: retorno ao depósito quando a entrega falha antes da conclusão.
+    TRANSIT_RETURN = "TRANSIT_RETURN"
+    # FASE 5: ajuste de conferência de abertura/fechamento.
+    CONFERENCE = "CONFERENCE"
+    # FASE 6: devolução entra pendente de inspeção (não vendável).
+    RETURN_PENDING = "RETURN_PENDING"
+    # FASE 6: inspeção aprova (volta ao vendável) ou rejeita (não volta).
+    RETURN_APPROVED = "RETURN_APPROVED"
+    RETURN_REJECTED = "RETURN_REJECTED"
 
 
 @dataclass

@@ -149,6 +149,11 @@ export interface InventoryItem {
   maximum_quantity?: number
   stock_status: StockStatus
   available_quantity: number
+  reserved_quantity?: number
+  in_transit_quantity?: number
+  pending_inspection_quantity?: number
+  quantity_full?: number
+  quantity_empty?: number
   updated_at?: string
 }
 

@@ -238,10 +238,9 @@ class CreateOrderUseCase:
         # 6. Financial calculation
         delivery_fee, discount, total = self._build_totals(data, subtotal)
 
-        # 6b. Reserva de estoque do pedido (bloqueia venda dupla). Falha aqui
-        # não cria pedido nem movimento; a conversão em baixa física acontece
-        # na entrega DELIVERED e a liberação no cancelamento.
-        self._reserve_stock(codigo, order_items)
+        # 6b. A reserva de estoque acontece na CONFIRMAÇÃO do pedido
+        # (UpdateOrderStatusUseCase), não na criação: pedido PENDING ainda não
+        # compromete o saldo disponível para outras vendas.
 
         # 7. Create order
         order = Order(
@@ -255,21 +254,20 @@ class CreateOrderUseCase:
             total=total,
             payment_method=data.get("payment_method"),
             payment_status=PaymentStatus.PENDING,
+            payment_timing=data.get("payment_timing"),
+            installments=int(data.get("installments") or 1),
+            route_distance_km=data.get("route_distance_km"),
             source=OrderSource(data.get("source", "MANUAL")),
             notes=data.get("notes"),
             created_at=datetime.utcnow(),
             updated_at=datetime.utcnow(),
         )
 
-        try:
-            order = self.order_repo.criar(order)
+        order = self.order_repo.criar(order)
 
-            # Save items
-            for item in order_items:
-                self.order_item_repo.criar(item)
-        except Exception:
-            self._release_stock(codigo)
-            raise
+        # Save items
+        for item in order_items:
+            self.order_item_repo.criar(item)
 
         return order
 
@@ -344,7 +342,9 @@ class UpdateOrderStatusUseCase:
         self.receivable_repo = receivable_repo
         self.ledger_repo = ledger_repo
 
-    def execute(self, codigo: str, status: str) -> Optional[Order]:
+    def execute(  # noqa: C901
+        self, codigo: str, status: str, actor_id: Optional[str] = None
+    ) -> Optional[Order]:
         order = self.repository.buscar_por_codigo(codigo)
         if not order:
             return None
@@ -379,12 +379,53 @@ class UpdateOrderStatusUseCase:
         # CONFIRMED é apenas confirmação comercial; CANCELLED não devolve
         # nada porque nada foi debitado (o débito é na entrega DELIVERED).
 
-        updated = self.repository.atualizar_status(codigo, order_status)
-        if updated and order_status == OrderStatus.CONFIRMED:
+        if order_status == OrderStatus.CANCELLED:
+            # Cancelamento só é permitido antes do despacho; após a saída
+            # física do depósito o fluxo é entrega/retorno/inspeção.
+            has_dispatched = getattr(self.inventory_repo, "has_dispatched_stock", None)
+            if callable(has_dispatched) and has_dispatched(codigo):
+                raise ValueError(
+                    f"Pedido {codigo} já foi despachado; cancele/reprograme pela entrega"
+                )
+
+        reserved = False
+        if order_status == OrderStatus.CONFIRMED:
+            reserved = self._reservar(order, actor_id)
+
+        try:
+            updated = self.repository.atualizar_status(codigo, order_status)
+        except Exception:
+            if reserved:
+                self._liberar_reservas(order)
+            raise
+        if updated is None:
+            if reserved:
+                self._liberar_reservas(order)
+            return updated
+
+        if order_status == OrderStatus.CONFIRMED:
             self._criar_recebivel(updated)
-        if updated and order_status == OrderStatus.CANCELLED:
+        if order_status == OrderStatus.CANCELLED:
             self._liberar_reservas(updated)
         return updated
+
+    def _reservar(self, order: Order, actor_id: Optional[str] = None) -> bool:
+        """Reserva estoque na CONFIRMAÇÃO (não na criação). Falha → não confirma."""
+        if self.inventory_repo is None or self.order_item_repo is None:
+            return False
+        reserve = getattr(self.inventory_repo, "reserve_order_stock", None)
+        if reserve is None:
+            return False
+        items = self.order_item_repo.listar_por_pedido(order.codigo) or []
+        if not items:
+            return False
+        quantities: dict = {}
+        for item in items:
+            quantities[item.product_codigo] = quantities.get(item.product_codigo, 0) + int(item.quantity)
+        if not quantities:
+            return False
+        reserve(order.codigo, quantities, created_by=actor_id)
+        return True
 
     def _liberar_reservas(self, order: Order) -> None:
         """Libera a reserva de estoque do pedido cancelado (idempotente)."""

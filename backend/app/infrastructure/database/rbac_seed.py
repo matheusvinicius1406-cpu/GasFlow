@@ -36,9 +36,11 @@ PERMISSIONS: list[tuple[str, str, str]] = [
     ("product.read", "product", "Visualizar produtos"),
     ("product.write", "product", "Editar produtos"),
     ("product.create", "product", "Criar produtos"),
-    ("inventory.read", "inventory", "Visualizar estoque"),
-    ("inventory.adjust", "inventory", "Ajustar estoque"),
+    ("inventory.read", "inventory", "Visualizar estoque e movimentações"),
+    ("inventory.adjust", "inventory", "Confirmar ajuste de estoque"),
     ("inventory.snapshot", "inventory", "Gerar snapshot diário de estoque"),
+    ("inventory.conference", "inventory", "Realizar conferência de abertura/fechamento"),
+    ("inventory.return_inspect", "inventory", "Inspecionar e aprovar devoluções"),
     ("finance.read", "finance", "Visualizar financeiro"),
     ("finance.receive", "finance", "Registrar recebimentos"),
     ("finance.refund", "finance", "Estornar pagamentos"),
@@ -118,7 +120,6 @@ ROLE_MATRIX: dict[str, list[str]] = {
         "customer.*",
         "order.*",
         "product.*",
-        "inventory.*",
         "finance.*",
         "whatsapp.*",
         "conversation.*",
@@ -148,7 +149,6 @@ ROLE_MATRIX: dict[str, list[str]] = {
         "order.create",
         "order.update",
         "product.read",
-        "inventory.read",
         "finance.read",
         "finance.write",
         "whatsapp.read",
@@ -178,7 +178,6 @@ ROLE_MATRIX: dict[str, list[str]] = {
         "customer.read",
         "order.read",
         "product.read",
-        "inventory.read",
         "finance.read",
         "delivery.read",
         "purchase.read",
@@ -243,6 +242,30 @@ def seed_rbac(conn: Connection) -> dict[str, int]:
                 text("UPDATE auth_roles SET permissions = :permissions WHERE id = :id"),
                 {"id": role_id, "permissions": json.dumps(perms)},
             )
+        # P0: heranças de estoque não podem sobreviver à matriz. Apenas o
+        # ADMIN (admin.*) acessa estoque por papel; funcionário só por override
+        # individual (`user_permissions_override`). Remove vínculos antigos de
+        # `inventory.*` dos papéis não-admin antes de reaplicar a matriz.
+        if role_name not in ("ADMIN", "SYSTEM"):
+            desired_inventory = [c for c in perms if c.startswith("inventory.")]
+            if desired_inventory:
+                placeholders = ", ".join(f":p{i}" for i in range(len(desired_inventory)))
+                conn.execute(
+                    text(
+                        "DELETE FROM role_permissions WHERE role_id = :role_id "
+                        "AND permission_id IN (SELECT id FROM permissions WHERE code LIKE 'inventory.%') "
+                        f"AND permission_id NOT IN (SELECT id FROM permissions WHERE code IN ({placeholders}))"
+                    ),
+                    {"role_id": role_id, **{f"p{i}": c for i, c in enumerate(desired_inventory)}},
+                )
+            else:
+                conn.execute(
+                    text(
+                        "DELETE FROM role_permissions WHERE role_id = :role_id "
+                        "AND permission_id IN (SELECT id FROM permissions WHERE code LIKE 'inventory.%')"
+                    ),
+                    {"role_id": role_id},
+                )
         for code in perms:
             pid = id_by_code.get(code)
             if pid is None:

@@ -322,7 +322,10 @@ class TestRBAC:
         ctx = auth_service.get_user_context(user_id, "default")
         assert ctx.has_permission("customer.*")
         assert ctx.has_permission("order.*")
-        assert ctx.has_permission("inventory.*")
+        # FASE 1/2: estoque não é herdado por papel não-admin; exige override
+        # individual (`user_permissions_override`).
+        assert not ctx.has_permission("inventory.*")
+        assert not ctx.has_permission("inventory.read")
         assert not ctx.has_permission("admin.*")
 
     def test_roles_list(self, auth_service):

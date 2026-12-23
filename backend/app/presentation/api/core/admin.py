@@ -788,6 +788,320 @@ async def update_role_permissions(
         db.close()
 
 
+# ── Individual permission overrides (RBAC por funcionário) ──
+
+
+class PermissionOverrideBody(BaseModel):
+    granted: bool = Field(..., description="True concede, False revoga a permissão herdada")
+    reason: Optional[str] = Field(None, max_length=300)
+
+
+def _require_override_admin(ctx: TenantContext) -> None:
+    """Gerenciar permissões individuais é exclusivo do admin da empresa."""
+    if not is_platform_admin(ctx):
+        raise HTTPException(
+            status_code=403,
+            detail="Permission management is restricted to administrators",
+        )
+
+
+def _permission_catalog(db) -> dict[str, int]:
+    from sqlalchemy import text
+
+    return {
+        row.code: row.id
+        for row in db.execute(text("SELECT id, code FROM permissions")).fetchall()
+    }
+
+
+def _user_role_permissions(db, user: AuthUserModel, tenant_id: str) -> set[str]:
+    from sqlalchemy import text
+
+    membership = (
+        db.query(AuthMembershipModel)
+        .filter(AuthMembershipModel.user_id == user.id, AuthMembershipModel.tenant_id == tenant_id)
+        .first()
+    )
+    role_id = membership.role_id if membership else user.role_id
+    if not role_id:
+        return set()
+    rows = db.execute(
+        text(
+            "SELECT p.code FROM role_permissions rp "
+            "JOIN permissions p ON p.id = rp.permission_id WHERE rp.role_id = :rid"
+        ),
+        {"rid": role_id},
+    ).fetchall()
+    perms = {row.code for row in rows}
+    if perms:
+        return perms
+    role = db.query(AuthRoleModel).filter(AuthRoleModel.id == role_id).first()
+    if role and role.permissions:
+        return set(role.permissions)
+    return set()
+
+
+def _user_overrides(db, user_id: str) -> list[dict]:
+    from sqlalchemy import text
+
+    rows = db.execute(
+        text(
+            "SELECT o.id, p.code, o.granted, o.created_by, o.created_at "
+            "FROM user_permissions_override o "
+            "JOIN permissions p ON p.id = o.permission_id "
+            "WHERE o.user_id = :uid ORDER BY p.code"
+        ),
+        {"uid": user_id},
+    ).fetchall()
+    return [
+        {
+            "id": row.id,
+            "permission": row.code,
+            "granted": bool(row.granted),
+            "created_by": row.created_by,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+        }
+        for row in rows
+    ]
+
+
+def _effective_permissions(role_perms: set[str], overrides: list[dict]) -> set[str]:
+    effective = set(role_perms)
+    for override in overrides:
+        if override["granted"]:
+            effective.add(override["permission"])
+        else:
+            effective.discard(override["permission"])
+    return effective
+
+
+@router.get("/users/{user_id}/permissions")
+async def get_user_permissions(
+    user_id: str,
+    ctx: TenantContext = Depends(require_permission("permission.assign")),
+):
+    """Permissões herdadas, overrides individuais e efetivas do usuário."""
+    _require_override_admin(ctx)
+    db = _session()
+    try:
+        _ensure_actor_in_tenant(db, ctx)
+        user = _get_tenant_user(db, ctx, user_id)
+        role_perms = _user_role_permissions(db, user, ctx.tenant_id)
+        overrides = _user_overrides(db, user_id)
+        effective = _effective_permissions(role_perms, overrides)
+        return {
+            "user_id": user.id,
+            "username": user.username,
+            "role_permissions": sorted(role_perms),
+            "overrides": overrides,
+            "effective_permissions": sorted(effective),
+        }
+    finally:
+        db.close()
+
+
+@router.put("/users/{user_id}/permissions/{permission_code}")
+async def set_user_permission_override(
+    user_id: str,
+    permission_code: str,
+    body: PermissionOverrideBody,
+    ctx: TenantContext = Depends(require_permission("permission.assign")),
+):
+    """Concede (granted=true) ou revoga (granted=false) permissão individual.
+
+    Efeito imediato: invalida o cache do PermissionPolicyLoader do usuário.
+    Auditado com ator, afetado, permissão, antes/depois e resultado.
+    """
+    from datetime import datetime as _dt
+
+    from sqlalchemy import text
+
+    _require_override_admin(ctx)
+    if user_id == ctx.user_id:
+        raise HTTPException(status_code=403, detail="Cannot modify own permissions")
+    if permission_code.endswith(".*"):
+        raise HTTPException(status_code=400, detail="Wildcard permissions cannot be overridden individually")
+
+    db = _session()
+    try:
+        _ensure_actor_in_tenant(db, ctx)
+        user = _get_tenant_user(db, ctx, user_id)
+        catalog = _permission_catalog(db)
+        permission_id = catalog.get(permission_code)
+        if permission_id is None:
+            raise HTTPException(status_code=400, detail=f"Unknown permission: {permission_code}")
+
+        role_perms = _user_role_permissions(db, user, ctx.tenant_id)
+        existing = db.execute(
+            text(
+                "SELECT id, granted FROM user_permissions_override "
+                "WHERE user_id = :uid AND permission_id = :pid"
+            ),
+            {"uid": user_id, "pid": permission_id},
+        ).fetchone()
+        before = {
+            "actor_id": ctx.user_id,
+            "target_user_id": user.id,
+            "target_username": user.username,
+            "permission": permission_code,
+            "inherited": permission_code in role_perms,
+            "override": None if existing is None else bool(existing.granted),
+            "effective": (permission_code in role_perms) if existing is None else (
+                True if existing.granted else False
+            ),
+        }
+        if existing is None:
+            db.execute(
+                text(
+                    "INSERT INTO user_permissions_override "
+                    "(user_id, permission_id, granted, created_by, created_at) "
+                    "VALUES (:uid, :pid, :granted, :by, :at)"
+                ),
+                {
+                    "uid": user_id,
+                    "pid": permission_id,
+                    "granted": 1 if body.granted else 0,
+                    "by": ctx.user_id,
+                    "at": _dt.utcnow(),
+                },
+            )
+        else:
+            db.execute(
+                text("UPDATE user_permissions_override SET granted = :granted WHERE id = :id"),
+                {"granted": 1 if body.granted else 0, "id": existing.id},
+            )
+        db.commit()
+
+        # Revogação/concessão com efeito imediato: não espera TTL de 60s.
+        get_policy_loader().invalidate_user(user_id)
+
+        after = {
+            "actor_id": ctx.user_id,
+            "target_user_id": user.id,
+            "target_username": user.username,
+            "permission": permission_code,
+            "inherited": permission_code in role_perms,
+            "override": bool(body.granted),
+            "effective": bool(body.granted) if body.granted else (permission_code in role_perms),
+            "result": "SUCCESS",
+            "reason": body.reason,
+        }
+        action = "PERMISSION_OVERRIDE_GRANTED" if body.granted else "PERMISSION_OVERRIDE_REVOKED"
+        _audit_mutation(ctx, action, "user_permission_override", user.id, before, after)
+        return {
+            "success": True,
+            "user_id": user.id,
+            "permission": permission_code,
+            "granted": bool(body.granted),
+        }
+    finally:
+        db.close()
+
+
+@router.delete("/users/{user_id}/permissions/{permission_code}")
+async def delete_user_permission_override(
+    user_id: str,
+    permission_code: str,
+    ctx: TenantContext = Depends(require_permission("permission.assign")),
+):
+    """Remove o override individual (volta a valer a permissão do papel)."""
+    from sqlalchemy import text
+
+    _require_override_admin(ctx)
+    if user_id == ctx.user_id:
+        raise HTTPException(status_code=403, detail="Cannot modify own permissions")
+    db = _session()
+    try:
+        _ensure_actor_in_tenant(db, ctx)
+        user = _get_tenant_user(db, ctx, user_id)
+        catalog = _permission_catalog(db)
+        permission_id = catalog.get(permission_code)
+        if permission_id is None:
+            raise HTTPException(status_code=400, detail=f"Unknown permission: {permission_code}")
+        existing = db.execute(
+            text(
+                "SELECT id, granted FROM user_permissions_override "
+                "WHERE user_id = :uid AND permission_id = :pid"
+            ),
+            {"uid": user_id, "pid": permission_id},
+        ).fetchone()
+        if existing is None:
+            raise HTTPException(status_code=404, detail="Override not found")
+        role_perms = _user_role_permissions(db, user, ctx.tenant_id)
+        before = {
+            "actor_id": ctx.user_id,
+            "target_user_id": user.id,
+            "target_username": user.username,
+            "permission": permission_code,
+            "inherited": permission_code in role_perms,
+            "override": bool(existing.granted),
+            "effective": True if existing.granted else (permission_code in role_perms),
+        }
+        db.execute(
+            text("DELETE FROM user_permissions_override WHERE id = :id"),
+            {"id": existing.id},
+        )
+        db.commit()
+        get_policy_loader().invalidate_user(user_id)
+        after = {
+            "actor_id": ctx.user_id,
+            "target_user_id": user.id,
+            "target_username": user.username,
+            "permission": permission_code,
+            "inherited": permission_code in role_perms,
+            "override": None,
+            "effective": permission_code in role_perms,
+            "result": "SUCCESS",
+        }
+        _audit_mutation(ctx, "PERMISSION_OVERRIDE_REMOVED", "user_permission_override", user.id, before, after)
+        return {"success": True, "user_id": user.id, "permission": permission_code}
+    finally:
+        db.close()
+
+
+@router.get("/users/{user_id}/permissions/history")
+async def get_user_permissions_history(
+    user_id: str,
+    ctx: TenantContext = Depends(require_permission("permission.assign")),
+    limit: int = Query(100, ge=1, le=500),
+):
+    """Histórico auditável de concessões/revogações do usuário."""
+    from app.infrastructure.repositories.auth_repository import SQLAlchemyAuditRepository
+
+    _require_override_admin(ctx)
+    db = _session()
+    try:
+        _ensure_actor_in_tenant(db, ctx)
+        _get_tenant_user(db, ctx, user_id)
+        rows = SQLAlchemyAuditRepository(db).list_filtered(
+            tenant_id=ctx.tenant_id,
+            resource="user_permission_override",
+            limit=limit,
+        )
+        return {
+            "user_id": user_id,
+            "records": [
+                {
+                    "id": r.id,
+                    "actor_id": r.actor_id,
+                    "action": r.action,
+                    "resource": r.resource,
+                    "resource_id": r.resource_id,
+                    "result": r.result,
+                    "timestamp": r.timestamp.isoformat(),
+                    "before_json": r.before_json,
+                    "after_json": r.after_json,
+                    "platform": r.platform,
+                }
+                for r in rows
+                if r.resource_id == user_id
+                and str(r.action).startswith("PERMISSION_OVERRIDE_")
+            ],
+        }
+    finally:
+        db.close()
+
+
 # ── Audit ───────────────────────────────────────────────
 
 

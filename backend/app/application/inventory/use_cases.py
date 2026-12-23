@@ -50,13 +50,20 @@ class AddStockUseCase:
     def __init__(self, repository: InventoryRepository):
         self.repository = repository
 
-    def execute(self, product_codigo: str, quantity: int, reason: str = "Entrada de estoque") -> dict:
+    def execute(
+        self,
+        product_codigo: str,
+        quantity: int,
+        reason: str = "Entrada de estoque",
+        actor_id: Optional[str] = None,
+    ) -> dict:
         if quantity <= 0:
             raise ValueError("Quantidade deve ser maior que 0")
         return self.repository.add_stock_atomic(
             product_codigo=product_codigo,
             quantity=quantity,
             reason=reason,
+            created_by=actor_id,
         )
 
 
@@ -73,6 +80,7 @@ class RemoveStockUseCase:
         reason: str = "Saída de estoque",
         reference_type: Optional[str] = None,
         reference_id: Optional[str] = None,
+        actor_id: Optional[str] = None,
     ) -> dict:
         if quantity <= 0:
             raise ValueError("Quantidade deve ser maior que 0")
@@ -82,6 +90,7 @@ class RemoveStockUseCase:
             reason=reason,
             reference_type=reference_type,
             reference_id=reference_id,
+            created_by=actor_id,
         )
 
 
@@ -91,13 +100,20 @@ class AdjustStockUseCase:
     def __init__(self, repository: InventoryRepository):
         self.repository = repository
 
-    def execute(self, product_codigo: str, new_quantity: int, reason: str = "Ajuste de inventário") -> dict:
+    def execute(
+        self,
+        product_codigo: str,
+        new_quantity: int,
+        reason: str = "Ajuste de inventário",
+        actor_id: Optional[str] = None,
+    ) -> dict:
         if new_quantity < 0:
             raise ValueError("Estoque ajustado não pode ser negativo")
         return self.repository.adjust_stock_atomic(
             product_codigo=product_codigo,
             new_quantity=new_quantity,
             reason=reason,
+            created_by=actor_id,
         )
 
 
@@ -114,6 +130,7 @@ class ReturnStockUseCase:
         reason: str = "Devolução — cancelamento de pedido",
         reference_type: Optional[str] = None,
         reference_id: Optional[str] = None,
+        actor_id: Optional[str] = None,
     ) -> dict:
         if quantity <= 0:
             raise ValueError("Quantidade deve ser maior que 0")
@@ -123,6 +140,7 @@ class ReturnStockUseCase:
             reason=reason,
             reference_type=reference_type,
             reference_id=reference_id,
+            created_by=actor_id,
         )
 
 
@@ -132,7 +150,13 @@ class LossStockUseCase:
     def __init__(self, repository: InventoryRepository):
         self.repository = repository
 
-    def execute(self, product_codigo: str, quantity: int, reason: str = "Perda de estoque") -> dict:
+    def execute(
+        self,
+        product_codigo: str,
+        quantity: int,
+        reason: str = "Perda de estoque",
+        actor_id: Optional[str] = None,
+    ) -> dict:
         if quantity <= 0:
             raise ValueError("Quantidade deve ser maior que 0")
         return self.repository.deduct_stock_atomic(
@@ -141,6 +165,7 @@ class LossStockUseCase:
             reason=reason,
             reference_type="LOSS",
             reference_id=f"LOSS_{datetime.utcnow().strftime('%Y%m%d%H%M%S%f')}",
+            created_by=actor_id,
         )
 
 

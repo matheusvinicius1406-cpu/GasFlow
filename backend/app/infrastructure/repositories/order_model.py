@@ -34,6 +34,10 @@ class OrderModel(Base):
     # Pagamento
     payment_method: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     payment_status: Mapped[str] = mapped_column(String, default="PENDING", nullable=False)
+    # FASE 7: snapshot das condições comerciais no momento do pedido.
+    payment_timing: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    installments: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    route_distance_km: Mapped[Optional[Any]] = mapped_column(Numeric(10, 3), nullable=True)
 
     # Entrega
     address_snapshot: Mapped[str] = mapped_column(String, nullable=False)

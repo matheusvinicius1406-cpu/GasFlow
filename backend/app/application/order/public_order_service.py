@@ -21,15 +21,27 @@ import logging
 import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.application.commerce.config import (
     load_commercial_config,
-    normalize_code,
     now_in_timezone,
+)
+from app.application.commerce.rules import (
+    PaymentRuleError,
+    RouteUnavailableError,
+    StreetRouteClient,
+    apply_water_distance_rule,
+    delivery_fee_for_distance,
+    is_water_product,
+    payment_method_canonical,
+    resolve_depot_coordinates,
+    split_installments,
+    unit_price_for_payment,
+    validate_payment_choice,
 )
 from app.application.order.use_cases import CreateOrderUseCase
 from app.application.tracking.public_order_tracking import (
@@ -415,6 +427,23 @@ class PublicOrderService:
             self._cleanup_failed_idempotency(idempotency_key)
             raise
 
+    def _depot_coordinates(self) -> Optional[Tuple[float, float]]:
+        """Coordenadas oficiais do depósito (env ou settings); ausente = pendente."""
+        env = resolve_depot_coordinates()
+        if env is not None:
+            return env
+        try:
+            from app.application.settings.settings_service import SettingsService
+
+            service = SettingsService(self.db, self.tenant_id)
+            lat = service.get_value("commerce.depot_latitude")
+            lng = service.get_value("commerce.depot_longitude")
+            if lat is None or lng is None:
+                return None
+            return float(lat), float(lng)
+        except Exception:  # noqa: BLE001 — sem coordenadas não há regra de distância
+            return None
+
     def _create_order_internal(  # noqa: C901
         self,
         payload: Dict[str, Any],
@@ -446,13 +475,9 @@ class PublicOrderService:
         raw_payment = str(payload.get("payment_method") or "").strip()
         if not raw_payment:
             raise PublicOrderError("Informe a forma de pagamento.")
-        allowed_payments = {
-            normalize_code(option.code): option.code for option in config.payment_methods
-        }
-        payment_method = allowed_payments.get(normalize_code(raw_payment))
-        if payment_method is None:
-            raise PublicOrderError("Forma de pagamento indisponível.")
+        enabled_codes = [option.code for option in config.payment_methods]
 
+        # Produtos do pedido: necessários para preço e para a regra de água.
         items_data = [
             {
                 "product_codigo": str(item.get("product_codigo") or ""),
@@ -460,6 +485,102 @@ class PublicOrderService:
             }
             for item in items
         ]
+        for item in items:
+            # Preço é sempre recalculado pelo backend; qualquer preço
+            # enviado pelo cliente é rejeitado explicitamente.
+            if "unit_price" in item or "preco" in item:
+                raise PublicOrderError("Preço não pode ser informado pelo cliente.")
+        products: Dict[str, Any] = {}
+        for entry in items_data:
+            code = entry["product_codigo"]
+            if not code:
+                raise PublicOrderError("Produto inválido no pedido.")
+            product = self.product_repo.buscar_por_codigo(code)
+            if product is None:
+                raise PublicOrderError(f"Produto {code} não encontrado")
+            products[code] = product
+
+        def _is_water(code: str) -> bool:
+            return is_water_product(products[code])
+
+        is_water_only = all(_is_water(entry["product_codigo"]) for entry in items_data)
+        try:
+            choice = validate_payment_choice(
+                payload.get("payment_timing"),
+                raw_payment,
+                installments=payload.get("installments"),
+                enabled_codes=enabled_codes,
+                is_water_only=is_water_only,
+            )
+        except PaymentRuleError as exc:
+            raise PublicOrderError(str(exc)) from exc
+        payment_method = payment_method_canonical(raw_payment, enabled_codes)
+        if payment_method is None:
+            raise PublicOrderError("Forma de pagamento indisponível.")
+        installments = int(choice["installments"])
+        payment_timing = str(choice["timing"])
+
+        # Distância/rota real por ruas (quando o depósito estiver configurado).
+        warnings: List[str] = []
+        route_distance_km: Optional[Decimal] = None
+        depot = self._depot_coordinates()
+        if depot is not None:
+            lat = customer.get("latitude")
+            lng = customer.get("longitude")
+            if lat is None or lng is None:
+                raise PublicOrderError(
+                    "Informe a localização (latitude/longitude) do endereço de entrega."
+                )
+            try:
+                route_distance_km = StreetRouteClient().route_distance_km(
+                    depot, (float(lat), float(lng))
+                )
+            except (RouteUnavailableError, TypeError, ValueError) as exc:
+                raise PublicOrderError(
+                    str(exc) if isinstance(exc, RouteUnavailableError)
+                    else "Localização de entrega inválida."
+                ) from exc
+            paired = [
+                (products[entry["product_codigo"]], int(entry["quantity"] or 0))
+                for entry in items_data
+            ]
+            kept, water_warnings = apply_water_distance_rule(route_distance_km, paired)
+            warnings.extend(water_warnings)
+            if not kept:
+                raise PublicOrderError(
+                    "Água não está disponível para entregas acima de 2,8 km. "
+                    "Remova o item ou escolha outro endereço."
+                )
+            items_data = [
+                {"product_codigo": product.codigo, "quantity": qty} for product, qty in kept
+            ]
+            delivery_fee = delivery_fee_for_distance(route_distance_km)
+        else:
+            delivery_fee = Decimal(str(config.delivery_fee or 0))
+
+        # Preço recalculado no backend para o método/parcelamento escolhidos.
+        priced_items_data = []
+        for entry in items_data:
+            product = products[entry["product_codigo"]]
+            try:
+                unit_price = unit_price_for_payment(
+                    product,
+                    method=payment_method,
+                    installments=installments,
+                    is_water=is_water_product(product),
+                )
+            except PaymentRuleError as exc:
+                raise PublicOrderError(str(exc)) from exc
+            if unit_price <= 0:
+                raise PublicOrderError(f"Preço do produto {product.nome} não configurado para venda")
+            priced_items_data.append(
+                {
+                    "product_codigo": entry["product_codigo"],
+                    "quantity": entry["quantity"],
+                    "unit_price": unit_price,
+                }
+            )
+
         use_case = CreateOrderUseCase(
             order_repo=self.order_repo,
             order_item_repo=self.order_item_repo,
@@ -468,33 +589,45 @@ class PublicOrderService:
             inventory_repo=self.inventory_repo,
             pricing_repo=self.pricing_repo,
             blocked_product_terms=config.blocked_product_terms,
+            accept_item_price=True,
         )
         try:
             # Falha antes de criar cliente/qualquer efeito colateral.
-            use_case.validate_items(items_data)
+            use_case.validate_items(priced_items_data)
         except ValueError as exc:
             raise PublicOrderError(str(exc)) from exc
 
         client = self._resolve_client(customer)
 
-        try:
-            subtotal = use_case.quote_subtotal(items_data, getattr(client, "tipo", None))
-        except ValueError as exc:
-            raise PublicOrderError(str(exc)) from exc
+        # Subtotal recalculado com os preços do backend (itens já filtrados).
+        subtotal = sum(
+            (
+                Decimal(str(entry["unit_price"])) * int(entry["quantity"] or 0)
+                for entry in priced_items_data
+            ),
+            Decimal("0.00"),
+        )
         if config.minimum_order is not None and subtotal < Decimal(str(config.minimum_order)):
             minimum = Decimal(str(config.minimum_order))
             raise PublicOrderError(
                 f"Pedido mínimo de R$ {minimum:.2f}. Adicione mais itens para finalizar."
             )
 
+        notes = (str(payload.get("notes") or "").strip() or None)
+        if warnings:
+            joined = " | ".join(warnings)
+            notes = f"{notes} | {joined}" if notes else joined
         order_data: Dict[str, Any] = {
             "client_codigo": client.codigo,
             "address_snapshot": self._format_address(customer),
-            "items": items_data,
-            "delivery_fee": Decimal(str(config.delivery_fee or 0)),
+            "items": priced_items_data,
+            "delivery_fee": delivery_fee,
             "payment_method": payment_method,
+            "payment_timing": payment_timing,
+            "installments": installments,
+            "route_distance_km": route_distance_km,
             "source": "WEB",
-            "notes": (str(payload.get("notes") or "").strip() or None),
+            "notes": notes,
         }
 
         created = self._create_order_with_code_retry(use_case, order_data)
@@ -509,6 +642,10 @@ class PublicOrderService:
             tenant_id=self.tenant_id,
             order_codigo=created.codigo,
         )
+        installment_amount = None
+        if installments > 1:
+            parts = split_installments(created.total, installments)
+            installment_amount = money_to_json_number(parts[0])
         return {
             "order_codigo": created.codigo,
             "status": created.status.value,
@@ -518,6 +655,15 @@ class PublicOrderService:
             "discount": money_to_json_number(created.discount),
             "total": money_to_json_number(created.total),
             "payment_method": created.payment_method,
+            "payment_timing": created.payment_timing,
+            "installments": created.installments,
+            "installments_amount": installment_amount,
+            "route_distance_km": (
+                float(created.route_distance_km)
+                if created.route_distance_km is not None
+                else None
+            ),
+            "warnings": warnings,
             "created_at": created.created_at.isoformat() if created.created_at else None,
             "tracking_token": tracking_token,
             "tracking_expires_in": DEFAULT_TTL_S,

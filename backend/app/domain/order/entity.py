@@ -93,6 +93,9 @@ class Order:
     # Pagamento
     payment_method: Optional[str] = None
     payment_status: PaymentStatus = PaymentStatus.PENDING
+    payment_timing: Optional[str] = None
+    installments: int = 1
+    route_distance_km: Optional[Decimal] = None
 
     # Entrega
     delivery_driver_codigo: Optional[str] = None

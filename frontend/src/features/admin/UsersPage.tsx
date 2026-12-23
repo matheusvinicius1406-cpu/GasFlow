@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { KeyRound, Pencil, Plus, Search, UserPlus, Users } from 'lucide-react'
+import { KeyRound, Pencil, Plus, Search, ShieldCheck, UserPlus, Users } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
@@ -51,6 +51,7 @@ type DialogMode =
   | { kind: 'create' }
   | { kind: 'edit'; user: AdminUser }
   | { kind: 'reset'; user: AdminUser }
+  | { kind: 'permissions'; user: AdminUser }
 
 export function UsersPage() {
   const { hasPermission } = useAuth()
@@ -70,6 +71,7 @@ export function UsersPage() {
   const canEdit = hasPermission('user.update')
   const canReset = hasPermission('user.reset_password')
   const canDeactivate = hasPermission('user.deactivate')
+  const canManagePermissions = canEdit
 
   const fetchUsers = useCallback(async () => {
     setLoading(true)
@@ -283,6 +285,17 @@ export function UsersPage() {
                           <Pencil className="h-4 w-4" />
                         </Button>
                       )}
+                      {canManagePermissions && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          title="Permissões individuais"
+                          aria-label={`Permissões individuais de ${u.username}`}
+                          onClick={() => setDialog({ kind: 'permissions', user: u })}
+                        >
+                          <ShieldCheck className="h-4 w-4" />
+                        </Button>
+                      )}
                       {canReset && (
                         <Button
                           variant="ghost"
@@ -344,6 +357,12 @@ export function UsersPage() {
             notify('ok', msg)
             fetchUsers()
           }}
+        />
+      )}
+      {dialog.kind === 'permissions' && (
+        <UserPermissionsDialog
+          user={dialog.user}
+          onClose={() => setDialog({ kind: 'closed' })}
         />
       )}
       {dialog.kind === 'reset' && (
@@ -523,6 +542,82 @@ function UserFormDialog({ roles, user, onClose, onSaved }: UserFormDialogProps) 
           <Button onClick={submit} disabled={saving || !username || !email || (!isEdit && !password)}>
             {saving ? 'Salvando…' : 'Salvar'}
           </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+
+// ── Permissões individuais (user_permissions_override) ──
+
+const OVERRIDABLE_PERMISSIONS: { code: string; label: string }[] = [
+  { code: 'inventory.read', label: 'Consultar estoque e movimenta\u00e7\u00f5es' },
+  { code: 'inventory.adjust', label: 'Confirmar ajuste de estoque' },
+  { code: 'inventory.conference', label: 'Confer\u00eancia de abertura/fechamento' },
+  { code: 'inventory.return_inspect', label: 'Inspecionar/aprovar devolu\u00e7\u00f5es' },
+]
+
+function UserPermissionsDialog({ user, onClose }: { user: AdminUser; onClose: () => void }) {
+  const [granted, setGranted] = useState<Record<string, boolean>>({})
+  const [reason, setReason] = useState('')
+  const [saving, setSaving] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const toggle = async (code: string) => {
+    setSaving(code)
+    setError(null)
+    const next = !(granted[code] ?? false)
+    try {
+      await apiClient.put(`/admin/users/${user.id}/permissions/${code}`, {
+        granted: next,
+        reason: reason || undefined,
+      })
+      setGranted((prev) => ({ ...prev, [code]: next }))
+    } catch (err: unknown) {
+      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      setError(typeof detail === 'string' ? detail : 'Falha ao salvar permiss\u00e3o.')
+    } finally {
+      setSaving(null)
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Permiss\u00f5es individuais</DialogTitle>
+          <DialogDescription>
+            Concess\u00f5es expl\u00edcitas para <strong>@{user.username}</strong>. Sem concess\u00e3o o
+            acesso ao estoque \u00e9 negado por padr\u00e3o; revoga\u00e7\u00e3o tem efeito imediato e
+            fica auditada.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <label className="block space-y-1">
+            <span className="text-sm font-medium">Motivo (auditoria)</span>
+            <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Ex.: confer\u00eancia de fechamento" />
+          </label>
+          {OVERRIDABLE_PERMISSIONS.map((perm) => (
+            <div key={perm.code} className="flex items-center justify-between gap-3 rounded-md border border-border p-3">
+              <div>
+                <div className="text-sm font-medium">{perm.label}</div>
+                <div className="text-xs text-muted-foreground">{perm.code}</div>
+              </div>
+              <Button
+                size="sm"
+                variant={granted[perm.code] ? 'destructive' : 'outline'}
+                disabled={saving === perm.code}
+                onClick={() => toggle(perm.code)}
+              >
+                {saving === perm.code ? '...' : granted[perm.code] ? 'Revogar' : 'Conceder'}
+              </Button>
+            </div>
+          ))}
+          {error && <p className="text-sm text-destructive">{error}</p>}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Fechar</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

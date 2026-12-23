@@ -471,56 +471,204 @@ class SQLAlchemyDeliveryPersistenceRepository(TenantMixin):
         except Exception:  # pragma: no cover — evento não derruba a transição commitada
             logger.debug("delivery.order_event_publish_failed", exc_info=True)
 
-    def _apply_delivery_stock_effect(self, record: DeliveryRecord, commit: bool = True) -> None:
-        """Aplica o débito da venda (DELIVERED) ou a reversão (CANCELLED pós-DELIVERED).
+    def _dispatch_attempts(self, delivery_id: str) -> List[int]:
+        """Tentativas de despacho já registradas (reference_id delivery:dispatch:n)."""
+        prefix = f"{delivery_id}:dispatch:"
+        rows = (
+            self._filter_by_tenant(StockMovementModel)
+            .filter(
+                StockMovementModel.reference_type == "DELIVERY",
+                StockMovementModel.reference_id.like(f"{prefix}%"),
+                StockMovementModel.type == "DISPATCH",
+            )
+            .all()
+        )
+        attempts = []
+        for row in rows:
+            ref = str(row.reference_id or "")
+            if ref.startswith(prefix):
+                try:
+                    attempts.append(int(ref[len(prefix):]))
+                except ValueError:
+                    continue
+        return sorted(set(attempts))
 
-        Decisão B3(a): o pedido não debita mais no CONFIRMED — a entrega é
-        o único ponto de débito. Idempotente por movimento:
-        - DELIVERED → SALE com reference_type=DELIVERY (1x por entrega/produto)
-        - CANCELLED pós-DELIVERED → RETURN com reference_type=DELIVERY (1x)
-        """
-        from collections import Counter
+    def _has_transit_return(self, delivery_id: str, attempt: int) -> bool:
+        return (
+            self._filter_by_tenant(StockMovementModel)
+            .filter(
+                StockMovementModel.reference_type == "DELIVERY",
+                StockMovementModel.reference_id == f"{delivery_id}:return:{attempt}",
+                StockMovementModel.type == "TRANSIT_RETURN",
+            )
+            .first()
+            is not None
+        )
 
-        from app.infrastructure.repositories.inventory_repository import SQLAlchemyInventoryRepository
+    def _delivery_items_quantities(self, order_codigo: str) -> Dict[str, int]:
+
         from app.infrastructure.repositories.order_item_model import OrderItemModel
 
-        new_status = record.status
-        if new_status not in ("DELIVERED", "CANCELLED"):
-            return
-
-        timeline_statuses = [e.get("status") for e in (record.timeline or []) if isinstance(e, dict)]
-        was_delivered_before = "DELIVERED" in timeline_statuses[:-1]
-
-        if new_status == "DELIVERED":
-            # Idempotência: o débito já foi aplicado para esta entrega?
-            if self._delivery_stock_already_applied(record, "SALE"):
-                return
-        else:  # CANCELLED
-            # Só reverte se a entrega estava DELIVERED antes do cancelamento.
-            if not was_delivered_before:
-                return
-            if self._delivery_stock_already_applied(record, "RETURN"):
-                return
-
-        # Itens do pedido vinculado — sem pedido/itens, nada a debitar.
-        # Filtro de tenant obrigatório: códigos de pedido colidem entre tenants
-        # (cada tenant tem sua própria sequência), então consultar só por
-        # `order_codigo` podia debitar produtos de outro tenant.
         items = (
             self.db.query(OrderItemModel)
             .filter(
-                OrderItemModel.order_codigo == record.order_id,
+                OrderItemModel.order_codigo == order_codigo,
                 OrderItemModel.tenant_id == self.tenant_id,
             )
             .all()
         )
-        if not items:
+        quantities: Dict[str, int] = {}
+        for item in items:
+            quantities[item.product_codigo] = quantities.get(item.product_codigo, 0) + int(item.quantity)
+        return quantities
+
+    def _active_dispatch_attempt(self, delivery_id: str) -> Optional[int]:
+        """Última tentativa despachada ainda não finalizada/devolvida."""
+        attempts = self._dispatch_attempts(delivery_id)
+        if not attempts:
+            return None
+        latest = attempts[-1]
+        if self._has_transit_return(delivery_id, latest):
+            return None
+        # Se a entrega já teve SALE (finalizada), não há trânsito ativo.
+        final = (
+            self._filter_by_tenant(StockMovementModel)
+            .filter(
+                StockMovementModel.reference_type == "DELIVERY",
+                StockMovementModel.reference_id == delivery_id,
+                StockMovementModel.type == "SALE",
+            )
+            .first()
+        )
+        if final is not None:
+            return None
+        return latest
+
+    def _apply_delivery_stock_effect(self, record: DeliveryRecord, commit: bool = True) -> None:  # noqa: C901
+        """Aplica os efeitos físicos do ciclo de entrega.
+
+        FASE 4 (trânsito):
+        - DISPATCHED/EN_ROUTE: retira do depósito e registra trânsito (1x);
+        - DELIVERED após despacho: finaliza trânsito (sem debitar de novo);
+        - FAILED/CANCELLED antes da entrega: devolve o trânsito ao depósito;
+        - Fluxos legados sem despacho (sem reserva): DELIVERED debita na
+          entrega e CANCELLED pós-DELIVERED reverte, como antes.
+        """
+        from app.infrastructure.repositories.inventory_repository import SQLAlchemyInventoryRepository
+
+        new_status = record.status
+        repo = SQLAlchemyInventoryRepository(self.db, self.tenant_id)
+        quantities = self._delivery_items_quantities(record.order_id)
+
+        if new_status in ("DISPATCHED", "EN_ROUTE"):
+            if not quantities:
+                return
+            from app.infrastructure.repositories.order_model import OrderModel
+
+            order_row = (
+                self._filter_by_tenant(OrderModel)
+                .filter(OrderModel.codigo == record.order_id)
+                .first()
+            )
+            if order_row is not None and (order_row.status or "").upper() in ("CANCELLED", "DELIVERED"):
+                return
+            # Só entra no fluxo de trânsito quando há reserva ativa do pedido;
+            # entregas legadas sem reserva seguem o débito na entrega.
+            reserved: Dict[str, int] = {}
+            attempts = self._dispatch_attempts(record.delivery_id)
+            active = self._active_dispatch_attempt(record.delivery_id)
+            if active is not None:
+                return
+            for product_codigo, qty in quantities.items():
+                from app.infrastructure.repositories.inventory_model import StockReservationModel
+
+                res = (
+                    self._filter_by_tenant(StockReservationModel)
+                    .filter(
+                        StockReservationModel.order_codigo == record.order_id,
+                        StockReservationModel.product_codigo == product_codigo,
+                        StockReservationModel.status == "RESERVED",
+                    )
+                    .first()
+                )
+                if res is not None:
+                    reserved[product_codigo] = qty
+            if not reserved:
+                return
+            attempt = (attempts[-1] + 1) if attempts else 1
+            repo.dispatch_order_stock(
+                order_codigo=record.order_id,
+                delivery_id=record.delivery_id,
+                items=reserved,
+                attempt=attempt,
+                commit=False,
+            )
             return
 
-        repo = SQLAlchemyInventoryRepository(self.db, self.tenant_id)
-        quantities = Counter({i.product_codigo: i.quantity for i in items})
-        self._apply_delivery_quantities(repo, record, new_status, quantities, commit)
-        self._mirror_driver_stock(record, new_status, quantities, commit)
+        if new_status == "DELIVERED":
+            if self._delivery_stock_already_applied(record, "SALE"):
+                return
+            if not quantities:
+                return
+            active = self._active_dispatch_attempt(record.delivery_id)
+            if active is not None:
+                repo.finalize_transit_stock(
+                    order_codigo=record.order_id,
+                    delivery_id=record.delivery_id,
+                    items=quantities,
+                    attempt=active,
+                    commit=False,
+                )
+                self._mirror_driver_stock(record, "DELIVERED", quantities, commit)
+                return
+            # Fluxo legado: débito direto na entrega.
+            self._apply_delivery_quantities(repo, record, "DELIVERED", quantities, commit)
+            self._mirror_driver_stock(record, "DELIVERED", quantities, commit)
+            return
+
+        if new_status == "FAILED":
+            if not quantities:
+                return
+            active = self._active_dispatch_attempt(record.delivery_id)
+            if active is not None:
+                repo.return_transit_stock(
+                    order_codigo=record.order_id,
+                    delivery_id=record.delivery_id,
+                    items=quantities,
+                    attempt=active,
+                    commit=False,
+                )
+            # Falha não pode deixar reserva órfã: libera RESERVED/DISPATCHED.
+            repo.release_order_reservations(
+                record.order_id,
+                reason=f"Falha na entrega {record.delivery_id}",
+                commit=False,
+            )
+            return
+
+        if new_status == "CANCELLED":
+            timeline_statuses = [e.get("status") for e in (record.timeline or []) if isinstance(e, dict)]
+            was_delivered_before = "DELIVERED" in timeline_statuses[:-1]
+            if was_delivered_before:
+                if self._delivery_stock_already_applied(record, "RETURN"):
+                    return
+                if not quantities:
+                    return
+                self._apply_delivery_quantities(repo, record, "CANCELLED", quantities, commit)
+                self._mirror_driver_stock(record, "CANCELLED", quantities, commit)
+                return
+            if not quantities:
+                return
+            active = self._active_dispatch_attempt(record.delivery_id)
+            if active is not None:
+                repo.return_transit_stock(
+                    order_codigo=record.order_id,
+                    delivery_id=record.delivery_id,
+                    items=quantities,
+                    attempt=active,
+                    commit=False,
+                )
+            return
 
     def _delivery_stock_already_applied(self, record: DeliveryRecord, movement_type: str) -> bool:
         existing = (

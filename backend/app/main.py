@@ -25,6 +25,7 @@ from app.presentation.api.catalog.products import router as products_router
 from app.presentation.api.logistics.delivery import router as delivery_router
 from app.presentation.api.whatsapp.accounts import router as whatsapp_router
 from app.presentation.api.catalog.inventory import router as inventory_router
+from app.presentation.api.catalog.stock_control import router as stock_control_router
 from app.presentation.api.finance.finance import router as finance_router
 from app.presentation.api.ai import router as ai_router
 from app.presentation.api.whatsapp.gateway import router as whatsapp_gateway_router
@@ -379,6 +380,7 @@ _root_api_routers = [
     delivery_router,
     whatsapp_router,
     inventory_router,
+    stock_control_router,
     finance_router,
     ai_router,
     whatsapp_gateway_router,

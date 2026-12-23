@@ -33,6 +33,10 @@ class Inventory:
     minimum_quantity: int = 0
     maximum_quantity: Optional[int] = None
     reserved_quantity: int = 0
+    in_transit_quantity: int = 0
+    pending_inspection_quantity: int = 0
+    quantity_full: int = 0
+    quantity_empty: int = 0
 
     id: Optional[int] = None
     updated_at: Optional[datetime] = None
@@ -45,6 +49,12 @@ class Inventory:
             raise ValueError("quantity não pode ser negativo")
         if self.reserved_quantity < 0:
             raise ValueError("reserved_quantity não pode ser negativo")
+        if self.in_transit_quantity < 0:
+            raise ValueError("in_transit_quantity não pode ser negativo")
+        if self.quantity_full < 0:
+            raise ValueError("quantity_full não pode ser negativo")
+        if self.quantity_empty < 0:
+            raise ValueError("quantity_empty não pode ser negativo")
         if self.minimum_quantity < 0:
             raise ValueError("minimum_quantity não pode ser negativo")
         if self.maximum_quantity is not None and self.maximum_quantity < self.minimum_quantity:

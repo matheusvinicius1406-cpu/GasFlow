@@ -917,11 +917,15 @@ class TestPublicOrderCommercialRules:
         assert body["delivery_fee"] == 10.5
         assert body["total"] == 90.5
 
-    def test_pedido_reserva_estoque(self, client):
+    def test_pedido_reserva_estoque_na_confirmacao(self, client):
+        from app.application.order.use_cases import UpdateOrderStatusUseCase
         from app.infrastructure.repositories.inventory_model import (
             InventoryModel,
             StockReservationModel,
         )
+        from app.infrastructure.repositories.inventory_repository import SQLAlchemyInventoryRepository
+        from app.infrastructure.repositories.order_item_repository import SQLAlchemyOrderItemRepository
+        from app.infrastructure.repositories.order_repository import SQLAlchemyOrderRepository
 
         code = self._code_product(client, preco="40.00", stock=10)
         res = _post_order(client, _payload(code, phone=_phone(), quantity=2))
@@ -930,6 +934,32 @@ class TestPublicOrderCommercialRules:
 
         db = SessionLocal()
         try:
+            inv = (
+                db.query(InventoryModel)
+                .filter(
+                    InventoryModel.tenant_id == "default",
+                    InventoryModel.product_codigo == code,
+                )
+                .one()
+            )
+            # Criação (PENDING) não reserva; confirmação reserva.
+            assert inv.quantity == 10
+            assert inv.reserved_quantity == 0
+            assert (
+                db.query(StockReservationModel)
+                .filter(
+                    StockReservationModel.tenant_id == "default",
+                    StockReservationModel.order_codigo == order_codigo,
+                )
+                .count()
+                == 0
+            )
+            UpdateOrderStatusUseCase(
+                repository=SQLAlchemyOrderRepository(db, "default"),
+                inventory_repo=SQLAlchemyInventoryRepository(db, "default"),
+                order_item_repo=SQLAlchemyOrderItemRepository(db, "default"),
+            ).execute(order_codigo, "CONFIRMED")
+            db.expire_all()
             inv = (
                 db.query(InventoryModel)
                 .filter(
@@ -954,13 +984,29 @@ class TestPublicOrderCommercialRules:
         finally:
             db.close()
 
-    def test_reserva_impede_venda_dupla_do_disponivel(self, client):
+    def test_confirmacao_impede_venda_dupla_do_disponivel(self, client):
+        from app.application.order.use_cases import UpdateOrderStatusUseCase
         from app.infrastructure.repositories.inventory_model import InventoryModel
+        from app.infrastructure.repositories.inventory_repository import SQLAlchemyInventoryRepository
+        from app.infrastructure.repositories.order_item_repository import SQLAlchemyOrderItemRepository
+        from app.infrastructure.repositories.order_repository import SQLAlchemyOrderRepository
 
         code = self._code_product(client, preco="40.00", stock=3)
         first = _post_order(client, _payload(code, phone=_phone(), quantity=2))
         assert first.status_code == 201, first.text
+        order_codigo = first.json()["order_codigo"]
 
+        db = SessionLocal()
+        try:
+            UpdateOrderStatusUseCase(
+                repository=SQLAlchemyOrderRepository(db, "default"),
+                inventory_repo=SQLAlchemyInventoryRepository(db, "default"),
+                order_item_repo=SQLAlchemyOrderItemRepository(db, "default"),
+            ).execute(order_codigo, "CONFIRMED")
+        finally:
+            db.close()
+
+        # Disponível agora é 1: novo pedido de 2 é recusado na criação.
         second = _post_order(client, _payload(code, phone=_phone(), quantity=2))
         assert second.status_code == 422, second.text
         assert "insuficiente" in second.json()["detail"].lower()

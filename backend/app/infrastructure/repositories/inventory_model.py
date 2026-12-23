@@ -10,7 +10,7 @@ reproduz a do modelo legado/Alembic.
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import DateTime, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import ForeignKey, DateTime, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.database.base import Base
@@ -36,6 +36,11 @@ class InventoryModel(Base):
     # Reserva ativa de pedidos (aditivo): quantidade comprometida com pedidos
     # ainda não entregues. Disponível para venda = quantity - reserved_quantity.
     reserved_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Em trânsito: saiu fisicamente do depósito no despacho e ainda não foi
+    # entregue nem devolvido. Não conta como disponível nem como reservado.
+    in_transit_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # FASE 6: devoluções aguardando inspeção (fora do vendável).
+    pending_inspection_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     quantity_full: Mapped[int] = mapped_column(Integer, nullable=False, default=0)  # P0: cilindros cheios
     quantity_empty: Mapped[int] = mapped_column(Integer, nullable=False, default=0)  # P0: cilindros vazios (devolução)
     minimum_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -114,3 +119,62 @@ class StockMovementModel(Base):
             name="uq_stock_movements_reference_product_type",
         ),
     )
+
+
+class StockConferenceModel(Base):
+    """Conferência de abertura/fechamento do estoque (FASE 5).
+
+    DRAFT coleta contagens físicas; CONFIRMED aplica o ajuste auditável
+    (movimento ADJUSTMENT) sem sobrescrever saldo silenciosamente.
+    """
+
+    __tablename__ = "stock_conferences"
+
+    tenant_id: Mapped[Optional[str]] = mapped_column(String, default="default", index=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # OPENING | CLOSING
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="DRAFT")  # DRAFT | CONFIRMED
+    notes: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    created_by: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    confirmed_by: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    confirmed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
+class StockConferenceItemModel(Base):
+    __tablename__ = "stock_conference_items"
+
+    tenant_id: Mapped[Optional[str]] = mapped_column(String, default="default", index=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    conference_id: Mapped[int] = mapped_column(Integer, ForeignKey("stock_conferences.id"), nullable=False, index=True)
+    product_codigo: Mapped[str] = mapped_column(String, nullable=False)
+    registered_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    physical_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    reserved_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    in_transit_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    divergence: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    reason: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+
+
+class StockReturnModel(Base):
+    """Devolução pendente de inspeção (FASE 6).
+
+    PENDING_INSPECTION nunca retorna automaticamente ao vendável.
+    APPROVED devolve ao saldo vendável; REJECTED registra destinação.
+    """
+
+    __tablename__ = "stock_returns"
+
+    tenant_id: Mapped[Optional[str]] = mapped_column(String, default="default", index=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    order_codigo: Mapped[Optional[str]] = mapped_column(String, nullable=True, index=True)
+    delivery_id: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    product_codigo: Mapped[str] = mapped_column(String, nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="PENDING_INSPECTION")
+    reason: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    destination: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    created_by: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    inspected_by: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    inspected_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)

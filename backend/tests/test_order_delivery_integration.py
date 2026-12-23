@@ -176,10 +176,24 @@ class TestDeliveryOrderIntegration:
         repo, delivery = _create_delivery(db, "000100")
         arrived = _drive_to_arrived(db, repo, delivery)
 
-        # EN_ROUTE sincronizou PENDING -> DELIVERING
+        # EN_ROUTE sincronizou PENDING -> DELIVERING e é o despacho físico:
+        # a reserva vira trânsito (saiu do depósito, não duplica).
         assert _order(db, "000100").status == "DELIVERING"
-        assert _inv(db).reserved_quantity == 3
-        assert _reservation(db, "000100").status == "RESERVED"
+        assert _inv(db).reserved_quantity == 0
+        assert _inv(db).in_transit_quantity == 3
+        assert _inv(db).quantity == 7
+        assert _reservation(db, "000100").status == "DISPATCHED"
+        dispatch = (
+            db.query(StockMovementModel)
+            .filter(
+                StockMovementModel.type == "DISPATCH",
+                StockMovementModel.reference_type == "DELIVERY",
+                StockMovementModel.reference_id == "d-1:dispatch:1",
+            )
+            .all()
+        )
+        assert len(dispatch) == 1
+        assert dispatch[0].quantity_full_delta == -3
 
         completed = repo.complete_delivery("d-1", arrived.version)
         assert completed is not None and completed.status == "DELIVERED"
@@ -209,15 +223,16 @@ class TestDeliveryOrderIntegration:
         )
         assert [entry.event_type for entry in ledger] == ["RECEIVABLE_CREATED"]
 
-        # Reserva convertida em baixa física; disponível não mudou
+        # Reserva convertida em baixa física; trânsito finalizado sem duplicar
         inv = _inv(db)
         assert (inv.quantity, inv.quantity_full, inv.quantity_empty) == (7, 7, 3)
         assert inv.reserved_quantity == 0
+        assert inv.in_transit_quantity == 0
         assert _reservation(db, "000100").status == "CONVERTED"
 
         sales = _movements(db, type_="SALE", delivery_id="d-1")
         assert len(sales) == 1
-        assert sales[0].quantity_full_delta == -3
+        assert sales[0].quantity_full_delta == 0
         assert sales[0].quantity_empty_delta == 3
 
         # Eventos de pedido: DELIVERING no início e DELIVERED na conclusão
@@ -312,7 +327,11 @@ class TestDeliveryOrderIntegration:
         db.expire_all()
         assert repo.get_delivery("d-1").status == "ARRIVED"
         assert _order(db, "000104").status == "DELIVERING"
-        assert _inv(db).quantity == 10
+        # O despacho (EN_ROUTE) já retirou do depósito; o rollback do complete
+        # mantém o trânsito e não cria SALE.
+        inv = _inv(db)
+        assert inv.quantity == 7
+        assert inv.in_transit_quantity == 3
         assert _movements(db, type_="SALE", delivery_id="d-1") == []
 
     def test_pedido_cancelado_nao_pode_ser_entregue(self, db):

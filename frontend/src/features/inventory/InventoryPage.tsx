@@ -232,9 +232,18 @@ export function InventoryPage() {
                     </div>
                     <div className="flex items-center gap-4">
                       <div className="text-right">
-                        <p className="text-lg font-bold text-foreground">{item.quantity}</p>
+                        <p className="text-lg font-bold text-foreground">
+                          {item.available_quantity} disponível
+                        </p>
                         <p className="text-xs text-muted-foreground">
-                          {item.minimum_quantity > 0 && `Mín: ${item.minimum_quantity}`}
+                          Físico {item.quantity} · cheios {item.quantity_full ?? item.quantity} · vazios{' '}
+                          {item.quantity_empty ?? 0}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          Reservado {item.reserved_quantity ?? 0} · trânsito{' '}
+                          {item.in_transit_quantity ?? 0} · inspeção{' '}
+                          {item.pending_inspection_quantity ?? 0}
+                          {item.minimum_quantity > 0 && ` · Mín: ${item.minimum_quantity}`}
                         </p>
                       </div>
                       <ChevronRight className="h-4 w-4 text-muted-foreground" />

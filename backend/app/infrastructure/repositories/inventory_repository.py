@@ -40,6 +40,10 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
             minimum_quantity=model.minimum_quantity,
             maximum_quantity=model.maximum_quantity,
             reserved_quantity=model.reserved_quantity or 0,
+            in_transit_quantity=model.in_transit_quantity or 0,
+            pending_inspection_quantity=getattr(model, "pending_inspection_quantity", 0) or 0,
+            quantity_full=model.quantity_full or 0,
+            quantity_empty=model.quantity_empty or 0,
             updated_at=model.updated_at,
         )
 
@@ -138,7 +142,12 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
             .all()
         )
 
-    def reserve_order_stock(self, order_codigo: str, items: dict) -> List[StockReservationModel]:
+    def reserve_order_stock(
+        self,
+        order_codigo: str,
+        items: dict,
+        created_by: Optional[str] = None,
+    ) -> List[StockReservationModel]:
         """Reserva estoque de um pedido de forma atômica (1 commit).
 
         Para cada produto: UPDATE condicional em `inventory` garantindo reserva
@@ -241,6 +250,7 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
                         balance_before=available_before,
                         balance_after=available_after,
                         created_at=now,
+                        created_by=created_by,
                     )
                 )
                 reservations.append(reservation)
@@ -252,13 +262,24 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
             self.db.rollback()
             raise
 
-    def release_order_reservations(self, order_codigo: str, reason: Optional[str] = None, commit: bool = True) -> int:
-        """Libera reservas RESERVED de um pedido (cancelamento). Idempotente."""
+    def release_order_reservations(
+        self,
+        order_codigo: str,
+        reason: Optional[str] = None,
+        commit: bool = True,
+        created_by: Optional[str] = None,
+    ) -> int:
+        """Libera reservas ativas do pedido (RESERVED ou DISPATCHED). Idempotente.
+
+        RESERVED devolve `reserved_quantity`; DISPATCHED já saiu do depósito e
+        o retorno físico é tratado por `return_transit_stock` (aqui só encerra
+        a reserva para não deixá-la órfã).
+        """
         reservations = (
             self._filter_by_tenant(StockReservationModel)
             .filter(
                 StockReservationModel.order_codigo == order_codigo,
-                StockReservationModel.status == "RESERVED",
+                StockReservationModel.status.in_(("RESERVED", "DISPATCHED")),
             )
             .all()
         )
@@ -269,9 +290,11 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
         try:
             for reservation in reservations:
                 qty = int(reservation.quantity or 0)
-                if qty <= 0:
+                was_reserved = reservation.status == "RESERVED"
+                if qty <= 0 or not was_reserved:
                     reservation.status = "RELEASED"
                     reservation.updated_at = now
+                    released += 1
                     continue
                 inv = (
                     self._filter_by_tenant(InventoryModel)
@@ -315,6 +338,7 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
                         balance_before=max(0, available_before),
                         balance_after=max(0, available_after),
                         created_at=now,
+                        created_by=created_by,
                     )
                 )
                 released += 1
@@ -376,6 +400,31 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
             created_by=movement.created_by,
         )
 
+    def _is_gas_product(self, product_codigo: str) -> bool:
+        """Somente GLP usa controle físico de cheios/vazios (água não tem cascos)."""
+        from app.infrastructure.repositories.product_model import ProductModel
+
+        product = (
+            self._filter_by_tenant(ProductModel)
+            .filter(ProductModel.codigo == product_codigo)
+            .first()
+        )
+        if product is None:
+            return True
+        tipo = (product.tipo or "").upper()
+        return tipo in ("GAS", "GLP", "P13")
+
+    def _lock_inventory(self, product_codigo: str) -> Optional[InventoryModel]:
+        """Carrega a linha de inventário com lock (PostgreSQL) / leitura atual."""
+        query = self._filter_by_tenant(InventoryModel).filter(
+            InventoryModel.product_codigo == product_codigo
+        )
+        try:
+            query = query.with_for_update()
+        except Exception:
+            pass
+        return query.first()
+
     def add_stock_atomic(
         self,
         product_codigo: str,
@@ -383,6 +432,7 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
         reason: str,
         reference_type: Optional[str] = None,
         reference_id: Optional[str] = None,
+        created_by: Optional[str] = None,
     ) -> dict:
         """ATOMIC: Add stock + create movement in single transaction."""
         now = datetime.utcnow()
@@ -405,13 +455,13 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
                 )
 
         # Get or create inventory
-        inv_model = (
-            self._filter_by_tenant(InventoryModel).filter(InventoryModel.product_codigo == product_codigo).first()
-        )
+        inv_model = self._lock_inventory(product_codigo)
         if not inv_model:
             inv_model = InventoryModel(
                 product_codigo=product_codigo,
                 quantity=0,
+                quantity_full=0,
+                quantity_empty=0,
                 minimum_quantity=0,
                 tenant_id=self.tenant_id,
             )
@@ -421,8 +471,7 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
         balance_before = inv_model.quantity
         balance_after = balance_before + quantity
 
-        # Update inventory — P0: ENTRY também repõe cheios (invariante
-        # quantity == quantity_full + quantity_empty).
+        # Update inventory — ENTRY repõe cheios; vazios só fazem sentido para GLP.
         inv_model.quantity = balance_after
         inv_model.quantity_full = (inv_model.quantity_full or 0) + quantity
         inv_model.updated_at = now
@@ -440,6 +489,7 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
             balance_before=balance_before,
             balance_after=balance_after,
             created_at=now,
+            created_by=created_by,
         )
         self.db.add(movement_model)
 
@@ -460,6 +510,7 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
         reason: str,
         reference_type: Optional[str] = None,
         reference_id: Optional[str] = None,
+        created_by: Optional[str] = None,
     ) -> dict:
         """ATOMIC: Deduct stock + create movement in single transaction.
 
@@ -533,6 +584,7 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
             balance_before=balance_before,
             balance_after=balance_after,
             created_at=now,
+            created_by=created_by,
         )
         self.db.add(movement_model)
 
@@ -545,6 +597,412 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
             "movement": self._movement_to_entity(movement_model),
         }
 
+    def has_dispatched_stock(self, order_codigo: str) -> bool:
+        """True quando o pedido já saiu do depósito (reserva DISPATCHED)."""
+        return (
+            self._filter_by_tenant(StockReservationModel)
+            .filter(
+                StockReservationModel.order_codigo == order_codigo,
+                StockReservationModel.status == "DISPATCHED",
+            )
+            .first()
+            is not None
+        )
+
+    # ── FASE 4: despacho / trânsito / entrega ──────────────
+
+    def has_delivery_dispatch(self, delivery_id: str) -> bool:
+        """True quando a entrega já teve saída física do depósito registrada."""
+        return (
+            self._filter_by_tenant(StockMovementModel)
+            .filter(
+                StockMovementModel.reference_type == "DELIVERY",
+                StockMovementModel.reference_id.like(f"{delivery_id}:dispatch:%"),
+                StockMovementModel.type == MovementType.DISPATCH.value,
+            )
+            .first()
+            is not None
+        )
+
+    def dispatch_order_stock(  # noqa: C901
+        self,
+        order_codigo: str,
+        delivery_id: str,
+        items: dict,
+        attempt: int = 1,
+        created_by: Optional[str] = None,
+        commit: bool = True,
+    ) -> int:
+        """Despacho: retira do depósito e registra trânsito (idempotente).
+
+        - Consome a reserva RESERVED do pedido/produto (reserved_quantity -= qty,
+          reserva → DISPATCHED) quando ela existe;
+        - Sem reserva (fluxo legado), exige disponível livre;
+        - quantity/quantity_full caem do depósito; in_transit_quantity sobe;
+        - Movimento DISPATCH com reference_id ``{delivery}:dispatch:{attempt}``.
+        """
+        now = datetime.utcnow()
+        ref_id = f"{delivery_id}:dispatch:{attempt}"
+        applied = 0
+        try:
+            for product_codigo, raw_qty in items.items():
+                qty = int(raw_qty or 0)
+                if qty <= 0:
+                    continue
+                existing = (
+                    self._filter_by_tenant(StockMovementModel)
+                    .filter(
+                        StockMovementModel.reference_type == "DELIVERY",
+                        StockMovementModel.reference_id == ref_id,
+                        StockMovementModel.product_codigo == product_codigo,
+                        StockMovementModel.type == MovementType.DISPATCH.value,
+                    )
+                    .first()
+                )
+                if existing is not None:
+                    continue
+
+                reservation = (
+                    self._filter_by_tenant(StockReservationModel)
+                    .filter(
+                        StockReservationModel.order_codigo == order_codigo,
+                        StockReservationModel.product_codigo == product_codigo,
+                    )
+                    .first()
+                )
+                consume_reserved = False
+                if reservation is not None:
+                    if reservation.status != "RESERVED":
+                        raise ValueError(
+                            f"Reserva do pedido {order_codigo} para {product_codigo} está "
+                            f"{reservation.status}; não é possível despachar"
+                        )
+                    if int(reservation.quantity or 0) != qty:
+                        raise ValueError(
+                            f"Reserva do pedido {order_codigo} para {product_codigo} difere do despacho "
+                            f"(reservado: {reservation.quantity}, despachado: {qty})"
+                        )
+                    consume_reserved = True
+
+                inv_before = self._lock_inventory(product_codigo)
+                if inv_before is None:
+                    raise ValueError(f"Inventário não encontrado para produto {product_codigo}")
+
+                if consume_reserved:
+                    guard = "quantity >= :qty AND reserved_quantity >= :qty"
+                    reserved_update = ", reserved_quantity = reserved_quantity - :qty"
+                else:
+                    guard = "(quantity - reserved_quantity) >= :qty"
+                    reserved_update = ""
+
+                result = self.db.execute(
+                    text(
+                        "UPDATE inventory SET quantity = quantity - :qty, "
+                        "quantity_full = quantity_full - :qty, "
+                        "in_transit_quantity = in_transit_quantity + :qty"
+                        f"{reserved_update}, updated_at = :now "
+                        f"WHERE tenant_id = :tenant AND product_codigo = :code AND {guard}"
+                    ),
+                    {
+                        "qty": qty,
+                        "now": now,
+                        "code": product_codigo,
+                        "tenant": self.tenant_id,
+                    },
+                )
+                if cast(CursorResult[Any], result).rowcount == 0:
+                    if commit:
+                        self.db.rollback()
+                    raise ValueError(
+                        f"Estoque insuficiente para despacho de {product_codigo} "
+                        f"(solicitado: {qty})"
+                    )
+
+                inv_after = (
+                    self._filter_by_tenant(InventoryModel)
+                    .populate_existing()
+                    .filter(InventoryModel.product_codigo == product_codigo)
+                    .first()
+                )
+                if inv_after is None:
+                    raise ValueError(f"Inventário não encontrado para produto {product_codigo}")
+                if reservation is not None:
+                    reservation.status = "DISPATCHED"
+                    reservation.updated_at = now
+
+                self.db.add(
+                    StockMovementModel(
+                        product_codigo=product_codigo,
+                        type=MovementType.DISPATCH.value,
+                        quantity=qty,
+                        quantity_full_delta=-qty,
+                        quantity_empty_delta=0,
+                        reason=f"Despacho — saída do depósito (entrega {delivery_id}, pedido #{order_codigo})",
+                        reference_type="DELIVERY",
+                        reference_id=ref_id,
+                        balance_before=inv_after.quantity + qty,
+                        balance_after=inv_after.quantity,
+                        created_at=now,
+                        created_by=created_by,
+                    )
+                )
+                applied += 1
+            if commit:
+                self.db.commit()
+            else:
+                self.db.flush()
+            return applied
+        except Exception:
+            if commit:
+                self.db.rollback()
+            raise
+
+    def finalize_transit_stock(  # noqa: C901
+        self,
+        order_codigo: str,
+        delivery_id: str,
+        items: dict,
+        attempt: int = 1,
+        created_by: Optional[str] = None,
+        commit: bool = True,
+    ) -> int:
+        """Entrega finaliza o trânsito (sem debitar o depósito de novo).
+
+        - in_transit_quantity -= qty;
+        - GLP: quantity_empty += qty (vazios retornam); água não credita vazios;
+        - Movimento SALE com reference_id = delivery_id (idempotente);
+        - Reserva DISPATCHED → CONVERTED.
+        """
+        now = datetime.utcnow()
+        dispatch_ref = f"{delivery_id}:dispatch:{attempt}"
+        applied = 0
+        try:
+            for product_codigo, raw_qty in items.items():
+                qty = int(raw_qty or 0)
+                if qty <= 0:
+                    continue
+                existing = (
+                    self._filter_by_tenant(StockMovementModel)
+                    .filter(
+                        StockMovementModel.reference_type == "DELIVERY",
+                        StockMovementModel.reference_id == delivery_id,
+                        StockMovementModel.product_codigo == product_codigo,
+                        StockMovementModel.type == MovementType.SALE.value,
+                    )
+                    .first()
+                )
+                if existing is not None:
+                    continue
+                dispatched = (
+                    self._filter_by_tenant(StockMovementModel)
+                    .filter(
+                        StockMovementModel.reference_type == "DELIVERY",
+                        StockMovementModel.reference_id == dispatch_ref,
+                        StockMovementModel.product_codigo == product_codigo,
+                        StockMovementModel.type == MovementType.DISPATCH.value,
+                    )
+                    .first()
+                )
+                if dispatched is None:
+                    raise ValueError(
+                        f"Trânsito não registrado para a entrega {delivery_id} / produto {product_codigo}"
+                    )
+                reservation = (
+                    self._filter_by_tenant(StockReservationModel)
+                    .filter(
+                        StockReservationModel.order_codigo == order_codigo,
+                        StockReservationModel.product_codigo == product_codigo,
+                    )
+                    .first()
+                )
+                if reservation is not None and reservation.status != "DISPATCHED":
+                    raise ValueError(
+                        f"Reserva do pedido {order_codigo} para {product_codigo} está "
+                        f"{reservation.status}; não é possível entregar"
+                    )
+
+                is_gas = self._is_gas_product(product_codigo)
+                empty_update = ", quantity_empty = quantity_empty + :qty" if is_gas else ""
+                result = self.db.execute(
+                    text(
+                        "UPDATE inventory SET in_transit_quantity = in_transit_quantity - :qty"
+                        f"{empty_update}, updated_at = :now "
+                        "WHERE tenant_id = :tenant AND product_codigo = :code "
+                        "AND in_transit_quantity >= :qty"
+                    ),
+                    {
+                        "qty": qty,
+                        "now": now,
+                        "code": product_codigo,
+                        "tenant": self.tenant_id,
+                    },
+                )
+                if cast(CursorResult[Any], result).rowcount == 0:
+                    if commit:
+                        self.db.rollback()
+                    raise ValueError(
+                        f"Trânsito inconsistente para {product_codigo} (entrega {delivery_id})"
+                    )
+
+                inv_after = (
+                    self._filter_by_tenant(InventoryModel)
+                    .populate_existing()
+                    .filter(InventoryModel.product_codigo == product_codigo)
+                    .first()
+                )
+                if inv_after is None:
+                    raise ValueError(f"Inventário não encontrado para produto {product_codigo}")
+
+                if reservation is not None:
+                    reservation.status = "CONVERTED"
+                    reservation.updated_at = now
+
+                self.db.add(
+                    StockMovementModel(
+                        product_codigo=product_codigo,
+                        type=MovementType.SALE.value,
+                        quantity=qty,
+                        quantity_full_delta=0,
+                        quantity_empty_delta=qty if is_gas else 0,
+                        reason=f"Venda — entrega {delivery_id} finaliza trânsito (pedido #{order_codigo})",
+                        reference_type="DELIVERY",
+                        reference_id=delivery_id,
+                        balance_before=inv_after.quantity,
+                        balance_after=inv_after.quantity,
+                        created_at=now,
+                        created_by=created_by,
+                    )
+                )
+                applied += 1
+            if commit:
+                self.db.commit()
+            else:
+                self.db.flush()
+            return applied
+        except Exception:
+            if commit:
+                self.db.rollback()
+            raise
+
+    def return_transit_stock(  # noqa: C901
+        self,
+        order_codigo: str,
+        delivery_id: str,
+        items: dict,
+        attempt: int = 1,
+        created_by: Optional[str] = None,
+        commit: bool = True,
+    ) -> int:
+        """Falha antes da entrega: devolve o que saiu em trânsito ao depósito.
+
+        - in_transit_quantity -= qty; quantity/quantity_full += qty;
+        - Movimento TRANSIT_RETURN idempotente por ``{delivery}:return:{attempt}``;
+        - Reserva DISPATCHED → RELEASED (sem tocar reserved_quantity).
+        """
+        now = datetime.utcnow()
+        dispatch_ref = f"{delivery_id}:dispatch:{attempt}"
+        return_ref = f"{delivery_id}:return:{attempt}"
+        applied = 0
+        try:
+            for product_codigo, raw_qty in items.items():
+                qty = int(raw_qty or 0)
+                if qty <= 0:
+                    continue
+                existing = (
+                    self._filter_by_tenant(StockMovementModel)
+                    .filter(
+                        StockMovementModel.reference_type == "DELIVERY",
+                        StockMovementModel.reference_id == return_ref,
+                        StockMovementModel.product_codigo == product_codigo,
+                        StockMovementModel.type == MovementType.TRANSIT_RETURN.value,
+                    )
+                    .first()
+                )
+                if existing is not None:
+                    continue
+                dispatched = (
+                    self._filter_by_tenant(StockMovementModel)
+                    .filter(
+                        StockMovementModel.reference_type == "DELIVERY",
+                        StockMovementModel.reference_id == dispatch_ref,
+                        StockMovementModel.product_codigo == product_codigo,
+                        StockMovementModel.type == MovementType.DISPATCH.value,
+                    )
+                    .first()
+                )
+                if dispatched is None:
+                    continue
+
+                result = self.db.execute(
+                    text(
+                        "UPDATE inventory SET in_transit_quantity = in_transit_quantity - :qty, "
+                        "quantity = quantity + :qty, quantity_full = quantity_full + :qty, "
+                        "updated_at = :now "
+                        "WHERE tenant_id = :tenant AND product_codigo = :code "
+                        "AND in_transit_quantity >= :qty"
+                    ),
+                    {
+                        "qty": qty,
+                        "now": now,
+                        "code": product_codigo,
+                        "tenant": self.tenant_id,
+                    },
+                )
+                if cast(CursorResult[Any], result).rowcount == 0:
+                    if commit:
+                        self.db.rollback()
+                    raise ValueError(
+                        f"Trânsito inconsistente para {product_codigo} (entrega {delivery_id})"
+                    )
+
+                inv_after = (
+                    self._filter_by_tenant(InventoryModel)
+                    .populate_existing()
+                    .filter(InventoryModel.product_codigo == product_codigo)
+                    .first()
+                )
+                if inv_after is None:
+                    raise ValueError(f"Inventário não encontrado para produto {product_codigo}")
+
+                reservation = (
+                    self._filter_by_tenant(StockReservationModel)
+                    .filter(
+                        StockReservationModel.order_codigo == order_codigo,
+                        StockReservationModel.product_codigo == product_codigo,
+                    )
+                    .first()
+                )
+                if reservation is not None and reservation.status == "DISPATCHED":
+                    reservation.status = "RELEASED"
+                    reservation.updated_at = now
+
+                self.db.add(
+                    StockMovementModel(
+                        product_codigo=product_codigo,
+                        type=MovementType.TRANSIT_RETURN.value,
+                        quantity=qty,
+                        quantity_full_delta=qty,
+                        quantity_empty_delta=0,
+                        reason=f"Falha antes da entrega — retorno do trânsito (entrega {delivery_id}, pedido #{order_codigo})",
+                        reference_type="DELIVERY",
+                        reference_id=return_ref,
+                        balance_before=inv_after.quantity - qty,
+                        balance_after=inv_after.quantity,
+                        created_at=now,
+                        created_by=created_by,
+                    )
+                )
+                applied += 1
+            if commit:
+                self.db.commit()
+            else:
+                self.db.flush()
+            return applied
+        except Exception:
+            if commit:
+                self.db.rollback()
+            raise
+
     def deliver_stock_atomic(  # noqa: C901
         self,
         product_codigo: str,
@@ -554,6 +1012,7 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
         reference_id: Optional[str] = None,
         order_codigo: Optional[str] = None,
         commit: bool = True,
+        created_by: Optional[str] = None,
     ) -> dict:
         """Decisão B3(a): débito da venda na ENTREGA (DELIVERED).
 
@@ -601,12 +1060,13 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
 
         # Atomic UPDATE: only succeeds if quantity >= requested.
         # Filtro de tenant obrigatório (mesma razão do deduct_stock_atomic).
+        is_gas = self._is_gas_product(product_codigo)
+        empty_update = "quantity_empty = quantity_empty + :qty, " if is_gas else ""
         result = self.db.execute(
             text(
                 "UPDATE inventory SET quantity = quantity - :qty, "
                 "quantity_full = quantity_full - :qty, "
-                "quantity_empty = quantity_empty + :qty, "
-                "updated_at = :now "
+                f"{empty_update}updated_at = :now "
                 f"WHERE product_codigo = :code AND {stock_guard} "
                 "AND tenant_id = :tenant"
             ),
@@ -664,13 +1124,14 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
             type=MovementType.SALE.value,
             quantity=quantity,
             quantity_full_delta=-quantity,
-            quantity_empty_delta=quantity,
+            quantity_empty_delta=quantity if is_gas else 0,
             reason=reason,
             reference_type=reference_type,
             reference_id=reference_id,
             balance_before=balance_before,
             balance_after=balance_after,
             created_at=now,
+            created_by=created_by,
         )
         self.db.add(movement_model)
 
@@ -700,6 +1161,7 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
         reference_id: Optional[str] = None,
         order_codigo: Optional[str] = None,
         commit: bool = True,
+        created_by: Optional[str] = None,
     ) -> dict:
         """Decisão B3(a): reverte a entrega (CANCELLED após DELIVERED).
 
@@ -741,11 +1203,12 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
         balance_before = inv_model.quantity
         balance_after = balance_before + quantity
 
-        empty_before = inv_model.quantity_empty
-        actual_removed = min(empty_before, quantity)  # clamp: nunca negativo
+        is_gas = self._is_gas_product(product_codigo)
+        empty_before = (inv_model.quantity_empty or 0) if is_gas else 0
+        actual_removed = min(empty_before, quantity) if is_gas else 0  # clamp: nunca negativo
         inv_model.quantity = balance_after
         inv_model.quantity_full = (inv_model.quantity_full or 0) + quantity
-        inv_model.quantity_empty = empty_before - actual_removed
+        inv_model.quantity_empty = (empty_before - actual_removed) if is_gas else 0
         inv_model.updated_at = now
 
         if order_codigo:
@@ -773,6 +1236,7 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
             balance_before=balance_before,
             balance_after=balance_after,
             created_at=now,
+            created_by=created_by,
         )
         self.db.add(movement_model)
 
@@ -794,13 +1258,21 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
             "movement": self._movement_to_entity(movement_model),
         }
 
-    def adjust_stock_atomic(self, product_codigo: str, new_quantity: int, reason: str) -> dict:
-        """ATOMIC: Adjust stock + create movement in single transaction."""
+    def adjust_stock_atomic(
+        self,
+        product_codigo: str,
+        new_quantity: int,
+        reason: str,
+        created_by: Optional[str] = None,
+    ) -> dict:
+        """ATOMIC: Adjust stock + create movement in single transaction.
+
+        Ajuste é contagem física de cheios operáveis: atualiza `quantity` e
+        `quantity_full` juntos; `quantity_empty` (cascos vazios) é preservado.
+        """
         now = datetime.utcnow()
 
-        inv_model = (
-            self._filter_by_tenant(InventoryModel).filter(InventoryModel.product_codigo == product_codigo).first()
-        )
+        inv_model = self._lock_inventory(product_codigo)
         if not inv_model:
             self.db.rollback()
             raise ValueError(f"Inventário não encontrado para produto {product_codigo}")
@@ -812,11 +1284,13 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
             )
 
         balance_before = inv_model.quantity
+        full_before = inv_model.quantity_full or 0
         if balance_before == new_quantity:
             return {"inventory": self._to_entity(inv_model), "movement": None}
 
         # Update inventory
         inv_model.quantity = new_quantity
+        inv_model.quantity_full = new_quantity
         inv_model.updated_at = now
 
         # Create movement
@@ -824,11 +1298,14 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
             product_codigo=product_codigo,
             type=MovementType.ADJUSTMENT.value,
             quantity=abs(new_quantity - balance_before),
+            quantity_full_delta=new_quantity - full_before,
+            quantity_empty_delta=0,
             reason=reason,
             reference_type="ADJUSTMENT",
             balance_before=balance_before,
             balance_after=new_quantity,
             created_at=now,
+            created_by=created_by,
         )
         self.db.add(movement_model)
 
@@ -849,6 +1326,7 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
         reason: str,
         reference_type: Optional[str] = None,
         reference_id: Optional[str] = None,
+        created_by: Optional[str] = None,
     ) -> dict:
         """ATOMIC: Return stock + create movement in single transaction."""
         now = datetime.utcnow()
@@ -905,6 +1383,7 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
             balance_before=balance_before,
             balance_after=balance_after,
             created_at=now,
+            created_by=created_by,
         )
         self.db.add(movement_model)
 

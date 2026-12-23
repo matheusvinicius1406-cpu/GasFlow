@@ -16,7 +16,7 @@ from app.application.product.use_cases import (
     DisableProductUseCase,
 )
 from app.presentation.schemas.product import ProductCreate, ProductUpdate, ProductResponse
-from app.presentation.dependencies import get_tenant_context
+from app.presentation.dependencies import get_tenant_context, require_permission
 from app.domain.security.models import TenantContext
 
 
@@ -38,7 +38,7 @@ def create_product(
     product: ProductCreate,
     repository: SQLAlchemyProductRepository = Depends(_get_repository),
     inventory: SQLAlchemyInventoryRepository = Depends(_get_inventory_repository),
-    _ctx: TenantContext = Depends(get_tenant_context),
+    _ctx: TenantContext = Depends(require_permission("product.create")),
 ):
     use_case = CreateProductUseCase(repository)
     # Cadastro + entrada inicial de estoque são UMA transação: se a entrada
@@ -54,6 +54,7 @@ def create_product(
                 created.codigo,
                 created.estoque,
                 reason="Estoque inicial (cadastro de produto)",
+                created_by=_ctx.user_id,
             )
         else:
             repository.db.commit()
@@ -66,7 +67,7 @@ def create_product(
 @router.get("/", response_model=list[ProductResponse])
 def list_products(
     repository: SQLAlchemyProductRepository = Depends(_get_repository),
-    _ctx: TenantContext = Depends(get_tenant_context),
+    _ctx: TenantContext = Depends(require_permission("product.read")),
 ):
     use_case = ListProductsUseCase(repository)
     return use_case.execute()
@@ -76,7 +77,7 @@ def list_products(
 def get_product(
     codigo: str,
     repository: SQLAlchemyProductRepository = Depends(_get_repository),
-    _ctx: TenantContext = Depends(get_tenant_context),
+    _ctx: TenantContext = Depends(require_permission("product.read")),
 ):
     use_case = GetProductUseCase(repository)
     product = use_case.execute(codigo)
@@ -90,10 +91,16 @@ def update_product(
     codigo: str,
     data: ProductUpdate,
     repository: SQLAlchemyProductRepository = Depends(_get_repository),
-    _ctx: TenantContext = Depends(get_tenant_context),
+    _ctx: TenantContext = Depends(require_permission("product.write")),
 ):
+    payload = data.model_dump(exclude_unset=True)
+    if payload.get("estoque") is not None:
+        raise HTTPException(
+            status_code=422,
+            detail="Estoque é gerenciado pelo inventário; use entrada/ajuste em /inventory",
+        )
     use_case = UpdateProductUseCase(repository)
-    product = use_case.execute(codigo, data.model_dump(exclude_unset=True))
+    product = use_case.execute(codigo, payload)
     if not product:
         raise HTTPException(status_code=404, detail="Produto não encontrado")
     return product
@@ -103,7 +110,7 @@ def update_product(
 def disable_product(
     codigo: str,
     repository: SQLAlchemyProductRepository = Depends(_get_repository),
-    _ctx: TenantContext = Depends(get_tenant_context),
+    _ctx: TenantContext = Depends(require_permission("product.write")),
 ):
     use_case = DisableProductUseCase(repository)
     product = use_case.execute(codigo)

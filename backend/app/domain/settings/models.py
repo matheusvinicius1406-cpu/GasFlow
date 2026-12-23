@@ -3,7 +3,7 @@
 DEFAULT_SETTINGS = [
     # (key, category, value, description)
     ("site_name", "general", "GasFlow", "Nome da plataforma"),
-    ("timezone", "general", "America/Sao_Paulo", "Fuso horário padrão"),
+    ("timezone", "general", "America/Belem", "Fuso horário padrão"),
     ("currency", "general", "BRL", "Moeda principal"),
     ("whatsapp_auto_reply", "whatsapp", True, "Resposta automática no WhatsApp"),
     ("whatsapp_agent_enabled", "whatsapp", True, "IA do WhatsApp ativa"),
@@ -67,8 +67,37 @@ DEFAULT_SETTINGS = [
     (
         "commerce.delivery_neighborhoods",
         "operations",
-        [],
-        "Bairros atendidos; vazio = não configurado (bloqueia pedidos pelo site)",
+        [
+            "Cruzeiro",
+            "Ponta Grossa",
+            "Maracuera",
+            "Agulha",
+            "Paracuri",
+            "Campina de Icoaraci",
+            "Águas Negras",
+            "Conjunto Eduardo Angelim",
+            "Conjunto do Riso",
+            "Conjunto Fé em Deus",
+        ],
+        "Bairros atendidos (lista inicial editável); vazio = não configurado",
+    ),
+    (
+        "commerce.weekly_schedule",
+        "operations",
+        {},
+        "Horário por dia da semana (0=seg..6=dom: {start,end} ou null fechado); vazio usa o formato legado",
+    ),
+    (
+        "commerce.depot_latitude",
+        "operations",
+        None,
+        "Latitude oficial do depósito (pendente de confirmação; sem valor bloqueia regras de distância)",
+    ),
+    (
+        "commerce.depot_longitude",
+        "operations",
+        None,
+        "Longitude oficial do depósito (pendente de confirmação)",
     ),
     (
         "commerce.blocked_product_terms",

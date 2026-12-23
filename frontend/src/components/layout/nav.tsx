@@ -38,6 +38,7 @@ import {
   Warehouse,
   Workflow,
   Zap,
+  ClipboardList,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
@@ -98,6 +99,7 @@ export const NAV_GROUPS: NavEntry[] = [
     items: [
       { label: 'Produtos', href: '/app/products', icon: Package },
       { label: 'Estoque', href: '/app/inventory', icon: Warehouse },
+      { label: 'Conferências & Devoluções', href: '/app/inventory-control', icon: ClipboardList },
       { label: 'Notas de Compra', href: '/app/purchase-notes', icon: FileText },
     ],
   },

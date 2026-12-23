@@ -31,6 +31,7 @@ class InventoryRepository(ABC):
         reason: str,
         reference_type: Optional[str] = None,
         reference_id: Optional[str] = None,
+        created_by: Optional[str] = None,
     ) -> dict:
         """ATOMIC: Add stock + create movement in single transaction."""
         ...
@@ -43,12 +44,19 @@ class InventoryRepository(ABC):
         reason: str,
         reference_type: Optional[str] = None,
         reference_id: Optional[str] = None,
+        created_by: Optional[str] = None,
     ) -> dict:
         """ATOMIC: Deduct stock + create movement. Raises INSUFFICIENT_STOCK."""
         ...
 
     @abstractmethod
-    def adjust_stock_atomic(self, product_codigo: str, new_quantity: int, reason: str) -> dict:
+    def adjust_stock_atomic(
+        self,
+        product_codigo: str,
+        new_quantity: int,
+        reason: str,
+        created_by: Optional[str] = None,
+    ) -> dict:
         """ATOMIC: Adjust stock to exact quantity + create movement."""
         ...
 
@@ -60,6 +68,7 @@ class InventoryRepository(ABC):
         reason: str,
         reference_type: Optional[str] = None,
         reference_id: Optional[str] = None,
+        created_by: Optional[str] = None,
     ) -> dict:
         """ATOMIC: Return stock + create movement."""
         ...

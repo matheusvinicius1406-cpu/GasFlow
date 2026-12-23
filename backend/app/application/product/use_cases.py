@@ -77,8 +77,7 @@ class UpdateProductUseCase:
             product.tipo = data["tipo"]
         if data.get("preco") is not None:
             product.atualizar_preco(data["preco"])
-        if data.get("estoque") is not None:
-            product.estoque = data["estoque"]
+        # `estoque` legado não altera saldo: a autoridade é a tabela inventory.
         if data.get("ativo") is not None:
             product.ativo = data["ativo"]
         if data.get("cartao_habilitado") is not None:

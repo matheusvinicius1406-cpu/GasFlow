@@ -37,6 +37,18 @@ from app.infrastructure.repositories.payment_model import PaymentMethodRecord
 # reversível: o termo vive na configuração `commerce.blocked_product_terms`;
 # este default cobre também bases onde a chave ainda não foi semeada.
 DEFAULT_BLOCKED_PRODUCT_TERMS: tuple[str, ...] = ("P45",)
+DEFAULT_TIMEZONE = "America/Belem"
+# Horário padrão decidido para a operação (por dia da semana,
+# 0=segunda .. 6=domingo). Usado quando `commerce.weekly_schedule` tem a chave.
+DEFAULT_WEEKLY_SCHEDULE: Dict[int, Optional[Dict[str, str]]] = {
+    0: {"start": "07:00", "end": "20:00"},
+    1: {"start": "07:00", "end": "20:00"},
+    2: {"start": "07:00", "end": "20:00"},
+    3: {"start": "07:00", "end": "20:00"},
+    4: {"start": "07:00", "end": "20:00"},
+    5: {"start": "07:00", "end": "20:00"},
+    6: {"start": "07:00", "end": "13:00"},
+}
 
 _TERM_SPLIT_RE = re.compile(r"[^A-Z0-9]+")
 
@@ -104,7 +116,8 @@ class CommercialConfig:
     delivery_neighborhoods: List[str] = field(default_factory=list)
     blocked_product_terms: List[str] = field(default_factory=lambda: list(DEFAULT_BLOCKED_PRODUCT_TERMS))
     cancellation_policy: str = ""
-    timezone: str = "America/Sao_Paulo"
+    weekly_schedule: Dict[int, Optional[Dict[str, str]]] = field(default_factory=dict)
+    timezone: str = DEFAULT_TIMEZONE
     payment_methods: List[PaymentMethodOption] = field(default_factory=list)
     missing_config: List[str] = field(default_factory=list)
 
@@ -133,6 +146,18 @@ class CommercialConfig:
         )
 
     def is_open_at(self, now: datetime) -> bool:
+        if self.weekly_schedule:
+            day_cfg = self.weekly_schedule.get(now.weekday())
+            if not day_cfg:
+                return False
+            start = str(day_cfg.get("start") or "")
+            end = str(day_cfg.get("end") or "")
+            if not (re.match(r"^\d{2}:\d{2}$", start) and re.match(r"^\d{2}:\d{2}$", end)):
+                return False
+            current = now.strftime("%H:%M")
+            if start <= end:
+                return start <= current <= end
+            return current >= start or current <= end
         if not self.working_days or not self._hours_valid():
             return False
         if now.weekday() not in self.working_days:
@@ -166,6 +191,9 @@ class CommercialConfig:
                 "end": self.opening_hours_end,
             },
             "working_days": self.working_days,
+            "weekly_schedule": {
+                str(day): cfg for day, cfg in sorted(self.weekly_schedule.items())
+            },
             "delivery_neighborhoods": self.delivery_neighborhoods,
             "payment_methods": [
                 {"code": option.code, "name": option.name}
@@ -211,6 +239,30 @@ def _as_hours(value: Any) -> tuple[str, str]:
     return "", ""
 
 
+def _as_weekly_schedule(value: Any) -> Dict[int, Optional[Dict[str, str]]]:
+    if not isinstance(value, dict) or not value:
+        return {}
+    result: Dict[int, Optional[Dict[str, str]]] = {}
+    for raw_day, raw_cfg in value.items():
+        try:
+            day = int(raw_day)
+        except (TypeError, ValueError):
+            continue
+        if day < 0 or day > 6:
+            continue
+        if raw_cfg is None or raw_cfg is False:
+            result[day] = None
+            continue
+        if not isinstance(raw_cfg, dict):
+            continue
+        start = str(raw_cfg.get("start") or "").strip()
+        end = str(raw_cfg.get("end") or "").strip()
+        if not (re.match(r"^\d{2}:\d{2}$", start) and re.match(r"^\d{2}:\d{2}$", end)):
+            continue
+        result[day] = {"start": start, "end": end}
+    return result
+
+
 def load_blocked_product_terms(db: Session, tenant_id: str = "default") -> List[str]:
     """Termos bloqueados para novas vendas (config reversível).
 
@@ -238,6 +290,9 @@ def load_commercial_config(db: Session, tenant_id: str = "default") -> Commercia
         "commerce.delivery_neighborhoods",
         "commerce.blocked_product_terms",
         "commerce.cancellation_policy",
+        "commerce.weekly_schedule",
+        "commerce.depot_latitude",
+        "commerce.depot_longitude",
         "timezone",
     ):
         values[key] = service.get_value(key)
@@ -257,7 +312,8 @@ def load_commercial_config(db: Session, tenant_id: str = "default") -> Commercia
         delivery_neighborhoods=_as_str_list(values.get("commerce.delivery_neighborhoods")),
         blocked_product_terms=blocked_terms,
         cancellation_policy=str(values.get("commerce.cancellation_policy") or "").strip(),
-        timezone=str(values.get("timezone") or "America/Sao_Paulo").strip() or "America/Sao_Paulo",
+        weekly_schedule=_as_weekly_schedule(values.get("commerce.weekly_schedule")),
+        timezone=str(values.get("timezone") or DEFAULT_TIMEZONE).strip() or DEFAULT_TIMEZONE,
     )
 
     rows = (
@@ -293,8 +349,8 @@ def load_commercial_config(db: Session, tenant_id: str = "default") -> Commercia
     return config
 
 
-def now_in_timezone(tz_name: str = "America/Sao_Paulo") -> datetime:
+def now_in_timezone(tz_name: str = DEFAULT_TIMEZONE) -> datetime:
     try:
-        return datetime.now(ZoneInfo(tz_name or "America/Sao_Paulo"))
+        return datetime.now(ZoneInfo(tz_name or DEFAULT_TIMEZONE))
     except Exception:
         return datetime.now()
