@@ -322,3 +322,21 @@ Próximos passos dependem de decisões/dados do proprietário: cadastrar catálo
 e regras comerciais reais no `default`, parear WhatsApp, homologar o Driver e
 aprovar a implantação do n8n. A Etapa 2/3/4/5 não avançam além do que está
 registrado sem essas aprovações.
+
+---
+
+## Adendo — correção pós-CI (23/12/2026)
+
+- A CI do commit `104aa1a` passou em Frontend, Backend, WhatsApp, Migrations,
+  Desktop, Driver e Agent, além de E2E e Build & Push.
+- O job **Trivy** falhou no scan do **Agent** por vulnerabilidades reais e
+  corrigíveis: `domutils 3.2.2` (`CVE-2026-145164` e `CVE-2026-145165`, HIGH),
+  corrigidas em `4.1.0`, trazido pela cadeia
+  `node-html-parser@6.1.13 → css-select@5.2.2 → domutils@3.2.2`.
+- Correção aplicada: atualizado `agent/` para `node-html-parser@9.0.23`
+  (CommonJS preservado), que resolve `css-select@7.0.0` e `domutils@4.1.2`.
+  Nenhuma regra de negócio ou código do Agent foi alterado.
+- Validação local: `npm audit` → **0 vulnerabilidades**; `npm run typecheck`,
+  `npm run build` e `npm test` → **31 passed, exit 0**.
+- Novo commit e republicação em `origin/main`; CI, E2E e Build & Push
+  revalidados (resultado no fechamento desta missão).
