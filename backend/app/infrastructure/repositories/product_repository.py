@@ -71,11 +71,14 @@ class SQLAlchemyProductRepository(TenantMixin, ProductRepository):
             ativo=entity.ativo,
         )
 
-    def criar(self, product: Product) -> Product:
+    def criar(self, product: Product, *, commit: bool = True) -> Product:
         model = self._to_model(product)
         model.tenant_id = self.tenant_id
         self.db.add(model)
-        self.db.commit()
+        if commit:
+            self.db.commit()
+        else:
+            self.db.flush()
         self.db.refresh(model)
         return self._to_entity(model)
 

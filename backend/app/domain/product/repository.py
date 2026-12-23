@@ -11,8 +11,12 @@ class ProductRepository(ABC):
     """Interface abstrata para repositório de produtos."""
 
     @abstractmethod
-    def criar(self, product: Product) -> Product:
-        """Cria um novo produto no banco."""
+    def criar(self, product: Product, *, commit: bool = True) -> Product:
+        """Cria um novo produto no banco.
+
+        `commit=False` deixa a transação aberta para quem chamou combinar a
+        criação com outra escrita atômica (ex.: entrada inicial de estoque).
+        """
         ...
 
     @abstractmethod

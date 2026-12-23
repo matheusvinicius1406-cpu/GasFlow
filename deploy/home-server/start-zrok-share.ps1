@@ -52,6 +52,7 @@ $script:LogFile = Join-Path $LogDir 'zrok-share.log'
 $script:Utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
 $script:LockStatus = 'UNKNOWN'
 $script:ActiveManagedPid = 0
+$script:ActiveShareToken = ''
 
 if ($MaxLogBytes -lt 1024) { $MaxLogBytes = 1024 }
 if ($MaxLogFiles -lt 2) { $MaxLogFiles = 2 }
@@ -84,11 +85,48 @@ function Invoke-LogRotation {
     }
 }
 
+function Protect-LogText {
+    param([string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return $Text }
+    $result = $Text
+    if (-not [string]::IsNullOrWhiteSpace($script:ActiveShareToken)) {
+        $result = $result.Replace($script:ActiveShareToken, '<redacted>')
+    }
+    # `--share-token <token>` (com ou sem aspas, separado por espaco ou '=').
+    $result = [regex]::Replace($result, '(?i)(--share-token(?:\s+|=))("[^"]*"|\S+)', '$1<redacted>')
+    # `share-token=...`, `shareToken: "..."`, `share_token=...`.
+    $result = [regex]::Replace($result, '(?i)((?:share[-_]?token)"?\s*[:=]\s*"?)[A-Za-z0-9][A-Za-z0-9._-]*', '$1<redacted>')
+    # `tokens=[a,b]`.
+    $result = [regex]::Replace($result, '(?i)(\btokens\s*=\s*)\[[^\]]*\]', '$1[<redacted>]')
+    # `token=...`.
+    $result = [regex]::Replace($result, '(?i)(\btoken\s*=\s*)[^\s,;]+', '$1<redacted>')
+    return $result
+}
+
+function Repair-HistoricalLogs {
+    $files = New-Object System.Collections.ArrayList
+    if (Test-Path -LiteralPath $script:LogFile) { [void]$files.Add($script:LogFile) }
+    for ($i = 1; $i -lt $MaxLogFiles; $i++) {
+        $candidate = '{0}.{1}' -f $script:LogFile, $i
+        if (Test-Path -LiteralPath $candidate) { [void]$files.Add($candidate) }
+    }
+    foreach ($file in $files) {
+        try {
+            $original = [System.IO.File]::ReadAllText($file, $script:Utf8NoBom)
+            $clean = Protect-LogText -Text $original
+            if ($clean -ne $original) {
+                [System.IO.File]::WriteAllText($file, $clean, $script:Utf8NoBom)
+            }
+        } catch { }
+    }
+}
+
 function Write-Log {
     param(
         [string]$Level,
         [string]$Message
     )
+    $Message = Protect-LogText -Text $Message
     $line = '{0} [{1}] {2}' -f (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss.fffK'), $Level, $Message
     try {
         if (-not (Test-Path -LiteralPath $LogDir)) {
@@ -444,6 +482,7 @@ function Find-ActiveShare {
         Write-Log WARN ("MULTIPLE_ACTIVE_SHARES count={0} tokens=[{1}]" -f $candidateShares.Count, ((@($candidateShares) | ForEach-Object { $_.ShareToken }) -join ','))
     }
     $chosen = @($candidateShares | Sort-Object CreatedAt | Select-Object -First 1)[0]
+    $script:ActiveShareToken = [string]$chosen.ShareToken
     return [pscustomobject]@{ Success = $true; ShareToken = [string]$chosen.ShareToken; FrontendEndpoints = @($chosen.FrontendEndpoints); Error = '' }
 }
 
@@ -635,6 +674,7 @@ function Start-ManagedShare {
     param([string]$ShareToken = '')
     $attachWorker = -not [string]::IsNullOrWhiteSpace($ShareToken)
     if ($attachWorker) {
+        $script:ActiveShareToken = $ShareToken
         if ($ShareToken -notmatch '^[A-Za-z0-9]+$') { throw ('invalid share token: ' + $ShareToken) }
         $arguments = @('share', 'public', $TargetUrl, '--subordinate', '--backend-mode', 'proxy', '--share-token', $ShareToken)
         $mode = 'attach'
@@ -758,6 +798,7 @@ function Start-ManagedShare {
 }
 
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
+Repair-HistoricalLogs
 if (-not (Test-Path -LiteralPath $ZrokPath -PathType Leaf)) {
     Write-Log ERROR ("ZROK_NOT_FOUND path={0}" -f $ZrokPath)
     exit 1

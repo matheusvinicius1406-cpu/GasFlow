@@ -15,7 +15,7 @@ class CreateProductUseCase:
     def __init__(self, repository: ProductRepository):
         self.repository = repository
 
-    def execute(self, data: dict) -> Product:
+    def execute(self, data: dict, *, commit: bool = True) -> Product:
         codigo = self.repository.proximo_codigo()
 
         product = Product(
@@ -35,6 +35,8 @@ class CreateProductUseCase:
             updated_at=datetime.utcnow(),
         )
 
+        if not commit:
+            return self.repository.criar(product, commit=False)
         return self.repository.criar(product)
 
 

@@ -100,4 +100,11 @@ Se a tarefa já estiver rodando, não inicie um segundo supervisor: o lock e
 - Sonda de saúde recicla worker conectado mas sem service updates.
 - Backoff progressivo (5 s até 60 s) e reset após execução saudável.
 - Logs rotativos por tamanho (`5 MB`, 5 arquivos), sem tokens ou segredos.
+- Redação obrigatória em `Write-Log` (`Protect-LogText`): `--share-token`,
+  `token=`, `tokens=[...]` e o token ativo viram `<redacted>` antes de qualquer
+  gravação ou saída no console.
+- `Repair-HistoricalLogs` redige logs antigos no início do supervisor, sem
+  remover as evidências não sensíveis.
+- Testes: `backend/tests/test_prod_stack_config.py` valida a redação via
+  PowerShell real e o parser do script.
 - O supervisor nunca recria nem renomeia a reserva; somente reanexa.

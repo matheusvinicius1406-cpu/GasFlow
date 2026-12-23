@@ -20,6 +20,12 @@ const productSchema = z
     cartao_habilitado: z.boolean(),
     preco_cartao_1x: z.number().min(0).nullable(),
     preco_cartao_2x: z.number().min(0).nullable(),
+    descricao: z.string().max(2000, 'Descrição muito longa').nullable().optional(),
+    unidade: z.string().max(20, 'Unidade muito longa').nullable().optional(),
+    imagem_url: z
+      .union([z.string().url('Informe uma URL válida para a imagem'), z.literal(''), z.null()])
+      .optional(),
+    ativo: z.boolean().optional(),
   })
   .refine(
     (d) => !d.cartao_habilitado || (d.preco_cartao_1x !== null && d.preco_cartao_1x > 0),
@@ -55,6 +61,10 @@ export function ProductFormPage() {
       cartao_habilitado: false,
       preco_cartao_1x: null,
       preco_cartao_2x: null,
+      descricao: '',
+      unidade: 'UN',
+      imagem_url: '',
+      ativo: true,
     },
   })
   const cartaoHabilitado = watch('cartao_habilitado')
@@ -69,17 +79,28 @@ export function ProductFormPage() {
         cartao_habilitado: product.cartao_habilitado ?? false,
         preco_cartao_1x: product.preco_cartao_1x ?? null,
         preco_cartao_2x: product.preco_cartao_2x ?? null,
+        descricao: product.descricao ?? '',
+        unidade: product.unidade ?? 'UN',
+        imagem_url: product.imagem_url ?? '',
+        ativo: product.ativo ?? true,
       })
     }
   }, [product, isEdit, reset])
 
   const onSubmit = async (data: ProductFormData) => {
+    const payload = {
+      ...data,
+      descricao: data.descricao?.trim() || null,
+      unidade: data.unidade?.trim() || null,
+      imagem_url: data.imagem_url?.trim() || null,
+      ativo: data.ativo ?? true,
+    }
     try {
       if (isEdit && codigo) {
-        await updateProduct.mutateAsync({ codigo, data })
+        await updateProduct.mutateAsync({ codigo, data: payload })
         navigate(`/app/products/${codigo}`)
       } else {
-        const created = await createProduct.mutateAsync(data)
+        const created = await createProduct.mutateAsync(payload)
         navigate(`/app/products/${created.codigo}`)
       }
     } catch {
@@ -191,6 +212,63 @@ export function ProductFormPage() {
                   <p className="text-xs text-destructive">{errors.estoque.message}</p>
                 )}
               </div>
+
+              <div className="space-y-2">
+                <label htmlFor="unidade" className="text-sm font-medium text-foreground">
+                  Unidade
+                </label>
+                <Input
+                  id="unidade"
+                  {...register('unidade')}
+                  placeholder="Ex: UN, kg, L"
+                />
+                {errors.unidade && (
+                  <p className="text-xs text-destructive">{errors.unidade.message}</p>
+                )}
+              </div>
+
+              <div className="space-y-2 md:col-span-2">
+                <label htmlFor="descricao" className="text-sm font-medium text-foreground">
+                  Descrição
+                </label>
+                <textarea
+                  id="descricao"
+                  rows={2}
+                  maxLength={2000}
+                  {...register('descricao')}
+                  placeholder="Descrição exibida na vitrine (opcional)"
+                  className="flex min-h-[64px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                />
+                {errors.descricao && (
+                  <p className="text-xs text-destructive">{errors.descricao.message}</p>
+                )}
+              </div>
+
+              <div className="space-y-2 md:col-span-2">
+                <label htmlFor="imagem_url" className="text-sm font-medium text-foreground">
+                  URL da imagem
+                </label>
+                <Input
+                  id="imagem_url"
+                  type="url"
+                  {...register('imagem_url')}
+                  placeholder="https://... (opcional)"
+                />
+                {errors.imagem_url && (
+                  <p className="text-xs text-destructive">{errors.imagem_url.message}</p>
+                )}
+              </div>
+
+              {isEdit && (
+                <label className="flex items-center gap-2 text-sm font-medium text-foreground md:col-span-2">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 accent-primary"
+                    {...register('ativo')}
+                  />
+                  Produto ativo (disponível para novas vendas)
+                </label>
+              )}
             </div>
 
             {/* Pagamento no cartão (opcional por produto) */}

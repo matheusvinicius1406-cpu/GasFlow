@@ -234,7 +234,7 @@ export function useCreateProduct() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: async (data: Omit<Product, 'codigo' | 'ativo' | 'created_at' | 'updated_at'>) => {
+    mutationFn: async (data: Omit<Product, 'codigo' | 'created_at' | 'updated_at'>) => {
       const { data: created } = await api.products.create(data)
       return created as Product
     },

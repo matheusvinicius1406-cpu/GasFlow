@@ -56,6 +56,9 @@ export interface Product {
   cartao_habilitado: boolean
   preco_cartao_1x: number | null
   preco_cartao_2x: number | null
+  descricao?: string | null
+  unidade?: string | null
+  imagem_url?: string | null
   created_at: string
   updated_at: string
 }

@@ -294,6 +294,54 @@ def test_zrok_supervisor_is_single_instance_foreground_and_never_deletes_share()
     assert "RECOVERY_SCHEDULED" in supervisor
     assert "Invoke-LogRotation" in supervisor
     assert "MaxLogBytes" in supervisor
+    # Segredos nunca chegam aos logs: redacao no Write-Log e reparo historico.
+    assert "function Protect-LogText" in supervisor
+    assert "function Repair-HistoricalLogs" in supervisor
+    assert "$Message = Protect-LogText -Text $Message" in supervisor
+    assert "Repair-HistoricalLogs" in supervisor
+    assert "'--share-token" in supervisor or "--share-token(?:\\s+|=)" in supervisor
+    assert "tokens\\s*=" in supervisor
+    assert "token\\s*=" in supervisor
+    assert "ActiveShareToken" in supervisor
+
+
+def test_zrok_supervisor_redacts_secrets_in_powershell() -> None:
+    """Executa Protect-LogText no Windows PowerShell real e confirma a redacao."""
+    import shutil
+    import subprocess
+
+    powershell = shutil.which("powershell") or shutil.which("pwsh")
+    if not powershell:
+        pytest.skip("PowerShell indisponivel neste ambiente")
+    supervisor = (REPO_ROOT / "deploy" / "home-server" / "start-zrok-share.ps1").read_text(
+        encoding="utf-8"
+    )
+    start = supervisor.index("function Protect-LogText")
+    end = supervisor.index("function Repair-HistoricalLogs")
+    function_text = supervisor[start:end]
+    script = (
+        "$script:ActiveShareToken = 'tokKnown123'\n"
+        + function_text
+        + "\n"
+        + "$line = 'ATTACH_EXISTING_SHARE token=abc123 frontends=[x] target=http://127.0.0.1:80'\n"
+        + "$line2 = 'START_ZROK mode=attach args=share public http://127.0.0.1:80 --subordinate --share-token xyz789'\n"
+        + "$line3 = 'MULTIPLE_ACTIVE_SHARES count=2 tokens=[aaa111,bbb222]'\n"
+        + "$line4 = 'ZROK_OUT share token tokKnown123 emitted'\n"
+        + "foreach ($l in @($line, $line2, $line3, $line4)) { Protect-LogText -Text $l }\n"
+    )
+    result = subprocess.run(
+        [powershell, "-NoProfile", "-NonInteractive", "-Command", script],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    out = result.stdout
+    for leaked in ("abc123", "xyz789", "aaa111", "bbb222", "tokKnown123"):
+        assert leaked not in out, f"token vazou no log: {leaked}\n{out}"
+    assert "<redacted>" in out
+    assert "http://127.0.0.1:80" in out
+    assert "ATTACH_EXISTING_SHARE" in out
 
 
 def test_zrok_task_installer_is_persistent_single_instance() -> None:

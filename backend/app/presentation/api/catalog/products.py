@@ -41,17 +41,25 @@ def create_product(
     _ctx: TenantContext = Depends(get_tenant_context),
 ):
     use_case = CreateProductUseCase(repository)
-    created = use_case.execute(product.model_dump())
-    # `estoque` do cadastro é entrada inicial de verdade: desde a FASE 7 a
-    # autoridade é a tabela `inventory`. Sem esta semeadura o produto nascia
-    # com estoque no cadastro e o primeiro pedido recusava com
-    # "Estoque insuficiente ... Disponível: 0".
-    if created.estoque > 0:
-        inventory.add_stock_atomic(
-            created.codigo,
-            created.estoque,
-            reason="Estoque inicial (cadastro de produto)",
-        )
+    # Cadastro + entrada inicial de estoque são UMA transação: se a entrada
+    # falhar, o produto não pode ficar cadastrado com saldo inconsistente.
+    try:
+        created = use_case.execute(product.model_dump(), commit=False)
+        # `estoque` do cadastro é entrada inicial de verdade: desde a FASE 7 a
+        # autoridade é a tabela `inventory`. Sem esta semeadura o produto nascia
+        # com estoque no cadastro e o primeiro pedido recusava com
+        # "Estoque insuficiente ... Disponível: 0".
+        if created.estoque > 0:
+            inventory.add_stock_atomic(
+                created.codigo,
+                created.estoque,
+                reason="Estoque inicial (cadastro de produto)",
+            )
+        else:
+            repository.db.commit()
+    except Exception:
+        repository.db.rollback()
+        raise
     return created
 
 
