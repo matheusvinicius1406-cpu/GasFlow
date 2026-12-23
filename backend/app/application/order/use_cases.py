@@ -44,6 +44,15 @@ class CreateOrderUseCase:
         # caso de uso continue testável sem banco configurado; (b) chamadores
         # antigos (importação, ferramentas de IA) não quebrem.
         pricing_repo=None,
+        # Termos bloqueados para novas vendas (ex.: P45). None = resolve da
+        # configuração do tenant (fallback default) para o bloqueio ser
+        # reversível sem alterar código.
+        blocked_product_terms: Optional[List[str]] = None,
+        # Importação de integração: o pedido traz o preço unitário praticado
+        # na origem. Desligado por padrão para que nenhum outro caminho
+        # (público, API, WhatsApp) escolha preço; as demais regras comerciais
+        # (produto ativo/bloqueado, estoque, unit_price > 0) continuam valendo.
+        accept_item_price: bool = False,
     ):
         self.order_repo = order_repo
         self.order_item_repo = order_item_repo
@@ -51,6 +60,24 @@ class CreateOrderUseCase:
         self.product_repo = product_repo
         self.inventory_repo = inventory_repo
         self.pricing_repo = pricing_repo
+        self.blocked_product_terms = self._resolve_blocked_terms(blocked_product_terms)
+        self.accept_item_price = bool(accept_item_price)
+
+    def _resolve_blocked_terms(self, explicit: Optional[List[str]]) -> List[str]:
+        if explicit is not None:
+            return list(explicit)
+        db = getattr(self.product_repo, "db", None)
+        tenant_id = getattr(self.product_repo, "tenant_id", None)
+        if db is not None and tenant_id:
+            try:
+                from app.application.commerce.config import load_blocked_product_terms
+
+                return load_blocked_product_terms(db, tenant_id)
+            except Exception:  # noqa: BLE001 — config indisponível não amplia venda
+                pass
+        from app.application.commerce.config import DEFAULT_BLOCKED_PRODUCT_TERMS
+
+        return list(DEFAULT_BLOCKED_PRODUCT_TERMS)
 
     def _unit_price(self, product, segment: Optional[str]) -> Decimal:
         """Preço unitário do produto para o segmento do cliente.
@@ -68,11 +95,16 @@ class CreateOrderUseCase:
         # Decimal ponta a ponta: nada de float(override) no meio do cálculo.
         return non_negative_money(override) if override is not None else non_negative_money(product.preco)
 
-    def _available_stock(self, product) -> float:
+    def _available_stock(self, product) -> int:
         """Estoque disponível: Inventory (FASE 7.1) com fallback a Product.estoque."""
         if self.inventory_repo:
             inv = self.inventory_repo.get_by_product(product.codigo)
-            return inv.quantity if inv else 0
+            if not inv:
+                return 0
+            available = getattr(inv, "available_quantity", None)
+            if available is not None:
+                return available
+            return max(0, inv.quantity - getattr(inv, "reserved_quantity", 0))
         # Backward compatibility: fallback to Product.estoque
         return product.estoque
 
@@ -85,6 +117,11 @@ class CreateOrderUseCase:
         if not product.ativo:
             raise ValueError(f"Produto {product.nome} está desativado")
 
+        from app.application.commerce.config import product_matches_blocked_terms
+
+        if product_matches_blocked_terms(product, self.blocked_product_terms):
+            raise ValueError(f"Produto {product.nome} está bloqueado para novas vendas")
+
         quantity = item_data.get("quantity", 1)
         if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
             raise ValueError(f"Quantidade inválida para {product.nome}")
@@ -95,7 +132,17 @@ class CreateOrderUseCase:
                 f"Estoque insuficiente para {product.nome}. Disponível: {available}, solicitado: {quantity}"
             )
 
-        unit_price = self._unit_price(product, segment)
+        if self.accept_item_price and item_data.get("unit_price") is not None:
+            # Preço praticado na origem (importação): convertido em Decimal e
+            # sujeito à mesma validação comercial de preço positivo.
+            try:
+                unit_price = non_negative_money(item_data["unit_price"])
+            except ValueError as exc:
+                raise ValueError(f"Preço inválido para {product.nome}") from exc
+        else:
+            unit_price = self._unit_price(product, segment)
+        if unit_price <= 0:
+            raise ValueError(f"Preço do produto {product.nome} não configurado para venda")
         item = OrderItem(
             order_codigo=codigo,
             product_codigo=product.codigo,
@@ -126,6 +173,13 @@ class CreateOrderUseCase:
             raise ValueError("Pedido deve ter pelo menos um item")
         for item_data in items_data:
             self._build_item(item_data, "000000")
+
+    def quote_subtotal(self, items_data: list, segment: Optional[str] = None) -> Decimal:
+        """Subtotal calculado sem persistir (para regras comerciais prévias)."""
+        if not items_data:
+            raise ValueError("Pedido deve ter pelo menos um item")
+        _items, subtotal = self._build_items(items_data, "000000", segment)
+        return subtotal
 
     def _build_address_snapshot(self, client, data: dict) -> str:
         # Snapshot explícito (ex.: pedido público com endereço informado na
@@ -184,6 +238,11 @@ class CreateOrderUseCase:
         # 6. Financial calculation
         delivery_fee, discount, total = self._build_totals(data, subtotal)
 
+        # 6b. Reserva de estoque do pedido (bloqueia venda dupla). Falha aqui
+        # não cria pedido nem movimento; a conversão em baixa física acontece
+        # na entrega DELIVERED e a liberação no cancelamento.
+        self._reserve_stock(codigo, order_items)
+
         # 7. Create order
         order = Order(
             codigo=codigo,
@@ -202,13 +261,36 @@ class CreateOrderUseCase:
             updated_at=datetime.utcnow(),
         )
 
-        order = self.order_repo.criar(order)
+        try:
+            order = self.order_repo.criar(order)
 
-        # Save items
-        for item in order_items:
-            self.order_item_repo.criar(item)
+            # Save items
+            for item in order_items:
+                self.order_item_repo.criar(item)
+        except Exception:
+            self._release_stock(codigo)
+            raise
 
         return order
+
+    def _reserve_stock(self, order_codigo: str, order_items: list) -> None:
+        reserve = getattr(self.inventory_repo, "reserve_order_stock", None)
+        if self.inventory_repo is None or reserve is None:
+            return
+        quantities: dict = {}
+        for item in order_items:
+            quantities[item.product_codigo] = quantities.get(item.product_codigo, 0) + int(item.quantity)
+        if quantities:
+            reserve(order_codigo, quantities)
+
+    def _release_stock(self, order_codigo: str) -> None:
+        release = getattr(self.inventory_repo, "release_order_reservations", None)
+        if release is None:
+            return
+        try:
+            release(order_codigo, reason=f"Falha ao criar pedido #{order_codigo}")
+        except Exception:  # noqa: BLE001 — falha original prevalece
+            pass
 
 
 class GetOrderUseCase:
@@ -300,7 +382,16 @@ class UpdateOrderStatusUseCase:
         updated = self.repository.atualizar_status(codigo, order_status)
         if updated and order_status == OrderStatus.CONFIRMED:
             self._criar_recebivel(updated)
+        if updated and order_status == OrderStatus.CANCELLED:
+            self._liberar_reservas(updated)
         return updated
+
+    def _liberar_reservas(self, order: Order) -> None:
+        """Libera a reserva de estoque do pedido cancelado (idempotente)."""
+        release = getattr(self.inventory_repo, "release_order_reservations", None)
+        if release is None:
+            return
+        release(order.codigo, reason=f"Cancelamento do pedido #{order.codigo}")
 
     def _criar_recebivel(self, order: Order) -> None:
         """Cria o recebível do pedido quando ele é confirmado (FASE 8).

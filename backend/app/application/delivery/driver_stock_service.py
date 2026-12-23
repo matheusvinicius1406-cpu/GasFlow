@@ -132,7 +132,14 @@ class DriverStockService:
 
     # ── Entrega (débito do entregador) ────────────────────
 
-    def apply_delivery_debit(self, driver_id: str, quantities: Dict[str, int], delivery_id: str) -> None:
+    def apply_delivery_debit(
+        self,
+        driver_id: str,
+        quantities: Dict[str, int],
+        delivery_id: str,
+        *,
+        commit: bool = True,
+    ) -> None:
         """Decrementa full_tanks_loaded por produto na entrega DELIVERED.
 
         Idempotente: se já existe evento DELIVERY para (driver, delivery,
@@ -172,9 +179,19 @@ class DriverStockService:
                 reference_type="DELIVERY",
                 reference_id=delivery_id,
             )
-        self.db.commit()
+        if commit:
+            self.db.commit()
+        else:
+            self.db.flush()
 
-    def reverse_delivery_debit(self, driver_id: str, quantities: Dict[str, int], delivery_id: str) -> None:
+    def reverse_delivery_debit(
+        self,
+        driver_id: str,
+        quantities: Dict[str, int],
+        delivery_id: str,
+        *,
+        commit: bool = True,
+    ) -> None:
         """Reverte o débito do entregador quando a entrega é cancelada
         após DELIVERED (espelho do reverse_delivery_stock_atomic da base).
         Idempotente por evento RETURN com reference_id da entrega.
@@ -208,7 +225,10 @@ class DriverStockService:
                 reference_type="DELIVERY",
                 reference_id=delivery_id,
             )
-        self.db.commit()
+        if commit:
+            self.db.commit()
+        else:
+            self.db.flush()
 
     # ── Avaria ────────────────────────────────────────────
 

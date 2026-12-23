@@ -193,6 +193,12 @@ class CreateDeliveryRequest(BaseModel):
     priority: str = "NORMAL"
 
 
+class CreateDeliveryFromOrderRequest(BaseModel):
+    notes: Optional[str] = None
+    priority: str = "NORMAL"
+    scheduled_at: Optional[str] = None
+
+
 class AssignRequest(BaseModel):
     driver_id: str
     vehicle_id: Optional[str] = None
@@ -253,11 +259,9 @@ async def create_delivery(req: CreateDeliveryRequest, ctx: TenantContext = Depen
     try:
         repo = SQLAlchemyDeliveryPersistenceRepository(db, tenant_id)
 
-        # Check duplicate order via DB
-        existing = repo.list_deliveries(driver_id=None, limit=1000)
-        for d in existing:
-            if d.order_id == req.order_id:
-                raise HTTPException(400, "Delivery already exists for this order")
+        # Check duplicate order via DB (consulta direta pelo pedido, sem teto de listagem)
+        if repo.get_delivery_by_order(req.order_id) is not None:
+            raise HTTPException(400, "Delivery already exists for this order")
 
         import uuid as _uuid
 
@@ -276,7 +280,138 @@ async def create_delivery(req: CreateDeliveryRequest, ctx: TenantContext = Depen
             priority=priority,
             scheduled_at=scheduled_at,
         )
+        from app.domain.events.event_bus import EventType, publish_delivery_event
+
+        publish_delivery_event(
+            EventType.DELIVERY_CREATED,
+            record.delivery_id,
+            tenant_id,
+            data={
+                "delivery_id": record.delivery_id,
+                "order_id": record.order_id,
+                "customer_codigo": record.customer_codigo,
+                "status": record.status,
+                "priority": record.priority,
+            },
+        )
         return {"success": True, "delivery": record.to_dict()}
+    finally:
+        db.close()
+
+
+@router.get("/orders/{order_codigo}/delivery")
+async def get_order_delivery(order_codigo: str, ctx: TenantContext = Depends(get_tenant_context)):
+    """Entrega vinculada ao pedido (404 quando ainda não existe)."""
+    _require_dispatch_read(ctx)
+
+    from sqlalchemy.orm import Session as DBSession
+    from app.infrastructure.database.init_db import engine
+    from app.infrastructure.repositories.delivery_persistence_repository import SQLAlchemyDeliveryPersistenceRepository
+
+    db = DBSession(bind=engine)
+    try:
+        repo = SQLAlchemyDeliveryPersistenceRepository(db, ctx.tenant_id)
+        delivery = repo.get_delivery_by_order(order_codigo)
+        if not delivery:
+            raise HTTPException(404, "Delivery not found for this order")
+        return {"delivery": delivery.to_dict()}
+    finally:
+        db.close()
+
+
+@router.post("/orders/{order_codigo}/delivery")
+async def create_order_delivery(
+    order_codigo: str,
+    req: Optional[CreateDeliveryFromOrderRequest] = None,
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """Cria a entrega a partir do pedido cadastrado (idempotente).
+
+    Reaproveita cliente/endereço do pedido; os dados do corpo (quando há)
+    só ajustam notas/prioridade/agendamento. Repete a chamada e devolve a
+    mesma entrega (`created: false`), sem duplicar registros.
+    """
+    _require_dispatch_mutation(ctx)
+
+    from sqlalchemy.orm import Session as DBSession
+    from app.domain.events.event_bus import EventType, publish_delivery_event
+    from app.infrastructure.database.init_db import engine
+    from app.infrastructure.repositories.client_model import ClientModel
+    from app.infrastructure.repositories.delivery_persistence_repository import SQLAlchemyDeliveryPersistenceRepository
+    from app.infrastructure.repositories.order_model import OrderModel
+
+    payload = req or CreateDeliveryFromOrderRequest()
+    priority = (payload.priority or "NORMAL").strip().upper()
+    if priority not in _VALID_PRIORITIES:
+        raise HTTPException(422, f"Invalid priority: {payload.priority}")
+    scheduled_at = _parse_iso_datetime(payload.scheduled_at, "scheduled_at") if payload.scheduled_at else None
+
+    db = DBSession(bind=engine)
+    try:
+        repo = SQLAlchemyDeliveryPersistenceRepository(db, ctx.tenant_id)
+        existing = repo.get_delivery_by_order(order_codigo)
+        if existing is not None:
+            return {"success": True, "created": False, "delivery": existing.to_dict()}
+
+        order = (
+            db.query(OrderModel)
+            .filter(OrderModel.tenant_id == ctx.tenant_id, OrderModel.codigo == order_codigo)
+            .first()
+        )
+        if order is None:
+            raise HTTPException(404, "Order not found")
+        if (order.status or "").upper() in ("CANCELLED", "DELIVERED"):
+            raise HTTPException(409, f"Cannot create delivery for order in status {order.status}")
+
+        client = (
+            db.query(ClientModel)
+            .filter(ClientModel.tenant_id == ctx.tenant_id, ClientModel.codigo == order.client_codigo)
+            .first()
+        )
+        if client is not None:
+            address = {
+                "street": client.rua or "",
+                "number": client.numero or "",
+                "complement": client.complemento or "",
+                "neighborhood": client.bairro or "",
+                "city": client.cidade or "",
+                "state": client.uf or "",
+                "zip_code": client.cep or "",
+                "reference": client.referencia or "",
+                "lat": client.lat,
+                "lng": client.lng,
+            }
+            customer_name = client.nome or ""
+        else:
+            address = {"street": order.address_snapshot or ""}
+            customer_name = ""
+
+        import uuid as _uuid
+
+        record = repo.create_delivery(
+            delivery_id=str(_uuid.uuid4()),
+            order_id=order_codigo,
+            customer_codigo=order.client_codigo or "",
+            customer_name=customer_name,
+            address=address,
+            notes=payload.notes if payload.notes is not None else (order.notes or ""),
+            priority=priority,
+            scheduled_at=scheduled_at,
+        )
+        publish_delivery_event(
+            EventType.DELIVERY_CREATED,
+            record.delivery_id,
+            ctx.tenant_id,
+            data={
+                "delivery_id": record.delivery_id,
+                "order_id": record.order_id,
+                "customer_codigo": record.customer_codigo,
+                "status": record.status,
+                "priority": record.priority,
+                "source": "order",
+            },
+        )
+        return {"success": True, "created": True, "delivery": record.to_dict()}
     finally:
         db.close()
 
@@ -595,30 +730,57 @@ async def update_delivery_status(
         if not delivery:
             raise HTTPException(404, "Delivery not found")
 
-        if req.status == "EN_ROUTE":
-            result = del_repo.start_delivery(delivery_id, delivery.version, delivery.driver_id or "")
-        elif req.status == "ARRIVED":
-            result = del_repo.arrive_delivery(delivery_id, delivery.version)
-        elif req.status == "DELIVERED":
-            result = del_repo.complete_delivery(
-                delivery_id,
-                delivery.version,
-                proof_type=req.proof_type,
-            )
-        elif req.status == "FAILED":
-            result = del_repo.fail_delivery(
-                delivery_id,
-                delivery.version,
-                reason=req.failure_reason or "OTHER",
-                notes=req.failure_notes,
-            )
-        elif req.status == "CANCELLED":
-            result = del_repo.cancel_delivery(delivery_id, delivery.version)
-        else:
-            raise HTTPException(400, f"Unknown status: {req.status}")
+        previous_status = delivery.status
+        try:
+            if req.status == "EN_ROUTE":
+                result = del_repo.start_delivery(delivery_id, delivery.version, delivery.driver_id or "")
+            elif req.status == "ARRIVED":
+                result = del_repo.arrive_delivery(delivery_id, delivery.version)
+            elif req.status == "DELIVERED":
+                result = del_repo.complete_delivery(
+                    delivery_id,
+                    delivery.version,
+                    proof_type=req.proof_type,
+                )
+            elif req.status == "FAILED":
+                result = del_repo.fail_delivery(
+                    delivery_id,
+                    delivery.version,
+                    reason=req.failure_reason or "OTHER",
+                    notes=req.failure_notes,
+                )
+            elif req.status == "CANCELLED":
+                result = del_repo.cancel_delivery(delivery_id, delivery.version)
+            else:
+                raise HTTPException(400, f"Unknown status: {req.status}")
+        except ValueError as exc:
+            db.rollback()
+            raise HTTPException(400, str(exc)) from exc
 
         if not result:
             raise HTTPException(400, f"Cannot transition to {req.status}")
+
+        from app.domain.events.event_bus import EventType, publish_delivery_event
+
+        delivery_event_map = {
+            "EN_ROUTE": EventType.DELIVERY_STARTED,
+            "ARRIVED": EventType.DELIVERY_ARRIVED,
+            "DELIVERED": EventType.DELIVERY_COMPLETED,
+            "FAILED": EventType.DELIVERY_FAILED,
+            "CANCELLED": EventType.DELIVERY_CANCELLED,
+        }
+        publish_delivery_event(
+            delivery_event_map[req.status],
+            delivery_id,
+            ctx.tenant_id,
+            driver_id=result.driver_id or "",
+            data={
+                "previous_status": previous_status,
+                "status": result.status,
+                "order_id": result.order_id,
+                "failure_reason": req.failure_reason,
+            },
+        )
 
         # Release driver on terminal state only when no other active delivery remains.
         terminal_states = {"DELIVERED", "CANCELLED", "FAILED"}

@@ -26,6 +26,10 @@ from app.infrastructure.repositories.delivery_persistence_model import (
     IdempotencyKeyRecord,
 )
 from app.infrastructure.repositories.inventory_model import StockMovementModel
+from app.infrastructure.repositories.financial_repositories import (
+    SQLAlchemyFinancialLedgerRepository,
+    SQLAlchemyReceivableRepository,
+)
 from app.domain.security.models import (
     hash_session_token,
     is_hashed_session_token,
@@ -191,6 +195,15 @@ class SQLAlchemyDeliveryPersistenceRepository(TenantMixin):
     def get_delivery(self, delivery_id: str) -> Optional[DeliveryRecord]:
         return self._filter_by_tenant(DeliveryRecord).filter(DeliveryRecord.delivery_id == delivery_id).first()
 
+    def get_delivery_by_order(self, order_id: str) -> Optional[DeliveryRecord]:
+        """Entrega vinculada ao pedido (a mais recente, se houver histórico)."""
+        return (
+            self._filter_by_tenant(DeliveryRecord)
+            .filter(DeliveryRecord.order_id == order_id)
+            .order_by(DeliveryRecord.id.desc())
+            .first()
+        )
+
     #: Status em que o entregador está de fato em rota (mesma lista do app).
     ACTIVE_ROUTING_STATUSES = ("ASSIGNED", "DISPATCHED", "EN_ROUTE")
 
@@ -286,7 +299,13 @@ class SQLAlchemyDeliveryPersistenceRepository(TenantMixin):
         actor_type: str = "DRIVER",
         extra_fields: Optional[Dict] = None,
     ) -> Optional[DeliveryRecord]:
-        """Atomic state transition with optimistic locking."""
+        """Atomic state transition with optimistic locking.
+
+        A transição da entrega, o efeito de estoque (DELIVERED/CANCELLED) e a
+        sincronização do status do pedido acontecem na MESMA transação. Falha
+        de estoque (ex.: reserva ausente/inconsistente, saldo insuficiente)
+        desfaz a transição em vez de deixar a entrega concluída sem baixa.
+        """
         record = (
             self._filter_by_tenant(DeliveryRecord)
             .filter(
@@ -299,39 +318,160 @@ class SQLAlchemyDeliveryPersistenceRepository(TenantMixin):
         if not record:
             return None
 
+        previous_status = record.status
+        now = datetime.utcnow()
         record.status = new_status
         record.version = version + 1
-        record.updated_at = datetime.utcnow()
+        record.updated_at = now
 
-        now = datetime.utcnow()
         _stamp_status_time(record, new_status, now)
         _apply_extra_fields(record, extra_fields)
         _append_timeline_entry(record, new_status, actor_type, now)
 
-        self.db.commit()
-        self.db.refresh(record)
-
-        # ── Decisão B3(a): débito de estoque na ENTREGA ──────
-        # DELIVERED: debita a venda (quantity/quantity_full -= qty) e
-        # credita os vazios devolvidos (quantity_empty += qty) — o fato
-        # físico consumado. O pedido NÃO debita mais no CONFIRMED.
-        # CANCELLED após DELIVERED: reverte o débito (estoque volta ao
-        # estado pré-entrega). Reversão idempotente via movimento RETURN.
-        # Best-effort: falha de estoque NUNCA reverte a transição de
-        # entrega (a entrega é fato físico consumado); o erro é logado.
+        order_update: Optional[Dict[str, Any]] = None
         try:
-            self._apply_delivery_stock_effect(record)
-        except Exception as exc:  # pragma: no cover — nunca derruba a transição
-            logger.error(
-                "falha ao aplicar efeito de estoque da entrega (delivery=%s status=%s): %s",
-                delivery_id,
-                new_status,
-                exc,
-            )
+            self.db.flush()
+            order_update = self._sync_order_from_delivery(record, previous_status, new_status, now)
+            self._apply_delivery_stock_effect(record, commit=False)
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
 
+        self.db.refresh(record)
+        if order_update:
+            self._publish_order_update_event(record, order_update)
         return record
 
-    def _apply_delivery_stock_effect(self, record: DeliveryRecord) -> None:
+    def _sync_order_from_delivery(
+        self,
+        record: DeliveryRecord,
+        previous_status: str,
+        new_status: str,
+        now: datetime,
+    ) -> Optional[Dict[str, Any]]:
+        """Espelha o avanço da entrega no status do pedido (mesma transação).
+
+        - EN_ROUTE -> DELIVERING (quando o pedido ainda está antes disso)
+        - DELIVERED -> DELIVERED (pedido cancelado não pode ser entregue)
+        - CANCELLED -> CANCELLED; se a entrega ainda não foi entregue, libera
+          as reservas RESERVED do pedido (idempotente)
+        - FAILED/ARRIVED: não mexem no status do pedido (reentrega/cancelamento
+          continuam sendo decisão do operador)
+        """
+        from app.infrastructure.repositories.order_model import OrderModel
+
+        order = (
+            self._filter_by_tenant(OrderModel)
+            .filter(OrderModel.codigo == record.order_id)
+            .first()
+        )
+        if order is None:
+            return None
+
+        current = (order.status or "PENDING").upper()
+        target: Optional[str] = None
+        if new_status == "EN_ROUTE":
+            if current in ("PENDING", "CONFIRMED", "PREPARING"):
+                target = "DELIVERING"
+        elif new_status == "DELIVERED":
+            if current == "CANCELLED":
+                raise ValueError(
+                    f"Pedido {record.order_id} está cancelado e não pode ser entregue"
+                )
+            if current != "DELIVERED":
+                target = "DELIVERED"
+        elif new_status == "CANCELLED":
+            timeline_statuses = [
+                e.get("status") for e in (record.timeline or [])[:-1] if isinstance(e, dict)
+            ]
+            was_delivered = previous_status == "DELIVERED" or "DELIVERED" in timeline_statuses
+            if current != "CANCELLED":
+                target = "CANCELLED"
+            if not was_delivered:
+                from app.infrastructure.repositories.inventory_repository import (
+                    SQLAlchemyInventoryRepository,
+                )
+
+                SQLAlchemyInventoryRepository(self.db, self.tenant_id).release_order_reservations(
+                    record.order_id,
+                    reason=f"Cancelamento da entrega {record.delivery_id}",
+                    commit=False,
+                )
+            # Consistência financeira: cancela o recebível ainda não pago.
+            # Se já houve pagamento, o cancelamento é bloqueado (rollback de
+            # toda a transação) até o estorno manual ser registrado.
+            self._cancel_receivable_for_cancelled_order(order, now)
+
+        if new_status == "DELIVERED" and (target == "DELIVERED" or current == "DELIVERED"):
+            # Pedido entregue sem passar por CONFIRMED (ex.: fluxo público +
+            # delivery sync) também materializa o recebível. Idempotente por
+            # order_codigo; falha aqui desfaz a transição junto com o estoque.
+            self._ensure_receivable(order)
+
+        if target is None or target == current:
+            return None
+
+        order.status = target
+        order.updated_at = now
+        return {
+            "codigo": order.codigo,
+            "previous_status": current,
+            "status": target,
+            "client_codigo": order.client_codigo,
+        }
+
+    def _cancel_receivable_for_cancelled_order(self, order: Any, now: datetime) -> None:
+        from app.domain.financial.receivable import ReceivableStatus
+
+        repo = SQLAlchemyReceivableRepository(self.db, self.tenant_id)
+        receivable = repo.get_by_order(order.codigo)
+        if receivable is None or receivable.status == ReceivableStatus.CANCELLED:
+            return
+        if receivable.paid_amount > 0:
+            raise ValueError(
+                f"Pedido {order.codigo} possui pagamento registrado; estorne o pagamento antes de cancelar"
+            )
+        receivable.status = ReceivableStatus.CANCELLED
+        receivable.settled_at = now
+        repo.update(receivable, commit=False)
+
+    def _ensure_receivable(self, order: Any) -> None:
+        from app.application.financial.use_cases import CreateReceivableUseCase
+        from app.domain.money import quantize_money
+
+        raw_total = order.total
+        total = quantize_money(raw_total if raw_total is not None else 0)
+        if total <= 0 or not order.client_codigo:
+            return
+        CreateReceivableUseCase(
+            receivable_repo=SQLAlchemyReceivableRepository(self.db, self.tenant_id),
+            ledger_repo=SQLAlchemyFinancialLedgerRepository(self.db, self.tenant_id),
+        ).execute(order.codigo, order.client_codigo, total, commit=False)
+
+    def _publish_order_update_event(self, record: DeliveryRecord, order_update: Dict[str, Any]) -> None:
+        """Publica ORDER_UPDATED após o commit da sincronização entrega→pedido."""
+        try:
+            from app.domain.events.event_bus import EventType, publish_order_event
+
+            publish_order_event(
+                EventType.ORDER_UPDATED,
+                order_update["codigo"],
+                self.tenant_id,
+                data={
+                    "codigo": order_update["codigo"],
+                    "status": order_update["status"],
+                    "previous_status": order_update["previous_status"],
+                    "client_codigo": order_update.get("client_codigo"),
+                    "delivery_id": record.delivery_id,
+                    "delivery_status": record.status,
+                    "source": "delivery_sync",
+                },
+            )
+        except Exception:  # pragma: no cover — evento não derruba a transição commitada
+            logger.debug("delivery.order_event_publish_failed", exc_info=True)
+
+    def _apply_delivery_stock_effect(self, record: DeliveryRecord, commit: bool = True) -> None:
         """Aplica o débito da venda (DELIVERED) ou a reversão (CANCELLED pós-DELIVERED).
 
         Decisão B3(a): o pedido não debita mais no CONFIRMED — a entrega é
@@ -379,8 +519,8 @@ class SQLAlchemyDeliveryPersistenceRepository(TenantMixin):
 
         repo = SQLAlchemyInventoryRepository(self.db, self.tenant_id)
         quantities = Counter({i.product_codigo: i.quantity for i in items})
-        self._apply_delivery_quantities(repo, record, new_status, quantities)
-        self._mirror_driver_stock(record, new_status, quantities)
+        self._apply_delivery_quantities(repo, record, new_status, quantities, commit)
+        self._mirror_driver_stock(record, new_status, quantities, commit)
 
     def _delivery_stock_already_applied(self, record: DeliveryRecord, movement_type: str) -> bool:
         existing = (
@@ -394,7 +534,14 @@ class SQLAlchemyDeliveryPersistenceRepository(TenantMixin):
         )
         return existing is not None
 
-    def _apply_delivery_quantities(self, repo: Any, record: DeliveryRecord, new_status: str, quantities: Any) -> None:
+    def _apply_delivery_quantities(
+        self,
+        repo: Any,
+        record: DeliveryRecord,
+        new_status: str,
+        quantities: Any,
+        commit: bool = True,
+    ) -> None:
         for product_codigo, qty in quantities.items():
             if new_status == "DELIVERED":
                 repo.deliver_stock_atomic(
@@ -403,6 +550,8 @@ class SQLAlchemyDeliveryPersistenceRepository(TenantMixin):
                     reason=f"Venda — entrega {record.delivery_id} (pedido #{record.order_id})",
                     reference_type="DELIVERY",
                     reference_id=record.delivery_id,
+                    order_codigo=record.order_id,
+                    commit=commit,
                 )
             else:
                 # CANCELLED após DELIVERED: devolve cheios ao estoque e
@@ -413,9 +562,17 @@ class SQLAlchemyDeliveryPersistenceRepository(TenantMixin):
                     reason=f"Reversão de venda — cancelamento entrega {record.delivery_id}",
                     reference_type="DELIVERY",
                     reference_id=record.delivery_id,
+                    order_codigo=record.order_id,
+                    commit=commit,
                 )
 
-    def _mirror_driver_stock(self, record: DeliveryRecord, new_status: str, quantities: Any) -> None:
+    def _mirror_driver_stock(
+        self,
+        record: DeliveryRecord,
+        new_status: str,
+        quantities: Any,
+        commit: bool = True,
+    ) -> None:
         # ── F7: espelho no estoque do ENTREGADOR ────────────
         # DELIVERED: decrementa full_tanks_loaded do entregador (a base
         # já foi debitada acima — única vez). CANCELLED pós-DELIVERED:
@@ -427,10 +584,30 @@ class SQLAlchemyDeliveryPersistenceRepository(TenantMixin):
             from app.application.delivery.driver_stock_service import DriverStockService
 
             svc = DriverStockService(self.db, self.tenant_id)
-            if new_status == "DELIVERED":
-                svc.apply_delivery_debit(record.driver_id, dict(quantities), record.delivery_id)
+
+            def _apply() -> None:
+                if new_status == "DELIVERED":
+                    svc.apply_delivery_debit(
+                        record.driver_id,
+                        dict(quantities),
+                        record.delivery_id,
+                        commit=commit,
+                    )
+                else:
+                    svc.reverse_delivery_debit(
+                        record.driver_id,
+                        dict(quantities),
+                        record.delivery_id,
+                        commit=commit,
+                    )
+
+            if commit:
+                _apply()
             else:
-                svc.reverse_delivery_debit(record.driver_id, dict(quantities), record.delivery_id)
+                # Savepoint: falha no espelho do entregador não invalida a
+                # transação principal (entrega + baixa da base + pedido).
+                with self.db.begin_nested():
+                    _apply()
         except Exception as exc:  # pragma: no cover — nunca derruba a transição
             logger.error(
                 "falha ao espelhar estoque do entregador (delivery=%s driver=%s): %s",
@@ -530,6 +707,18 @@ class SQLAlchemyDeliveryPersistenceRepository(TenantMixin):
         )
         if cast(CursorResult[Any], result).rowcount != 1:
             return None
+        # Pedido ↔ entrega: o motorista atribuído também fica visível no pedido.
+        from app.infrastructure.repositories.order_model import OrderModel
+
+        self.db.execute(
+            update(OrderModel)
+            .where(
+                OrderModel.tenant_id == self.tenant_id,
+                OrderModel.codigo == record.order_id,
+            )
+            .values(delivery_driver_codigo=driver_id, updated_at=now)
+            .execution_options(synchronize_session=False)
+        )
         self.db.expire(record)
         if commit:
             self.db.commit()

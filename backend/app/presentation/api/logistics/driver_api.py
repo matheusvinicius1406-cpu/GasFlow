@@ -744,13 +744,18 @@ async def handle_complete_delivery(ctx: Dict, delivery_id: str, req: ActionReque
                     "recorded_at": req.client_timestamp or datetime.utcnow().isoformat(),
                 }
 
-        record = repo.complete_delivery(
-            delivery_id,
-            record.version,
-            proof_type=req.proof_type,
-            proof_data=proof_data,
-            driver_notes=req.notes or "",
-        )
+        try:
+            record = repo.complete_delivery(
+                delivery_id,
+                record.version,
+                proof_type=req.proof_type,
+                proof_data=proof_data,
+                driver_notes=req.notes or "",
+            )
+        except ValueError as exc:
+            # Falha de negócio/estoque (ex.: reserva inconsistente/saldo
+            # insuficiente) deve chegar ao app como 400, não como 500.
+            raise HTTPException(400, detail=str(exc)) from exc
         if not record:
             raise HTTPException(409, detail="VERSION_CONFLICT")
 
@@ -1088,19 +1093,25 @@ def _aplicar_acao_sync(
     server_version = record.version
 
     result_record = None
-    if action_type == "start" and record.status in ("ASSIGNED", "DISPATCHED"):
-        result_record = delivery_repo.start_delivery(delivery_id, server_version, driver_id)
-    elif action_type == "arrive" and record.status == "EN_ROUTE":
-        result_record = delivery_repo.arrive_delivery(delivery_id, server_version)
-    elif action_type == "complete" and record.status == "ARRIVED":
-        result_record = delivery_repo.complete_delivery(delivery_id, server_version)
-    elif action_type == "fail" and record.status in ("EN_ROUTE", "ARRIVED"):
-        result_record = delivery_repo.fail_delivery(
-            delivery_id,
-            server_version,
-            reason=action.get("failure_reason", "OTHER"),
-            notes=(action.get("failure_notes", "") or "").replace("<", "").replace(">", ""),
-        )
+    try:
+        if action_type == "start" and record.status in ("ASSIGNED", "DISPATCHED"):
+            result_record = delivery_repo.start_delivery(delivery_id, server_version, driver_id)
+        elif action_type == "arrive" and record.status == "EN_ROUTE":
+            result_record = delivery_repo.arrive_delivery(delivery_id, server_version)
+        elif action_type == "complete" and record.status == "ARRIVED":
+            result_record = delivery_repo.complete_delivery(delivery_id, server_version)
+        elif action_type == "fail" and record.status in ("EN_ROUTE", "ARRIVED"):
+            result_record = delivery_repo.fail_delivery(
+                delivery_id,
+                server_version,
+                reason=action.get("failure_reason", "OTHER"),
+                notes=(action.get("failure_notes", "") or "").replace("<", "").replace(">", ""),
+            )
+    except ValueError as exc:
+        # A transição já foi revertida (rollback). Rejeita só esta ação e
+        # mantém o restante da fila offline processável.
+        rejected.append({"action": action_type, "delivery_id": delivery_id, "error": str(exc)})
+        return None
 
     if result_record:
         if idempotency_key:
