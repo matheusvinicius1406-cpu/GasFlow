@@ -9,6 +9,8 @@ import { cn, formatCurrency } from '@/lib/utils'
 import {
   createPublicOrder,
   fetchPublicCatalog,
+  fetchPublicCatalogConfig,
+  type PublicCommerceConfig,
   type PublicOrderCreatePayload,
   type PublicOrderCreated,
   type PublicProduct,
@@ -45,19 +47,21 @@ const EMPTY_CUSTOMER: CustomerForm = {
   referencia: '',
 }
 
-const PAYMENT_OPTIONS = [
-  { value: 'PIX', label: 'PIX' },
-  { value: 'CREDIT_CARD', label: 'Cartão de crédito' },
-  { value: 'DEBIT_CARD', label: 'Cartão de débito' },
-  { value: 'DINHEIRO', label: 'Dinheiro na entrega' },
-]
-
 const MAX_ITEMS = 10
 
 type CatalogState =
   | { status: 'loading' }
   | { status: 'error'; message: string }
-  | { status: 'ok'; products: PublicProduct[] }
+  | { status: 'ok'; products: PublicProduct[]; config: PublicCommerceConfig }
+
+function normalizeNeighborhood(value: string): string {
+  return value
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, ' ')
+    .trim()
+}
 
 function newIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -70,15 +74,27 @@ function validateForm(
   customer: CustomerForm,
   items: ItemForm[],
   catalog: PublicProduct[],
+  config: PublicCommerceConfig,
   consent: boolean,
 ): string | null {
+  if (!config.ordering_enabled) {
+    return config.message || 'A loja não está recebendo pedidos pelo site.'
+  }
   if (customer.nome.trim().length < 2) return 'Informe seu nome completo.'
   const phone = customer.telefone.replace(/\D/g, '')
   if (phone.length < 10 || phone.length > 13) return 'Informe um telefone válido com DDD.'
   if (!customer.rua.trim() || !customer.numero.trim() || !customer.bairro.trim()) {
     return 'Informe o endereço completo de entrega.'
   }
+  const neighborhood = normalizeNeighborhood(customer.bairro)
+  const served = config.delivery_neighborhoods.some(
+    (item) => normalizeNeighborhood(item) === neighborhood,
+  )
+  if (config.delivery_neighborhoods.length > 0 && !served) {
+    return `Não realizamos entregas no bairro ${customer.bairro.trim()}.`
+  }
   if (items.length === 0) return 'Adicione pelo menos um produto ao pedido.'
+  let subtotal = 0
   for (const item of items) {
     if (!item.productCodigo) return 'Selecione um produto em cada item do pedido.'
     const product = catalog.find((p) => p.codigo === item.productCodigo)
@@ -87,6 +103,10 @@ function validateForm(
     if (!/^\d+$/.test(item.quantity.trim()) || quantity < 1 || quantity > 100) {
       return 'Informe uma quantidade entre 1 e 100.'
     }
+    subtotal += product.preco * quantity
+  }
+  if (config.minimum_order != null && config.minimum_order > 0 && subtotal < config.minimum_order) {
+    return `O pedido mínimo para entrega é ${formatCurrency(config.minimum_order)}.`
   }
   if (!consent) return 'É necessário declarar ciência do Aviso de Privacidade.'
   return null
@@ -128,7 +148,7 @@ export function PublicOrderPage() {
 
   const [customer, setCustomer] = useState<CustomerForm>(EMPTY_CUSTOMER)
   const [items, setItems] = useState<ItemForm[]>([{ productCodigo: '', quantity: '1' }])
-  const [paymentMethod, setPaymentMethod] = useState('PIX')
+  const [paymentMethod, setPaymentMethod] = useState('')
   const [notes, setNotes] = useState('')
   const [consent, setConsent] = useState(false)
   const [website, setWebsite] = useState('')
@@ -140,8 +160,15 @@ export function PublicOrderPage() {
   const loadCatalog = useCallback(async () => {
     setCatalog({ status: 'loading' })
     try {
-      const products = await fetchPublicCatalog()
-      setCatalog({ status: 'ok', products: Array.isArray(products) ? products : [] })
+      const [products, config] = await Promise.all([
+        fetchPublicCatalog(),
+        fetchPublicCatalogConfig(),
+      ])
+      setCatalog({
+        status: 'ok',
+        products: Array.isArray(products) ? products : [],
+        config,
+      })
     } catch (err) {
       setCatalog({
         status: 'error',
@@ -154,9 +181,16 @@ export function PublicOrderPage() {
     let alive = true
     const run = async () => {
       try {
-        const products = await fetchPublicCatalog()
+        const [products, config] = await Promise.all([
+          fetchPublicCatalog(),
+          fetchPublicCatalogConfig(),
+        ])
         if (alive) {
-          setCatalog({ status: 'ok', products: Array.isArray(products) ? products : [] })
+          setCatalog({
+            status: 'ok',
+            products: Array.isArray(products) ? products : [],
+            config,
+          })
         }
       } catch (err) {
         if (alive) {
@@ -187,6 +221,11 @@ export function PublicOrderPage() {
   }, [catalog, wantedProduct])
 
   const products = catalog.status === 'ok' ? catalog.products : []
+  const config = catalog.status === 'ok' ? catalog.config : null
+  const paymentOptions = config?.payment_methods ?? []
+  const effectivePaymentMethod = paymentOptions.some((option) => option.code === paymentMethod)
+    ? paymentMethod
+    : (paymentOptions[0]?.code ?? '')
   const productsByCode = useMemo(() => {
     const map = new Map<string, PublicProduct>()
     for (const product of products) map.set(product.codigo, product)
@@ -201,6 +240,8 @@ export function PublicOrderPage() {
       return sum + product.preco * quantity
     }, 0)
   }, [items, productsByCode])
+  const deliveryFee = config?.delivery_fee ?? 0
+  const estimatedTotalWithFee = estimatedTotal > 0 ? estimatedTotal + deliveryFee : 0
 
   const updateCustomer = (field: keyof CustomerForm, value: string) => {
     setCustomer((prev) => ({ ...prev, [field]: value }))
@@ -221,7 +262,7 @@ export function PublicOrderPage() {
   const resetForm = () => {
     setCustomer(EMPTY_CUSTOMER)
     setItems([{ productCodigo: '', quantity: '1' }])
-    setPaymentMethod('PIX')
+    setPaymentMethod('')
     setNotes('')
     setConsent(false)
     setWebsite('')
@@ -234,14 +275,21 @@ export function PublicOrderPage() {
     event.preventDefault()
     if (catalog.status !== 'ok') return
 
-    const validation = validateForm(customer, items, catalog.products, consent)
+    const validation = validateForm(customer, items, catalog.products, catalog.config, consent)
     if (validation) {
       setError(validation)
       return
     }
     setError('')
 
-    const payload = buildPayload(customer, items, paymentMethod, notes, consent, website)
+    const payload = buildPayload(
+      customer,
+      items,
+      effectivePaymentMethod,
+      notes,
+      consent,
+      website,
+    )
     const fingerprint = JSON.stringify(payload)
     // Mesma chave de idempotência para o mesmo payload (retry seguro);
     // qualquer edição gera uma chave nova.
@@ -383,7 +431,29 @@ export function PublicOrderPage() {
         </div>
       )}
 
-      {catalog.status === 'ok' && (
+      {catalog.status === 'ok' && !catalog.config.ordering_enabled && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Pedidos temporariamente pausados</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <p
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>
+                {catalog.config.message || 'A loja ainda não está recebendo pedidos pelo site.'}
+              </span>
+            </p>
+            <Link to="/atendimento" className={cn(buttonVariants({ variant: 'outline' }))}>
+              Falar com a loja
+            </Link>
+          </CardContent>
+        </Card>
+      )}
+
+      {catalog.status === 'ok' && catalog.config.ordering_enabled && (
         <form onSubmit={(e) => void handleSubmit(e)} noValidate className="grid gap-6 lg:grid-cols-3">
           <div className="space-y-6 lg:col-span-2">
             {error && (
@@ -584,13 +654,13 @@ export function PublicOrderPage() {
                   </label>
                   <select
                     id="order-payment"
-                    value={paymentMethod}
+                    value={effectivePaymentMethod}
                     onChange={(e) => setPaymentMethod(e.target.value)}
                     className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    {PAYMENT_OPTIONS.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
+                    {paymentOptions.map((option) => (
+                      <option key={option.code} value={option.code}>
+                        {option.name}
                       </option>
                     ))}
                   </select>
@@ -652,12 +722,38 @@ export function PublicOrderPage() {
                   })}
                 </ul>
                 <div className="border-t border-border pt-3 text-sm">
-                  <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground">Estimativa</span>
-                    <span className="font-display text-lg font-bold text-foreground">
-                      {formatCurrency(estimatedTotal)}
-                    </span>
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-muted-foreground">Subtotal estimado</span>
+                      <span className="font-medium text-foreground">
+                        {formatCurrency(estimatedTotal)}
+                      </span>
+                    </div>
+                    {deliveryFee > 0 && (
+                      <div className="flex items-center justify-between">
+                        <span className="text-muted-foreground">Taxa de entrega</span>
+                        <span className="font-medium text-foreground">
+                          {formatCurrency(deliveryFee)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between pt-1">
+                      <span className="text-muted-foreground">Estimativa</span>
+                      <span className="font-display text-lg font-bold text-foreground">
+                        {formatCurrency(estimatedTotalWithFee)}
+                      </span>
+                    </div>
                   </div>
+                  {config?.minimum_order != null && config.minimum_order > 0 && (
+                    <p className="mt-2 text-xs text-muted-foreground">
+                      Pedido mínimo: {formatCurrency(config.minimum_order)}.
+                    </p>
+                  )}
+                  {config?.cancellation_policy && (
+                    <p className="mt-2 text-xs text-muted-foreground">
+                      {config.cancellation_policy}
+                    </p>
+                  )}
                   <p className="mt-2 text-xs text-muted-foreground">
                     O valor final e a disponibilidade são confirmados pela loja ao registrar o
                     pedido.

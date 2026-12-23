@@ -104,7 +104,15 @@ export function PublicCatalogPage() {
         <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {state.products.map((product) => (
             <li key={product.codigo}>
-              <Card className="flex h-full flex-col">
+              <Card className="flex h-full flex-col overflow-hidden">
+                {product.imagem_url && (
+                  <img
+                    src={product.imagem_url}
+                    alt={product.nome}
+                    loading="lazy"
+                    className="h-40 w-full object-cover"
+                  />
+                )}
                 <CardHeader>
                   <div className="flex items-start justify-between gap-2">
                     <CardTitle>{product.nome}</CardTitle>
@@ -121,9 +129,13 @@ export function PublicCatalogPage() {
                   </div>
                   <p className="text-xs uppercase tracking-wider text-muted-foreground">
                     {product.tipo}
+                    {product.unidade ? ` · ${product.unidade}` : ''}
                   </p>
                 </CardHeader>
                 <CardContent className="mt-auto space-y-3">
+                  {product.descricao && (
+                    <p className="text-sm text-muted-foreground">{product.descricao}</p>
+                  )}
                   <p className="font-display text-2xl font-bold text-foreground">
                     {formatCurrency(product.preco)}
                   </p>

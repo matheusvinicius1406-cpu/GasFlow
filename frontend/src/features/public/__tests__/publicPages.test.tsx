@@ -30,6 +30,9 @@ const PRODUCTS = [
     cartao_habilitado: true,
     preco_cartao_1x: 115,
     preco_cartao_2x: 120,
+    descricao: 'Botijão de 13kg para uso residencial.',
+    unidade: 'UN',
+    imagem_url: 'https://cdn.example.com/p13.jpg',
   },
   {
     codigo: 'P2',
@@ -42,6 +45,18 @@ const PRODUCTS = [
     preco_cartao_2x: null,
   },
 ]
+
+const COMMERCE_CONFIG = {
+  ordering_enabled: true,
+  message: null,
+  delivery_fee: 0,
+  minimum_order: 0,
+  opening_hours: { start: '08:00', end: '18:00' },
+  working_days: [0, 1, 2, 3, 4, 5, 6],
+  delivery_neighborhoods: ['Centro'],
+  payment_methods: [{ code: 'PIX', name: 'PIX' }],
+  cancellation_policy: '',
+}
 
 function postCalls(path: string) {
   return fetchMock.mock.calls.filter(([url, init]) => {
@@ -139,6 +154,17 @@ describe('PublicCatalogPage', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
+  it('exibe descrição, unidade e imagem quando o produto traz campos de vitrine', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(PRODUCTS))
+    renderWithProviders(<PublicCatalogPage />, { route: '/produtos' })
+
+    expect(await screen.findByText('Gás P13')).toBeInTheDocument()
+    expect(screen.getByText('Botijão de 13kg para uso residencial.')).toBeInTheDocument()
+    expect(screen.getByText('GLP · UN')).toBeInTheDocument()
+    const image = screen.getByRole('img', { name: 'Gás P13' })
+    expect(image).toHaveAttribute('src', 'https://cdn.example.com/p13.jpg')
+  })
+
   it('mostra estado vazio quando não há produtos', async () => {
     fetchMock.mockResolvedValue(jsonResponse([]))
     renderWithProviders(<PublicCatalogPage />, { route: '/produtos' })
@@ -178,6 +204,7 @@ describe('PublicOrderPage', () => {
   it('envia pedido público com consentimento, honeypot vazio e Idempotency-Key', async () => {
     fetchMock.mockImplementation(async (url: string) => {
       if (url === '/api/public/catalog/products') return jsonResponse(PRODUCTS)
+      if (url === '/api/public/catalog/config') return jsonResponse(COMMERCE_CONFIG)
       if (url === '/api/public/orders') return jsonResponse(CREATED_ORDER, 201)
       throw new Error(`URL inesperada: ${url}`)
     })
@@ -218,6 +245,7 @@ describe('PublicOrderPage', () => {
   it('não envia sem declarar ciência do Aviso de Privacidade', async () => {
     fetchMock.mockImplementation(async (url: string) => {
       if (url === '/api/public/catalog/products') return jsonResponse(PRODUCTS)
+      if (url === '/api/public/catalog/config') return jsonResponse(COMMERCE_CONFIG)
       throw new Error(`URL inesperada: ${url}`)
     })
     renderWithProviders(<PublicOrderPage />, { route: '/pedir' })
@@ -236,6 +264,7 @@ describe('PublicOrderPage', () => {
     let orderAttempts = 0
     fetchMock.mockImplementation(async (url: string) => {
       if (url === '/api/public/catalog/products') return jsonResponse(PRODUCTS)
+      if (url === '/api/public/catalog/config') return jsonResponse(COMMERCE_CONFIG)
       if (url === '/api/public/orders') {
         orderAttempts += 1
         if (orderAttempts < 3) return jsonResponse({ detail: 'Falha temporária' }, 500)

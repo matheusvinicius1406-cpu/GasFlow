@@ -572,6 +572,53 @@ export function useDeliverySummary() {
   })
 }
 
+export function useOrderDelivery(orderCodigo: string | undefined) {
+  return useQuery({
+    queryKey: ['order-delivery', orderCodigo],
+    enabled: Boolean(orderCodigo),
+    retry: false,
+    queryFn: async () => {
+      try {
+        const { data } = await api.deliveryOps.getOrderDelivery(orderCodigo as string)
+        return (data?.delivery ?? null) as Delivery | null
+      } catch (err: unknown) {
+        if ((err as { response?: { status?: number } })?.response?.status === 404) {
+          return null
+        }
+        throw err
+      }
+    },
+  })
+}
+
+export function useCreateOrderDelivery() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: async ({
+      order_codigo,
+      priority,
+      notes,
+    }: {
+      order_codigo: string
+      priority?: 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT'
+      notes?: string
+    }) => {
+      const { data } = await api.deliveryOps.createOrderDelivery(order_codigo, {
+        priority,
+        notes,
+      })
+      return data as { success: boolean; created: boolean; delivery: Delivery }
+    },
+    onSuccess: (_result, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['order-delivery', variables.order_codigo] })
+      queryClient.invalidateQueries({ queryKey: ['deliveries'] })
+      queryClient.invalidateQueries({ queryKey: ['delivery-summary'] })
+      invalidateDispatch(queryClient)
+    },
+  })
+}
+
 export function useCreateDelivery() {
   const queryClient = useQueryClient()
 

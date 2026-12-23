@@ -52,12 +52,29 @@ const SETTING_META: Record<string, { kind: 'boolean' | 'number' | 'text' | 'text
   currency: { kind: 'text' },
   timezone: { kind: 'text' },
   site_name: { kind: 'text' },
+  'commerce.orders_enabled': { kind: 'boolean' },
+  'commerce.delivery_fee': { kind: 'number' },
+  'commerce.minimum_order': { kind: 'number' },
+  'commerce.opening_hours': { kind: 'list' },
+  'commerce.working_days': { kind: 'list' },
+  'commerce.delivery_neighborhoods': { kind: 'list' },
+  'commerce.blocked_product_terms': { kind: 'list' },
+  'commerce.cancellation_policy': { kind: 'textarea' },
+}
+
+function isStructuredValue(value: unknown): boolean {
+  return Array.isArray(value) || (typeof value === 'object' && value !== null)
+}
+
+function serializeDraft(value: unknown): string {
+  if (isStructuredValue(value)) return JSON.stringify(value)
+  return value === null || value === undefined ? '' : String(value)
 }
 
 function inferKind(value: unknown): 'boolean' | 'number' | 'text' | 'textarea' | 'list' {
   if (typeof value === 'boolean') return 'boolean'
   if (typeof value === 'number') return 'number'
-  if (Array.isArray(value)) return 'list'
+  if (isStructuredValue(value)) return 'list'
   if (typeof value === 'string' && (value.includes('\n') || value.length > 80)) return 'textarea'
   return 'text'
 }
@@ -79,11 +96,7 @@ export function SystemSettingsPanel() {
       const next: Record<string, string> = {}
       for (const rows of Object.values(data.categories ?? {})) {
         for (const row of rows) {
-          next[row.key] = Array.isArray(row.value)
-            ? JSON.stringify(row.value)
-            : row.value === null || row.value === undefined
-              ? ''
-              : String(row.value)
+          next[row.key] = serializeDraft(row.value)
         }
       }
       setDrafts(next)
@@ -179,7 +192,7 @@ export function SystemSettingsPanel() {
           <CardContent className="space-y-4">
             {rows.map((row) => {
               const kind = SETTING_META[row.key]?.kind ?? inferKind(row.value)
-              const dirty = drafts[row.key] !== (Array.isArray(row.value) ? JSON.stringify(row.value) : String(row.value ?? ''))
+              const dirty = drafts[row.key] !== serializeDraft(row.value)
               return (
                 <div key={row.key} className="space-y-1">
                   <div className="flex items-center justify-between gap-2">

@@ -1,7 +1,15 @@
 import { useState, useRef } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { ArrowLeft, MapPin, CreditCard, Package, CheckCircle, DollarSign, History } from 'lucide-react'
-import { useOrder, useUpdateOrderStatus, useRegisterPayment, useReceivables, useOrderPayments } from '@/lib/api/hooks'
+import { ArrowLeft, MapPin, CreditCard, Package, CheckCircle, DollarSign, History, Truck } from 'lucide-react'
+import {
+  useOrder,
+  useUpdateOrderStatus,
+  useRegisterPayment,
+  useReceivables,
+  useOrderPayments,
+  useOrderDelivery,
+  useCreateOrderDelivery,
+} from '@/lib/api/hooks'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
@@ -51,6 +59,9 @@ export function OrderDetailPage() {
   const { data: order, isLoading, error, refetch } = useOrder(codigo ?? '')
   const updateStatus = useUpdateOrderStatus()
   const registerPayment = useRegisterPayment()
+  const { data: delivery, isLoading: deliveryLoading } = useOrderDelivery(codigo)
+  const createDelivery = useCreateOrderDelivery()
+  const [deliveryError, setDeliveryError] = useState('')
 
   // Fetch receivable for this specific order to get remaining_amount
   const { data: receivablesData } = useReceivables({ order_codigo: codigo })
@@ -78,6 +89,18 @@ export function OrderDetailPage() {
 
     if (window.confirm(confirmMessage)) {
       await updateStatus.mutateAsync({ codigo: order.codigo, status: newStatus })
+    }
+  }
+
+  const handleCreateDelivery = async () => {
+    if (!order) return
+    if (!window.confirm('Criar entrega para este pedido?')) return
+    setDeliveryError('')
+    try {
+      await createDelivery.mutateAsync({ order_codigo: order.codigo })
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      setDeliveryError(msg || 'Não foi possível criar a entrega.')
     }
   }
 
@@ -376,6 +399,69 @@ export function OrderDetailPage() {
         </CardHeader>
         <CardContent>
           <p className="text-foreground">{order.address_snapshot}</p>
+        </CardContent>
+      </Card>
+
+      {/* Delivery */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Truck className="h-5 w-5" />
+            Entrega
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {deliveryLoading ? (
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <LoadingSpinner size="sm" />
+              Carregando entrega...
+            </div>
+          ) : delivery ? (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm text-muted-foreground">Status da entrega</span>
+                <StatusBadge status={delivery.status} />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm text-muted-foreground">Entregador</span>
+                <span className="text-sm font-medium text-foreground">
+                  {delivery.driver_id || 'Ainda não atribuído'}
+                </span>
+              </div>
+              {delivery.notes && (
+                <p className="text-sm text-muted-foreground">{delivery.notes}</p>
+              )}
+              <Link
+                to="/app/deliveries"
+                className="inline-flex text-sm font-medium text-primary hover:underline"
+              >
+                Abrir entregas
+              </Link>
+            </div>
+          ) : order.status === 'CANCELLED' || order.status === 'DELIVERED' ? (
+            <p className="text-sm text-muted-foreground">
+              Nenhuma entrega registrada para este pedido.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              <p className="text-sm text-muted-foreground">
+                Este pedido ainda não tem uma entrega vinculada.
+              </p>
+              {deliveryError && (
+                <p className="text-sm text-destructive" role="alert">
+                  {deliveryError}
+                </p>
+              )}
+              <Button
+                onClick={() => void handleCreateDelivery()}
+                disabled={createDelivery.isPending}
+                size="sm"
+              >
+                <Truck className="h-4 w-4" />
+                {createDelivery.isPending ? 'Criando entrega...' : 'Criar entrega'}
+              </Button>
+            </div>
+          )}
         </CardContent>
       </Card>
 

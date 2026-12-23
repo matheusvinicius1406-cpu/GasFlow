@@ -30,6 +30,31 @@ export interface PublicProduct {
   cartao_habilitado: boolean
   preco_cartao_1x: number | null
   preco_cartao_2x: number | null
+  descricao?: string | null
+  unidade?: string | null
+  imagem_url?: string | null
+}
+
+export interface PublicPaymentMethodOption {
+  code: string
+  name: string
+}
+
+export interface PublicOpeningHours {
+  start: string
+  end: string
+}
+
+export interface PublicCommerceConfig {
+  ordering_enabled: boolean
+  message: string | null
+  delivery_fee: number | null
+  minimum_order: number | null
+  opening_hours: PublicOpeningHours
+  working_days: number[]
+  delivery_neighborhoods: string[]
+  payment_methods: PublicPaymentMethodOption[]
+  cancellation_policy: string
 }
 
 export interface PublicOrderCustomer {
@@ -160,6 +185,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function fetchPublicCatalog(): Promise<PublicProduct[]> {
   return request<PublicProduct[]>('/public/catalog/products')
+}
+
+export function fetchPublicCatalogConfig(): Promise<PublicCommerceConfig> {
+  return request<PublicCommerceConfig>('/public/catalog/config')
 }
 
 export function createPublicOrder(

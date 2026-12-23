@@ -283,6 +283,16 @@ export const api = {
       notes?: string;
       priority?: 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT';
     }) => apiClient.post('/delivery/deliveries', data),
+    getOrderDelivery: (orderCodigo: string) =>
+      apiClient.get(`/delivery/orders/${orderCodigo}/delivery`),
+    createOrderDelivery: (
+      orderCodigo: string,
+      data?: {
+        scheduled_at?: string;
+        notes?: string;
+        priority?: 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT';
+      },
+    ) => apiClient.post(`/delivery/orders/${orderCodigo}/delivery`, data ?? {}),
     assignDelivery: (id: string, data: { driver_id: string; vehicle_id?: string; expected_version?: number }) =>
       apiClient.patch(`/delivery/deliveries/${id}/assign`, data),
     updateTrip: (id: string, data: {
