@@ -578,7 +578,8 @@ class SQLAlchemyDeliveryPersistenceRepository(TenantMixin):
         # já foi debitada acima — única vez). CANCELLED pós-DELIVERED:
         # devolve ao entregador o que a entrega consumiu. Best-effort:
         # nunca reverte/derruba a transição da entrega.
-        if not record.driver_id:
+        driver_id = record.driver_id
+        if not driver_id:
             return
         try:
             from app.application.delivery.driver_stock_service import DriverStockService
@@ -588,14 +589,14 @@ class SQLAlchemyDeliveryPersistenceRepository(TenantMixin):
             def _apply() -> None:
                 if new_status == "DELIVERED":
                     svc.apply_delivery_debit(
-                        record.driver_id,
+                        driver_id,
                         dict(quantities),
                         record.delivery_id,
                         commit=commit,
                     )
                 else:
                     svc.reverse_delivery_debit(
-                        record.driver_id,
+                        driver_id,
                         dict(quantities),
                         record.delivery_id,
                         commit=commit,

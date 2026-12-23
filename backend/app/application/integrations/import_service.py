@@ -343,6 +343,11 @@ class IntegrationImportService:
 
         # Preço da origem já validado como positivo em process_order; o
         # produto auto-criado nasce com esse preço (sem inventar valor).
+        if item.unit_price is None or item.unit_price <= 0:
+            raise IntegrationError(
+                "ITEM_PRICE_REQUIRED",
+                f"Preço do produto {name} não informado pela origem.",
+            )
         price = float(item.unit_price)
         model = ProductModel(
             tenant_id=self.tenant_id,

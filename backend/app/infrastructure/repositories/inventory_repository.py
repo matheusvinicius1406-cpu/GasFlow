@@ -214,6 +214,9 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
                     .filter(InventoryModel.product_codigo == product_codigo)
                     .first()
                 )
+                if inv is None:
+                    self.db.rollback()
+                    raise ValueError(f"Estoque não encontrado para {product_codigo}")
                 available_before = inv.quantity - (inv.reserved_quantity or 0) + qty
                 available_after = inv.quantity - (inv.reserved_quantity or 0)
 
