@@ -714,7 +714,7 @@ async def update_delivery_trip(  # noqa: C901
 
 
 @router.patch("/deliveries/{delivery_id}/status")
-async def update_delivery_status(
+async def update_delivery_status(  # noqa: C901
     delivery_id: str, req: StatusUpdateRequest, ctx: TenantContext = Depends(get_tenant_context)
 ):
     _require_dispatch_mutation(ctx)

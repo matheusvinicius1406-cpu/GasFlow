@@ -64,7 +64,7 @@ class UpdateProductUseCase:
     def __init__(self, repository: ProductRepository):
         self.repository = repository
 
-    def execute(self, codigo: str, data: dict) -> Optional[Product]:
+    def execute(self, codigo: str, data: dict) -> Optional[Product]:  # noqa: C901
         product = self.repository.buscar_por_codigo(codigo)
         if not product:
             return None

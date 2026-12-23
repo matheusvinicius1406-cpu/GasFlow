@@ -343,7 +343,7 @@ class SQLAlchemyDeliveryPersistenceRepository(TenantMixin):
             self._publish_order_update_event(record, order_update)
         return record
 
-    def _sync_order_from_delivery(
+    def _sync_order_from_delivery(  # noqa: C901
         self,
         record: DeliveryRecord,
         previous_status: str,

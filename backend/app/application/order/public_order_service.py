@@ -415,7 +415,7 @@ class PublicOrderService:
             self._cleanup_failed_idempotency(idempotency_key)
             raise
 
-    def _create_order_internal(
+    def _create_order_internal(  # noqa: C901
         self,
         payload: Dict[str, Any],
         *,

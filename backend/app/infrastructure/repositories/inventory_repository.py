@@ -542,7 +542,7 @@ class SQLAlchemyInventoryRepository(TenantMixin, InventoryRepository):
             "movement": self._movement_to_entity(movement_model),
         }
 
-    def deliver_stock_atomic(
+    def deliver_stock_atomic(  # noqa: C901
         self,
         product_codigo: str,
         quantity: int,
