@@ -1,6 +1,6 @@
 /**
  * Contrato que isola o cliente WhatsApp da lógica de contatos/listas.
- * A implementação atual é o WhatsAppWebJsProvider (whatsapp-web.js);
+ * A implementação atual é o AccountInstance/BaileysEngine (Baileys);
  * trocar de provider (WPPConnect, Evolution, Baileys, Meta Cloud API)
  * não deve exigir mudanças em contatos/listas.
  */

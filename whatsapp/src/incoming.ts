@@ -26,7 +26,7 @@ const BACKEND_URL = (process.env.GASFLOW_BACKEND_URL || '').replace(/\/+$/, '');
 const MAX_FORWARD_ATTEMPTS = 3;
 const FORWARD_BASE_DELAY_MS = 1_000;
 
-/** Forma mínima da mensagem bruta do whatsapp-web.js que o bridge consome. */
+/** Forma mínima da mensagem bruta normalizada do Baileys que o bridge consome. */
 export interface RawIncomingMessage {
   id?: { _serialized?: string } | string;
   from?: string;
@@ -36,7 +36,7 @@ export interface RawIncomingMessage {
   body?: string;
   type?: string;
   timestamp?: number;
-  /** Nome do contato no WhatsApp (pushName do Baileys / notifyName do wwebjs). */
+  /** Nome do contato no WhatsApp (pushName/notifyName do Baileys). */
   pushName?: string;
   notifyName?: string;
 }
@@ -98,7 +98,7 @@ export function createIncomingForwarder(opts: IncomingForwardOptions) {
    *
    * sender_phone: apenas dígitos (8–20 chars) — o schema do backend rejeita
    * JIDs. Cobre os sufixos dos 3 engines: @s.whatsapp.net (Baileys),
-   * @c.us (wwebjs) e @g.us (grupos, filtrados antes).
+   * @s.whatsapp.net (contatos 1:1) e @g.us (grupos, filtrados antes).
    */
   function buildPayload(accountId: string, raw: RawIncomingMessage) {
     const from = raw.from ?? '';

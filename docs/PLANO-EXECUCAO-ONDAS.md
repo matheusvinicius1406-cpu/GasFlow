@@ -1,0 +1,115 @@
+# GasFlow — Plano de Execução das Ondas 1 a 9 (documento vivo)
+
+Data de abertura: 2026-12-24 (America/Belém, UTC-3)
+Branch: `main` · HEAD inicial `8e3109025e1ceccc80348bbc8ada32ee0254431b` = `origin/main`
+Diagnóstico original preservado: [docs/ONDA-1-DIAGNOSTICO.md](./ONDA-1-DIAGNOSTICO.md)
+
+## 0. Snapshot inicial (revalidação em 2026-12-24)
+
+- `git status --short --branch`: `## main...origin/main`, único arquivo não rastreado: `docs/ONDA-1-DIAGNOSTICO.md` (produzido na Onda 1).
+- Nenhuma alteração do usuário pendente; nenhuma branch extra; sem divergência local/remota.
+- Backend: Python/FastAPI + PostgreSQL + Redis; testes via `backend/.venv-ci` (pytest).
+- Frontend: React/TypeScript/Vite; `npm test` (vitest), `npm run lint`, `npm run build`.
+- WhatsApp: Node/TypeScript; `npm test` (tsx --test), `npm run typecheck`, `npm run build`.
+- Desktop: Electron/TypeScript; `npm test` (tsx --test), `npm run typecheck`, `npm run build`.
+- Server/app: Electron/TypeScript (testes próprios a confirmar na Onda 7).
+- Infra: Docker Desktop + stack `gasflow-home-server` (6 containers), Caddy (CA interna), Zrok (task + watchdog), tarefas agendadas Windows. Estado inicial descrito no diagnóstico e revalidado no início da Onda 2.
+
+## 1. Regras permanentes
+
+- Tenant único `default`; não transformar em SaaS/multitenancy.
+- Produtos comercializáveis: P13 e água 20 L; P45 bloqueado para novas vendas preservando histórico.
+- Catálogo de produção vazio; não inventar produtos/preços/estoque/pedidos/depósito.
+- IA: `AI_ZERO_COST_ONLY=true`, `AI_ALLOW_PAID_MODELS=false`; sem fallback pago, sem retry pago, sem Ollama.
+- WhatsApp: somente `@whiskeysockets/baileys`; sem whatsapp-web.js/Puppeteer/WebView; uma única central “Contas & Conexão” com WhatsApp 1 (primary) e WhatsApp 2 (secondary).
+- Sem segredos em código, logs, testes, screenshots, commits ou docs; não imprimir QR/pairing code/creds.
+- Sem `rejectUnauthorized:false`/TLS relaxado; sem terminal remoto/arbitrário; sem expor Docker socket.
+- Sem operações destrutivas, sem reset --hard/force-push; preservar dados/sessões; backup antes de mudanças em produção.
+- Não fazer deploy/restart/migração de produção sem backup validado, rollback e autorização explícita.
+- Não declarar concluído sem teste/evidência real.
+
+## 2. Ondas, critérios de aceite e estado
+
+| Onda | Estado | Evidência | Commit | Produção | Bloqueios |
+|---|---|---|---|---|---|
+| 1 — Diagnóstico | Concluída (revalidar) | `docs/ONDA-1-DIAGNOSTICO.md` | `8e31090` (base, sem alteração de código) | Somente leitura | Nenhum |
+| 2 — WhatsApp | Implementada/testada localmente; deploy pendente de gate | Testes `whatsapp` 198/198, `desktop` 188/188, frontend WhatsApp 9/9; backup de sessões `C:\GasFlowBackups\whatsapp-sessions\20261224-161104` (SHA-256 `2048C8E7…16F1`; 0 arquivos de sessão no container) | ver diário | Não publicado (gate) | Credencial real da conta secundária |
+| 3 — Desktop login | Não iniciada | — | — | Não alterar sem gate | Nenhum conhecido |
+| 4 — IA zero custo | Não iniciada | — | — | Não alterar sem gate | Elegibilidade de modelo gratuito |
+| 5 — Site e Vendas | Não iniciada | — | — | Não publicar catálogo incompleto | Dados comerciais reais |
+| 6 — Despacho/mapa | Não iniciada | — | — | Não inventar coordenada/rota | Coordenada oficial do depósito |
+| 7 — GasFlow Server | Não iniciada | — | — | Operações restritas | Confiança CA/hostname |
+| 8 — Backups/infra | Não iniciada | — | — | Restore exige gate | Destino de cópia/autorizações |
+| 9 — Homologação | Não iniciada | — | — | Deploy com gate | Depende das ondas anteriores |
+
+## 3. Checklist por onda
+
+### Onda 2 — WhatsApp 100% Baileys + nova experiência de atendimento
+- [x] Mapa ponta a ponta e inventário de dependências WWebJS/Puppeteer/WebView
+- [x] Remover motor wwebjs/fallback/WA_ENGINE e dependências `whatsapp-web.js`/`puppeteer` (`package.json`, `package-lock.json`, `provider-manager.ts`, Dockerfile, composes, CI)
+- [x] Remover painel `wa-web-panel` (Desktop/WebView) e flag `waWebPanel` com migração de settings (remove a chave sem perder as demais preferências)
+- [x] Preservar sessão Baileys primary (backup protegido antes do deploy; container atual tem 0 arquivos de sessão em `baileys_auth`/`wwebjs_auth`, então não há sessão a migrar); `[!]` credencial real da conta `secondary` continua ausente (`service-credentials.missing`)
+- [x] Proteger QR/pairing code em logs (código de pareamento não é mais logado); lock/backoff/reconexão/idempotência revisados (motor único Baileys)
+- [x] “Contas & Conexão” única com WhatsApp 1 e WhatsApp 2 (estado real, número mascarado, QR, ações com confirmação de logout)
+- [x] Conversas: lista com busca/filtros (texto/estado/conta), paginação (`limit`/`offset`), janela de chat acessível (`role=log`), mídia com tipos suportados/prévia segura, polling 5s/10s; limites: sem endpoint de grupos/JID-LID na API atual do gateway (documentado)
+- [x] Testes unitários/integração/regressão e busca automatizada de resíduos WWebJS (teste `whatsapp/tests/provider-manager.test.ts`: 198/198; Desktop 188/188; frontend WhatsApp 9/9)
+
+### Onda 3 — Desktop
+- [ ] Splash → health/readiness com timeout/retry → login nativo → rota interna; logout → login
+- [ ] Deep links/rotas protegidas, nenhum redirecionamento ao storefront público
+- [ ] Token fora de localStorage desprotegido; IPC allowlist; TLS preservado
+- [ ] Remover resíduos Ollama/waWebPanel do config com migração segura
+- [ ] Testes de cold launch, login/logout, backend fora, deep link, navegação externa, build Windows
+
+### Onda 4 — IA centralizada custo zero
+- [ ] Diagnóstico administrativo com provider/modelo/política/motivo/HTTP/quota/último sucesso/cooldown
+- [ ] Erros padronizados (chave ausente/inválida, limite gratuito, fora do ar, inelegível, timeout, resposta inválida)
+- [ ] Auditoria de privacidade e verificação de ausência de segredos em bundles/logs
+- [ ] Testes fail-closed e geração real gratuita verificada
+
+### Onda 5 — Site e Vendas Online
+- [ ] ADR: módulo operacional “Site e Vendas Online” + técnico em Configurações → Integrações → Site GasFlow
+- [ ] Módulo interno de operação comercial + tela técnica única sem duplicidade
+- [ ] Catálogo vazio seguro, P45 bloqueado, validações de pedido público
+- [ ] Testes de contrato, autorização, CSRF/rate-limit, separação público/admin, E2E
+
+### Onda 6 — Despacho unificado e mapa real
+- [ ] Consolidar mapas na Central de Despacho (sem perder recursos)
+- [ ] Camadas/filtros/estados reais; privacidade de localização
+- [ ] Geometria OSM real + atribuição + roteamento real ou limitação explícita
+- [ ] Depósito: estrutura de coordenada validada; [!] aguardando coordenada oficial do proprietário
+- [ ] Testes de autorização, GPS ausente, OSRM, Icoaraci, E2E
+
+### Onda 7 — GasFlow Server
+- [ ] TLS confiável via CA interna/hostname correto; sem bypass; Zrok preservado
+- [ ] Console operacional allowlisted/auditado, sem terminal; confirmação/lock/timeout/RBAC
+- [ ] Indicadores com URL, origem, timestamp, validade, latência, TLS
+- [ ] Testes de TLS, IPC allowlist, auth expirada, CSRF/replay, logs redigidos, endpoints públicos sem admin
+
+### Onda 8 — Backups, tarefas e Community Scripts
+- [ ] Auditoria de escopo/retenção/checksums/restore isolado e RPO/RTO
+- [ ] Inventário e consolidação de tarefas duplicadas com lock/stale recovery
+- [ ] Parecer de compatibilidade de Community Scripts (sem instalar/alterar rede)
+
+### Onda 9 — Homologação
+- [ ] Matriz integrada de testes (backend, frontend, WhatsApp, Desktop, IA, Site, Mapas, Server, Infra)
+- [ ] Builds/artefatos com versão/SHA/hash/smoke test; deploy somente com gate
+- [ ] Checklist dos 25 itens com prova/data/SHA
+- [ ] `docs/RELATORIO-FINAL-HOMOLOGACAO.md` + árvore limpa e sincronizada
+
+## 4. Diário de execução
+
+### 2026-12-24 · Onda 1 — encerramento
+- Relatório `docs/ONDA-1-DIAGNOSTICO.md` criado e preservado.
+
+### 2026-12-24 · Onda 2 — início
+- Revalidação de estado: main limpa, HEAD=origin/main=`8e31090`.
+- Inventário WhatsApp: motor Baileys único; removidos `whatsapp-web.js`/Puppeteer do código, lockfile, Dockerfile, composes e CI; removido `wa-web-panel` (Desktop/WebView) e `WhatsAppWebPanelPage` (frontend); settings migra removendo `waWebPanel`.
+
+### 2026-12-24 · Onda 2 — execução e testes (America/Belém, UTC-3)
+- Arquivos principais: `whatsapp/src/provider/provider-manager.ts` (somente Baileys; sem `EngineName` duplo/WA_ENGINE), `whatsapp/src/provider/baileys-engine.ts` (pairing code nunca logado), `whatsapp/package.json` + `package-lock.json`, `whatsapp/Dockerfile`, `docker-compose.yml`, `docker-compose.prod.yml`, `.github/workflows/ci.yml`, `desktop/src/main/{index,config,app-helpers}.ts`, `desktop/src/preload/index.ts`, `frontend/src/features/whatsapp/{WhatsAppPage,ConversationsPage,index}.tsx`, testes atualizados.
+- Backup de sessões WhatsApp (somente leitura no container, sem restart): `C:\GasFlowBackups\whatsapp-sessions\20261224-161104\gasflow-wa-sessions-20261224-161104.tgz` (3.939 bytes, SHA-256 `2048C8E7E911A0F319B18CA8FC73FC97B6EA98002D3F2AE5C0E36202DD6616F1`); ACL restrita ao usuário/SYSTEM. Conteúdo: `baileys_auth/` e `wwebjs_auth/` vazios (0 arquivos) no container em produção.
+- Testes executados: `whatsapp`: `npm run typecheck` OK, `npm test` 198 pass / 0 fail; `desktop`: `npm run build` OK, `npm test` 188 pass / 0 fail; `frontend`: `npx tsc -b --noEmit` OK, testes WhatsApp `9 pass / 0 fail`.
+- Busca de resíduos: nenhuma referência a `whatsapp-web.js`/`wwebjs`/`WA_ENGINE`/`wa-web-panel` em `whatsapp/src` (exceto histórico), `desktop/src` e `frontend/src`; composes de produção e dev sem `WA_ENGINE` e sem montar `wwebjs_auth` (volume legado mantido no compose de prod apenas para rollback/backup, não montado).
+- Decisão/segurança: nenhum segredo/QR/pairing code impresso; envio externo continua bloqueado por `WA_SEND_MODE` (default `dry-run`); produção não foi reiniciada nem publicada (exige gate/backup).
+- Bloqueio remanescente: `[!]` conta `secondary` sem credencial de serviço real fornecida pelo proprietário; `[!]` endpoint de contatos/grupos JID/LID não existe no gateway atual — UI de conversas usa os dados reais disponíveis (nome/telefone/conta/estado/mensagens/mídia quando houver `media_url`).

@@ -59,7 +59,11 @@ describe('WhatsAppAccountsPage', () => {
     // Status labels appear both on the badge and the status row.
     expect(screen.getAllByText('Conectado').length).toBeGreaterThan(0)
     expect(screen.getAllByText('Desconectado').length).toBeGreaterThan(0)
-    expect(screen.getByText('5511999999999')).toBeInTheDocument()
+    // Número mascarado na central (nunca o telefone completo).
+    expect(screen.queryByText('5511999999999')).not.toBeInTheDocument()
+    expect(screen.getByText('•••• 9999')).toBeInTheDocument()
+    expect(screen.getAllByText('WhatsApp 1').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('WhatsApp 2').length).toBeGreaterThan(0)
     // Stats: Total 2, Conectadas 1
     expect(screen.getAllByText('Total').length).toBeGreaterThan(0)
     expect(screen.getAllByText('Conectadas').length).toBeGreaterThan(0)

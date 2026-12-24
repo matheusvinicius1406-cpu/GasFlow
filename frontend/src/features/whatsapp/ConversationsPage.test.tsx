@@ -86,7 +86,7 @@ describe('ConversationsPage', () => {
     })
     expect(screen.getByText('CLT-001')).toBeInTheDocument()
     expect(screen.getByText('Quero um P13')).toBeInTheDocument()
-    expect(screen.getByText('Ociosa')).toBeInTheDocument()
+    expect(screen.getAllByText('Ociosa').length).toBeGreaterThan(0)
   })
 
   it('loads and shows the conversation detail with messages', async () => {

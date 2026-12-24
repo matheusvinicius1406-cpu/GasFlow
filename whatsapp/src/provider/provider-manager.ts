@@ -1,25 +1,19 @@
 /**
- * WhatsApp Provider Manager — Multi-Account Support
+ * WhatsApp Provider Manager — Multi-Account Support (somente Baileys)
  *
  * Manages multiple independent WhatsApp sessions.
  * Each account has its own:
- * - Provider instance (whatsapp-web.js Client)
- * - Session storage (wwebjs_auth/{accountId}/)
+ * - BaileysEngine instance (WebSocket puro, sem Chromium/WhatsApp Web)
+ * - Session storage (BAILEYS_AUTH_DIR/{accountId}/)
  * - Connection state
  * - QR code
  * - Reconnection logic
  *
  * GasFlow supports 2 accounts:
- * - "primary" (Marcos Gás)
- * - "secondary" (Marcos Gás 2)
+ * - "primary" (WhatsApp 1)
+ * - "secondary" (WhatsApp 2)
  */
 
-import fs from 'node:fs';
-import whatsappWebJS from 'whatsapp-web.js';
-// CJS interop em ESM: whatsapp-web.js não expõe named exports.
-const { Client, LocalAuth, MessageMedia } = whatsappWebJS;
-type Contact = whatsappWebJS.Contact;
-type WWebClient = InstanceType<typeof Client>;
 import { BaileysEngine } from './baileys-engine.js';
 import type { WhatsAppContact, WhatsAppProvider, WhatsAppQr, WhatsAppStatus, MessagePayload, SendResult, MediaPayload, SendMediaResult, WhatsAppConnectionState } from './types.js';
 import { logger } from '../log.js';
@@ -58,40 +52,29 @@ const CRITICAL_WEBHOOK_URL = process.env.WA_CRITICAL_WEBHOOK_URL || '';
 /** Delay antes do push de contatos ao CRM após conectar (contatos carregam assíncrono). */
 const CRM_SYNC_ON_CONNECT_DELAY_MS = 8_000;
 
-const HEADLESS = process.env.WHATSAPP_HEADFUL !== 'true';
-
 /** Envio externo exige habilitação explícita; ausência e valores inválidos bloqueiam. */
 export function outboundSendEnabled(): boolean {
   return process.env.WA_SEND_MODE?.trim().toLowerCase() === 'live';
 }
 
-// ── Engine selection (Baileys migration) ────────────────
+// ── Engine (único: Baileys) ──────────────────────────────
 
-export type EngineName = 'wwebjs' | 'baileys';
+export type EngineName = 'baileys';
 
-/**
- * Motor por conta: WA_ENGINE (global) ou WA_ENGINE_PRIMARY/SECONDARY (override).
- * Default 'baileys' (WebSocket puro). Rollback: WA_ENGINE=wwebjs — sem rebuild,
- * a sessão antiga em wwebjs_auth continua válida.
- */
-function resolveEngineForAccount(accountId: string): EngineName {
-  const perAccount = (process.env[`WA_ENGINE_${accountId.toUpperCase()}`] || '').toLowerCase();
-  const chosen = (perAccount || (process.env.WA_ENGINE || 'baileys')).toLowerCase();
-  return chosen === 'wwebjs' ? 'wwebjs' : 'baileys';
-}
+const BAILEYS_AUTH_DIR = process.env.BAILEYS_AUTH_DIR || 'baileys_auth';
 
 // ── Default Accounts ─────────────────────────────────────
 
 const DEFAULT_ACCOUNTS: AccountConfig[] = [
   {
     id: 'primary',
-    name: process.env.WA_PRIMARY_NAME || 'Marcos Gás',
-    sessionDir: process.env.WA_PRIMARY_SESSION || 'wwebjs_auth/primary',
+    name: process.env.WA_PRIMARY_NAME || 'WhatsApp 1',
+    sessionDir: `${BAILEYS_AUTH_DIR}/primary`,
   },
   {
     id: 'secondary',
-    name: process.env.WA_SECONDARY_NAME || 'Marcos Gás 2',
-    sessionDir: process.env.WA_SECONDARY_SESSION || 'wwebjs_auth/secondary',
+    name: process.env.WA_SECONDARY_NAME || 'WhatsApp 2',
+    sessionDir: `${BAILEYS_AUTH_DIR}/secondary`,
   },
 ];
 
@@ -102,44 +85,11 @@ function withJitter(delayMs: number): number {
   return Math.max(1_000, Math.round(delayMs + jitter));
 }
 
-function resolveBrowserExecutable(): string | undefined {
-  if (process.env.WHATSAPP_EXECUTABLE_PATH) return process.env.WHATSAPP_EXECUTABLE_PATH;
-  const candidates = [
-    'C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe',
-    'C:\\Program Files (x86)\\BraveSoftware\\Brave-Browser\\Application\\brave.exe',
-  ];
-  for (const candidate of candidates) {
-    try {
-      if (fs.existsSync(candidate)) return candidate;
-    } catch { /* ignore */ }
-  }
-  return undefined;
-}
-
-function toProviderContact(contact: Contact): WhatsAppContact {
-  const jid = contact.id._serialized;
-  const isGroup = jid.endsWith('@g.us');
-  const businessDescription = (
-    contact as unknown as { businessProfile?: { description?: string } }
-  ).businessProfile?.description;
-
-  return {
-    jid,
-    phone: isGroup ? null : ((contact as unknown as { number?: string }).number ?? null),
-    name: typeof contact.name === 'string' && contact.name.length > 0 ? contact.name : null,
-    pushName: typeof contact.pushname === 'string' && contact.pushname.length > 0 ? contact.pushname : null,
-    businessName: typeof businessDescription === 'string' && businessDescription.length > 0 ? businessDescription : null,
-    isBusiness: Boolean(contact.isBusiness),
-    isGroup,
-  };
-}
-
 // ── AccountInstance ──────────────────────────────────────
 
 export class AccountInstance implements WhatsAppProvider {
   readonly id: string;
   readonly name: string;
-  private client: WWebClient | null = null;
   private baileys: BaileysEngine | null = null;
   private state: WhatsAppConnectionState = 'disconnected';
   private qrString: string | null = null;
@@ -179,12 +129,11 @@ export class AccountInstance implements WhatsAppProvider {
     return Object.fromEntries(this.disconnectsByReason);
   }
 
-  readonly engine: EngineName;
+  readonly engine: EngineName = 'baileys';
 
   constructor(config: AccountConfig) {
     this.id = config.id;
     this.name = config.name;
-    this.engine = resolveEngineForAccount(config.id);
   }
 
   getStatus(): WhatsAppStatus {
@@ -193,7 +142,7 @@ export class AccountInstance implements WhatsAppProvider {
     const qrFresh = this.qrString !== null && this.qrGeneratedAtMs !== null && Date.now() - this.qrGeneratedAtMs < QR_TTL_MS;
     return {
       state: this.state,
-      connected: this.state === 'connected' && (this.engine === 'baileys' ? this.baileys !== null : this.client !== null),
+      connected: this.state === 'connected' && this.baileys !== null,
       hasQr: qrFresh,
     };
   }
@@ -233,7 +182,7 @@ export class AccountInstance implements WhatsAppProvider {
   }
 
   start(): void {
-    if (this.client || this.reconnectTimer) return;
+    if (this.baileys || this.reconnectTimer) return;
     this.intentionallyStopped = false;
     this.createAndInitializeClient();
   }
@@ -260,50 +209,23 @@ export class AccountInstance implements WhatsAppProvider {
     if (engine) {
       try { await engine.logout(); } catch { /* session may be invalid */ }
     }
-    const client = this.client;
-    this.client = null;
-    if (client) {
-      client.removeAllListeners();
-      try { await client.logout(); } catch { /* session may be invalid */ }
-      try { await client.destroy(); } catch { /* ignore */ }
-    }
     logger.info('account.logout_completed', { accountId: this.id });
   }
 
   async healthCheck(): Promise<boolean> {
     if (!this.isConnected()) return false;
-    if (this.engine === 'baileys') return this.baileys?.healthPing() ?? false;
-    try {
-      const state = await this.client?.getState();
-      return state === 'CONNECTED';
-    } catch {
-      return false;
-    }
+    return this.baileys?.healthPing() ?? false;
   }
 
   async getContacts(): Promise<WhatsAppContact[]> {
     if (!this.isConnected()) throw new Error('WhatsApp não está conectado.');
-    if (this.engine === 'baileys') {
-      // Baileys 6.7+: catálogo acumulado dos eventos contacts.upsert/update,
-      // messaging-history.set e messages.upsert (pushName).
-      return (this.baileys?.getContactEntries() ?? []).map((c) => ({
-        ...c,
-        isBusiness: Boolean(c.businessName),
-        isGroup: false,
-      }));
-    }
-    const contacts = await this.client!.getContacts();
-    return contacts
-      .filter((c: Contact) => {
-        const jid = c.id._serialized;
-        return (
-          !jid.endsWith('@broadcast') &&
-          !jid.endsWith('@c.us.status') &&
-          !jid.endsWith('@lid') &&
-          jid.endsWith('@c.us')
-        );
-      })
-      .map(toProviderContact);
+    // Catálogo acumulado dos eventos contacts.upsert/update,
+    // messaging-history.set e messages.upsert (pushName).
+    return (this.baileys?.getContactEntries() ?? []).map((c) => ({
+      ...c,
+      isBusiness: Boolean(c.businessName),
+      isGroup: false,
+    }));
   }
 
   async sendMessage(recipient: string, message: MessagePayload): Promise<SendResult> {
@@ -314,26 +236,14 @@ export class AccountInstance implements WhatsAppProvider {
     if (!this.isConnected()) {
       return { success: false, error: 'WhatsApp não está conectado.' };
     }
-    // Sufixo decidido pelo ENGINE — @c.us é do wwebjs; Baileys usa @s.whatsapp.net.
-    const chatId = recipient.includes('@') ? recipient : `${recipient}${this.engine === 'baileys' ? '@s.whatsapp.net' : '@c.us'}`;
-    if (this.engine === 'baileys') {
-      try {
-        const sent = await this.baileys!.sendText(chatId, message.text);
-        messagesSentTotal.inc({ account: this.id });
-        return { success: true, messageId: sent.id ?? 'unknown' };
-      } catch (err) {
-        const errorMsg = err instanceof Error ? err.message : 'Unknown error';
-        messagesFailedTotal.inc({ account: this.id, reason: 'send_error' });
-        logger.error('message.send.failed', { account: this.id, to: chatId, error: errorMsg });
-        return { success: false, error: errorMsg };
-      }
-    }
+    const chatId = recipient.includes('@') ? recipient : `${recipient}@s.whatsapp.net`;
     try {
-      const sent = await this.client!.sendMessage(chatId, message.text);
+      const sent = await this.baileys!.sendText(chatId, message.text);
       messagesSentTotal.inc({ account: this.id });
-      return { success: true, messageId: sent.id._serialized };
+      return { success: true, messageId: sent.id ?? 'unknown' };
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Unknown error';
+      messagesFailedTotal.inc({ account: this.id, reason: 'send_error' });
       logger.error('message.send.failed', { account: this.id, to: chatId, error: errorMsg });
       return { success: false, error: errorMsg };
     }
@@ -350,31 +260,17 @@ export class AccountInstance implements WhatsAppProvider {
     if (!media.data || !media.mimetype) {
       return { success: false, error: 'Mídia inválida: data e mimetype são obrigatórios.' };
     }
-    const chatId = recipient.includes('@') ? recipient : `${recipient}${this.engine === 'baileys' ? '@s.whatsapp.net' : '@c.us'}`;
-    if (this.engine === 'baileys') {
-      try {
-        const sent = await this.baileys!.sendMediaBase64(
-          chatId, media.data, media.mimetype, media.filename, media.caption,
-        );
-        messagesSentTotal.inc({ account: this.id });
-        logger.info('message.media.sent', { account: this.id, to: chatId, mimetype: media.mimetype });
-        return { success: true, messageId: sent.id ?? 'unknown' };
-      } catch (err) {
-        const errorMsg = err instanceof Error ? err.message : 'Unknown error';
-        messagesFailedTotal.inc({ account: this.id, reason: 'media_error' });
-        logger.error('message.media.send.failed', { account: this.id, to: chatId, error: errorMsg });
-        return { success: false, error: errorMsg };
-      }
-    }
+    const chatId = recipient.includes('@') ? recipient : `${recipient}@s.whatsapp.net`;
     try {
-      const file = new MessageMedia(media.mimetype, media.data, media.filename);
-      const sent = await this.client!.sendMessage(chatId, file, {
-        caption: media.caption || undefined,
-      });
+      const sent = await this.baileys!.sendMediaBase64(
+        chatId, media.data, media.mimetype, media.filename, media.caption,
+      );
+      messagesSentTotal.inc({ account: this.id });
       logger.info('message.media.sent', { account: this.id, to: chatId, mimetype: media.mimetype });
-      return { success: true, messageId: sent.id._serialized };
+      return { success: true, messageId: sent.id ?? 'unknown' };
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Unknown error';
+      messagesFailedTotal.inc({ account: this.id, reason: 'media_error' });
       logger.error('message.media.send.failed', { account: this.id, to: chatId, error: errorMsg });
       return { success: false, error: errorMsg };
     }
@@ -394,83 +290,7 @@ export class AccountInstance implements WhatsAppProvider {
     this.state = 'connecting';
     this.qrString = null;
     this.qrGeneratedAtMs = null;
-
-    if (this.engine === 'baileys') {
-      this.createAndInitializeBaileys();
-      return;
-    }
-
-    const client = new Client({
-      authStrategy: new LocalAuth({ dataPath: this.id === 'primary' ? 'wwebjs_auth/primary' : 'wwebjs_auth/secondary' }),
-      puppeteer: {
-        headless: HEADLESS,
-        executablePath: resolveBrowserExecutable(),
-        args: [
-          '--no-sandbox',
-          '--disable-setuid-sandbox',
-          // Docker padroniza /dev/shm em 64M — sem essa flag o Chromium falha
-          // ao lançar e o whatsapp-web.js nunca chega ao estado qr_pending.
-          '--disable-dev-shm-usage',
-        ],
-      },
-    });
-    this.client = client;
-
-    client.on('qr', (qr: string) => {
-      this.transition('qr_pending', 'qr');
-      this.qrString = qr;
-      this.qrGeneratedAtMs = Date.now();
-      logger.info('account.qr_generated', { accountId: this.id, engine: this.engine });
-    });
-
-    client.on('authenticated', () => {
-      logger.info('account.authenticated', { accountId: this.id, engine: this.engine });
-      this.reconnectAttempts = 0;
-    });
-
-    client.on('ready', () => {
-      this.transition('connected', 'connected');
-      this.qrString = null;
-      this.reconnectAttempts = 0;
-      this.lastConnectedAt = new Date().toISOString();
-      // Try to get phone number
-      try {
-        const info = client.info;
-        if (info?.wid?.user) {
-          this.phone = info.wid.user;
-        }
-      } catch { /* ignore */ }
-      accountConnected.set({ account: this.id, engine: this.engine }, 1);
-      this.startHeartbeat();
-      logger.info('account.connected', { account: this.id, phone: this.phone });
-      this.scheduleCrmSync();
-    });
-
-    client.on('auth_failure', (message: string) => {
-      logger.error('account.auth_failed', { account: this.id, message });
-      this.transition('disconnected', 'auth_failure');
-      this.qrString = null;
-    });
-
-    client.on('disconnected', (reason: string) => {
-      logger.warn('account.disconnected', { account: this.id, reason });
-      this.transition('disconnected', reason);
-      this.stopHeartbeat();
-      accountConnected.set({ account: this.id, engine: this.engine }, 0);
-      this.scheduleReconnect();
-    });
-
-    client.on('message', (msg: unknown) => {
-      for (const listener of this.messageListeners) {
-        try { listener(msg); } catch { /* ignore listener errors */ }
-      }
-    });
-
-    client.initialize().catch((err) => {
-      logger.error('account.initialize.failed', { account: this.id, error: err instanceof Error ? err.message : String(err) });
-      this.transition('disconnected', 'init_failed');
-      this.scheduleReconnect();
-    });
+    this.createAndInitializeBaileys();
   }
 
   /** Inicialização via Baileys (WebSocket puro, sem Chromium). */
@@ -626,22 +446,9 @@ export class AccountInstance implements WhatsAppProvider {
     this.heartbeatTimer = setInterval(() => {
       if (this.state !== 'connected') return;
       try {
-        if (this.engine === 'baileys') {
-          // Baileys: sendPresenceAvailable direto no socket ( antes só wwebjs
-          // tinha heartbeat — o guard !this.client pulava o Baileys).
-          const sock = (this.baileys as unknown as { sock?: { sendPresenceAvailable?: () => Promise<void> } | null } | null)?.sock;
-          sock?.sendPresenceAvailable?.()
-            .then(() => logger.debug('account.heartbeat', { account: this.id }))
-            .catch((err: unknown) =>
-              logger.warn('account.heartbeat.failed', {
-                account: this.id,
-                error: err instanceof Error ? err.message : String(err),
-              }),
-            );
-          return;
-        }
-        this.client
-          ?.sendPresenceAvailable()
+        // Baileys: sendPresenceAvailable direto no socket.
+        const sock = (this.baileys as unknown as { sock?: { sendPresenceAvailable?: () => Promise<void> } | null } | null)?.sock;
+        sock?.sendPresenceAvailable?.()
           .then(() => logger.debug('account.heartbeat', { account: this.id }))
           .catch((err: unknown) =>
             logger.warn('account.heartbeat.failed', {
@@ -702,9 +509,8 @@ export class AccountInstance implements WhatsAppProvider {
 
   private scheduleReconnect(): void {
     if (this.intentionallyStopped || this.reconnectTimer || this.recoveringFromLogout) return;
-    // Runtime ativo: client (wwebjs) ou engine (baileys) — sem ele não há o que reconectar.
-    const hasRuntime = this.engine === 'baileys' ? this.baileys !== null : this.client !== null;
-    if (!hasRuntime) return;
+    // Runtime ativo: engine Baileys — sem ele não há o que reconectar.
+    if (this.baileys === null) return;
     if (this.reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
       logger.error('account.reconnect.exhausted', { account: this.id, attempts: this.reconnectAttempts });
       void this.teardownClient();
@@ -801,17 +607,12 @@ export class AccountInstance implements WhatsAppProvider {
   }
 
   private async teardownClient(): Promise<void> {
-    const client = this.client;
-    this.client = null;
     const engine = this.baileys;
     this.baileys = null;
     this.stopHeartbeat();
     if (engine) {
       try { await engine.disconnect(); } catch { /* ignore */ }
     }
-    if (!client) return;
-    client.removeAllListeners();
-    try { await client.destroy(); } catch { /* ignore */ }
   }
 }
 

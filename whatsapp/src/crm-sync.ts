@@ -2,7 +2,7 @@
  * CRM Sync — empurra contatos do WhatsApp para o CRM do backend.
  *
  * Origem dos contatos: catálogo 1:1 do engine (getJids no Baileys;
- * getContacts no wwebjs, já normalizado pelo provider-manager).
+ * getContacts do Baileys, já normalizado pelo provider-manager).
  * Destino: POST {GASFLOW_BACKEND_URL}/whatsapp/contacts/sync-batch com
  * `X-GasFlow-Account` + `X-GasFlow-Key` da conta de origem.
  *

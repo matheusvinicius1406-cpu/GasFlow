@@ -2,7 +2,7 @@
  * Baileys Engine — unit tests (sem conexão real).
  *
  * Cobre: normalização de JID, fail-closed quando desconectado, getters,
- * mapeamento de mensagens recebidas (wwebjs-like) e contatos.
+ * mapeamento de mensagens recebidas (formato normalizado) e contatos.
  */
 
 import { describe, it, beforeEach } from 'node:test';
@@ -54,7 +54,7 @@ describe('BaileysEngine (sem conexão)', () => {
 
 // ── toIncomingShape — compatibilidade com incoming.ts ────
 
-describe('toIncomingShape (wwebjs-like)', () => {
+describe('toIncomingShape (formato normalizado)', () => {
   it('mapeia mensagem de texto simples', () => {
     const shaped = toIncomingShape({
       key: { remoteJid: '5511999999999@s.whatsapp.net', fromMe: false, id: 'ABC123' },

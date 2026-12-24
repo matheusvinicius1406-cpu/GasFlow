@@ -1,7 +1,7 @@
 /**
  * Página de conexão servida em GET /connect.
- * Exibe o QR Code oficial do WhatsApp Web (gerado pelo web.whatsapp.com
- * por meio do whatsapp-web.js), com contagem regressiva, renovação
+ * Exibe o QR Code oficial do WhatsApp (gerado pelo Baileys), com
+ * contagem regressiva, renovação
  * automática quando o WhatsApp rotaciona o código e status da sessão.
  */
 export const CONNECT_PAGE_HTML = `<!DOCTYPE html>

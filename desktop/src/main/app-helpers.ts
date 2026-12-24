@@ -218,7 +218,6 @@ export interface ServicePlanSettings {
     waEnabled?: boolean;
     waAutoReply?: boolean;
     printerEnabled?: boolean;
-    waWebPanel?: { enabled?: boolean } | undefined;
     relayEnabled?: boolean;
     relayUrl?: string;
 }
@@ -227,7 +226,6 @@ export interface ServicePlan {
     whatsapp: boolean;
     assistant: boolean;
     printer: boolean;
-    waWebPanel: boolean;
     relay: boolean;
 }
 
@@ -241,7 +239,6 @@ export function planServices(settings: ServicePlanSettings): ServicePlan {
         whatsapp,
         assistant: whatsapp && Boolean(settings.waAutoReply),
         printer: settings.printerEnabled !== false,
-        waWebPanel: settings.waWebPanel?.enabled === true,
         relay: Boolean(settings.relayEnabled && settings.relayUrl),
     };
 }

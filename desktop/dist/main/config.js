@@ -35,7 +35,6 @@ const DEFAULTS = {
     printServiceKey: "",
     relayServiceKey: "",
     deviceServiceKey: "",
-    waWebPanel: { enabled: false },
     printerName: "",
     printerEnabled: true,
 };
@@ -135,6 +134,7 @@ function migratePlaintextSecrets(userData, loaded) {
 }
 function loadSettings() {
     let loaded;
+    let legacyCleaned = false;
     try {
         const raw = node_fs_1.default.readFileSync(settingsPath(), "utf-8");
         const parsed = JSON.parse(raw);
@@ -143,6 +143,13 @@ function loadSettings() {
     }
     catch {
         loaded = { ...DEFAULTS };
+    }
+    // Migração de configuração: o painel WhatsApp Web (WebView) foi removido.
+    // Preserva todas as demais preferências do operador e só regrava se havia
+    // resíduo legado.
+    if (Object.prototype.hasOwnProperty.call(loaded, "waWebPanel")) {
+        delete loaded.waWebPanel;
+        legacyCleaned = true;
     }
     const userData = electron_1.app.getPath("userData");
     // Segredos vêm do cofre cifrado, quando disponível.
@@ -178,8 +185,9 @@ function loadSettings() {
         loaded.backendAdminPassword = generateKey("admin");
         generated = true;
     }
-    if (generated) {
-        persistSecrets(loaded);
+    if (generated || legacyCleaned) {
+        if (generated)
+            persistSecrets(loaded);
         saveSettings(loaded);
     }
     // LOGIN.txt deixa de conter a senha (§8.3). O arquivo é reescrito com um

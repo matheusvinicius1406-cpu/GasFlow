@@ -102,12 +102,12 @@ try {
         "# capturado em $stamp (UTC)"
         "## env relevante (somente chaves de seguranca, sem valores sensiveis)"
         & docker inspect $WhatsApp --format "{{range .Config.Env}}{{println .}}{{end}}" |
-            Select-String -Pattern "^WA_SEND_MODE=|^WA_BROADCAST_ENABLED=|^WA_ENGINE=|^WHATSAPP_SEND_MODE=|^ALLOW_INSECURE_AUTH="
+            Select-String -Pattern "^WA_SEND_MODE=|^WA_BROADCAST_ENABLED=|^WHATSAPP_SEND_MODE=|^ALLOW_INSECURE_AUTH="
         "## portas publicadas (esperado: nenhuma)"
         $ports = & docker inspect $WhatsApp --format "{{json .NetworkSettings.Ports}}"
         if ($ports -match 'null|\{\}') { "nenhuma porta publicada" } else { $ports }
-        "## arquivos de sessao (esperado: 0 - sem pareamento)"
-        & docker exec $WhatsApp sh -c "find /app/.wwebjs_auth /app/auth_info_baileys -type f 2>/dev/null | wc -l"
+        "## arquivos de sessao baileys (esperado: 0 - sem pareamento)"
+        & docker exec $WhatsApp sh -c "find /app/baileys_auth -type f 2>/dev/null | wc -l"
         "## health (rota real: /api/health na porta interna)"
         & docker exec $WhatsApp node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/api/health').then(r=>r.text()).then(t=>console.log(t)).catch(e=>console.log('ERR',e.message))"
         "## /metrics sem token (esperado: 401 - SEC-02)"

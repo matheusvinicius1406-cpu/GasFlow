@@ -205,7 +205,6 @@ function planServices(settings) {
         whatsapp,
         assistant: whatsapp && Boolean(settings.waAutoReply),
         printer: settings.printerEnabled !== false,
-        waWebPanel: settings.waWebPanel?.enabled === true,
         relay: Boolean(settings.relayEnabled && settings.relayUrl),
     };
 }

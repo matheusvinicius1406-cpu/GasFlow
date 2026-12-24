@@ -192,13 +192,12 @@ test("TEST_RECEIPT_ESCPOS é um cupom 80mm válido (init, texto, cut)", () => {
 
 // ── planServices (decisões de boot) ────────────────────────────────────
 
-test("planServices: defaults sobem whatsapp e printer; painel/relay/assistant off", () => {
+test("planServices: defaults sobem whatsapp e printer; relay/assistant off", () => {
   const plan = helpers.planServices({});
   assert.deepEqual(plan, {
     whatsapp: true,
     assistant: false,
     printer: true,
-    waWebPanel: false,
     relay: false,
   });
 });
@@ -221,11 +220,9 @@ test("planServices: printerEnabled=false desliga o worker; ausente = ligado", ()
   assert.equal(helpers.planServices({}).printer, true);
 });
 
-test("planServices: waWebPanel liga só com enabled === true (default OFF)", () => {
-  assert.equal(helpers.planServices({ waWebPanel: { enabled: true } }).waWebPanel, true);
-  assert.equal(helpers.planServices({ waWebPanel: { enabled: false } }).waWebPanel, false);
-  assert.equal(helpers.planServices({ waWebPanel: {} }).waWebPanel, false);
-  assert.equal(helpers.planServices({}).waWebPanel, false);
+test("planServices: não existe mais plano de painel WhatsApp Web (WebView removido)", () => {
+  const plan = helpers.planServices({ waWebPanel: { enabled: true } } as unknown as Parameters<typeof helpers.planServices>[0]);
+  assert.equal(Object.prototype.hasOwnProperty.call(plan, "waWebPanel"), false);
 });
 
 test("planServices: relay exige flag E url (settings antigos sem url ficam off)", () => {

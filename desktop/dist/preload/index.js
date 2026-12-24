@@ -32,14 +32,6 @@ const api = {
     // Credencial de serviço (device/print/relay) — emitida pelo administrador
     // e gravada no cofre DPAPI do main process.
     serviceKeySet: (kind, key) => electron_1.ipcRenderer.invoke("settings:setServiceKey", { kind, key }),
-    // WhatsApp Web panel (protótipo, flag waWebPanel.enabled)
-    waWebStatuses: () => electron_1.ipcRenderer.invoke("wa-web:statuses"),
-    waWebShow: (accountId, bounds) => electron_1.ipcRenderer.invoke("wa-web:show", { accountId, bounds }),
-    waWebBounds: (bounds) => electron_1.ipcRenderer.invoke("wa-web:bounds", { bounds }),
-    waWebHide: (accountId) => electron_1.ipcRenderer.invoke("wa-web:hide", { accountId }),
-    waWebRePair: (accountId) => electron_1.ipcRenderer.invoke("wa-web:re-pair", { accountId }),
-    waWebClose: (accountId) => electron_1.ipcRenderer.invoke("wa-web:close", { accountId }),
-    onWaWebStatus: (cb) => subscribe("gasflow:wa-web-status", cb),
     // Sessão (P0 3.6): o renderer reporta o token pós-login e sinaliza
     // mudanças (logout/change-password) para o gate de permissões IPC.
     reportSessionToken: (token) => electron_1.ipcRenderer.invoke("auth:session-token", token),

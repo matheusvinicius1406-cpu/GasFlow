@@ -1,9 +1,8 @@
 /**
- * Baileys Engine — WebSocket puro (sem Chromium/Puppeteer).
+ * Baileys Engine — WebSocket puro (motor único do GasFlow).
  *
- * Implementa a MESMA superfície que o whatsapp-web.js expunha ao
- * provider-manager, para que manager, broadcast, incoming.ts, rotas e
- * testes continuem funcionando sem mudanças de comportamento:
+ * Implementa a superfície usada pelo provider-manager, broadcast,
+ * incoming.ts, rotas e testes:
  *
  *   connect(onEvent) — inicia a conexão (async interno, eventos via callback)
  *   disconnect()     — encerra mantendo a sessão em disco
@@ -22,7 +21,7 @@
  *   'message'        (msg: { id, from, fromMe, author?, body, type, timestamp })
  *
  * Sessão: useMultiFileAuthState em BAILEYS_AUTH_DIR/{accountId} (creds.json
- * + keys). A sessão do wwebjs NÃO é compatível — novo pareamento por QR
+ * + keys). Sessões de outros motores NÃO são compatíveis - novo pareamento por QR
  * (ou pairing code) é necessário na primeira execução.
  */
 
@@ -186,8 +185,9 @@ export class BaileysEngine {
         // Pairing code: alternativa ao QR quando configurado (só na 1ª vez).
         if (!this.qrString && this.pairingCodePhone && !sock.authState.creds.registered) {
           try {
-            const code = await sock.requestPairingCode(this.pairingCodePhone);
-            logger.info('account.pairing_code_generated', { accountId: this.accountId, code });
+            // Nunca registrar o código de pareamento em log (segredo de sessão).
+            await sock.requestPairingCode(this.pairingCodePhone);
+            logger.info('account.pairing_code_requested', { accountId: this.accountId });
           } catch (err) {
             logger.warn('account.pairing_code_failed', { accountId: this.accountId, error: err instanceof Error ? err.message : String(err) });
           }
@@ -347,7 +347,7 @@ export class BaileysEngine {
     return { id: result?.key.id ?? undefined };
   }
 
-  /** Envia mídia a partir de base64 (mesmo contrato do MessageMedia do wwebjs). */
+  /** Envia mídia a partir de base64. */
   async sendMediaBase64(
     to: string,
     base64: string,
@@ -380,7 +380,7 @@ export class BaileysEngine {
 
   // ── Contatos / saúde ───────────────────────────────────
 
-  /** JIDs de contatos 1:1 — formato equivalente ao getContacts() do wwebjs. */
+  /** JIDs de contatos 1:1 normalizados (@s.whatsapp.net). */
   getJids(): string[] {
     const fromStore = Array.from(this.contactsStore.keys()).filter((jid) => jid.endsWith('@s.whatsapp.net'));
     if (fromStore.length > 0) return fromStore;
@@ -439,7 +439,7 @@ export class BaileysEngine {
   }
 }
 
-/** Converte WAMessage para o formato que o incoming.ts já consome (wwebjs-like). */
+/** Converte WAMessage para o formato normalizado que o incoming.ts consome. */
 export function toIncomingShape(msg: WAMessage): BaileysIncomingMessage & { raw: unknown } {
   const jid = msg.key.remoteJid ?? '';
   const type = Object.keys(msg.message ?? {})[0] ?? 'unknown';

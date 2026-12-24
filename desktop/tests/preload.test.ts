@@ -56,13 +56,6 @@ test("contextBridge expõe window.gasflow com a API esperada", () => {
     "printerTest",
     "reportSessionToken",
     "notifySessionChanged",
-    "waWebStatuses",
-    "waWebShow",
-    "waWebBounds",
-    "waWebHide",
-    "waWebRePair",
-    "waWebClose",
-    "onWaWebStatus",
   ]) {
     assert.equal(typeof api?.[fn], "function", `gasflow.${fn} deve ser função`);
   }
@@ -77,13 +70,11 @@ test("contextBridge expõe window.gasflowUpdater (check/install/getState/onState
   assert.equal(typeof api?.onStateChange, "function");
 });
 
-test("onWaWebStatus registra listener em gasflow:wa-web-status e devolve unsubscribe", () => {
-  const api = exposed["gasflow"] as { onWaWebStatus: (cb: () => void) => () => void };
-  const before = registered.length;
-  const off = api.onWaWebStatus(() => undefined);
-  assert.equal(registered.length, before + 1);
-  assert.equal(registered[registered.length - 1].channel, "gasflow:wa-web-status");
-  assert.equal(typeof off, "function");
+test("painel WhatsApp Web (WebView) não é exposto no preload", () => {
+  const api = exposed["gasflow"] as Record<string, unknown>;
+  for (const fn of ["waWebStatuses", "waWebShow", "waWebBounds", "waWebHide", "waWebRePair", "waWebClose", "onWaWebStatus"]) {
+    assert.equal(api[fn], undefined, `gasflow.${fn} não deve existir`);
+  }
 });
 
 test("gasflowUpdater usa os canais update:check/install/state corretos (B4)", () => {

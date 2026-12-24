@@ -245,8 +245,7 @@ services:
       - WA_SEND_MODE=${WA_SEND_MODE:-dry-run}
       - WA_CRITICAL_WEBHOOK_URL=${WA_CRITICAL_WEBHOOK_URL:-}
       - WA_LOG_LEVEL=${WA_LOG_LEVEL:-info}
-      # Motor Baileys (dual-mode; rollback: WA_ENGINE=wwebjs)
-      - WA_ENGINE=${WA_ENGINE:-baileys}
+      # Motor único: Baileys (WebSocket puro, sem Chromium/WebView)
       - BAILEYS_AUTH_DIR=/app/baileys_auth
       # Anexos de mídia enviados (resolveSafeMediaPath lê de /app/uploads).
       # Default do código é <cwd>/uploads — explícito aqui p/ casar com o
@@ -267,7 +266,8 @@ services:
       - WA_BROADCAST_ENABLED=${WA_BROADCAST_ENABLED:-false}
     volumes:
       - whatsapp_data:/app/data
-      - whatsapp_auth:/app/wwebjs_auth
+      # Volume legado whatsapp_auth permanece declarado para rollback/backup,
+      # mas não é montado: o serviço só usa Baileys.
       - baileys_auth:/app/baileys_auth
       - whatsapp_uploads:/app/uploads
       # Relatórios de auditoria do dedupe (runDedupe grava

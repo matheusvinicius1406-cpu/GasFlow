@@ -177,18 +177,24 @@ describe('API Boundary', () => {
     assert.ok(!content.includes('order_repository'));
   });
 
-  it('no whatsappProvider singleton import outside wwebjs-provider.ts', () => {
+  it('motor único Baileys: sem whatsapp-web.js/Puppeteer/WA_ENGINE em src, package.json e Dockerfile', () => {
     const fs = require('fs');
     const path = require('path');
-    const srcDir = 'src';
-    const files = fs.readdirSync(srcDir).filter((f: string) => f.endsWith('.ts') && f !== 'wwebjs-provider.ts');
-    for (const file of files) {
-      const content = fs.readFileSync(path.join(srcDir, file), 'utf-8');
-      assert.ok(
-        !content.includes("from './provider/wwebjs-provider'"),
-        `File ${file} still imports wwebjs-provider singleton`
-      );
+    const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry: { isDirectory: () => boolean; name: string }) => {
+      const full = path.join(dir, entry.name);
+      return entry.isDirectory() ? walk(full) : [full];
+    });
+    for (const file of walk('src')) {
+      const content = fs.readFileSync(file, 'utf-8');
+      for (const banned of ['whatsapp-web.js', 'whatsappWebJS', 'puppeteer', 'WA_ENGINE', 'wwebjs_auth', 'LocalAuth', 'MessageMedia']) {
+        assert.equal(content.includes(banned), false, `${file} ainda contém resíduo: ${banned}`);
+      }
     }
+    const pkg = JSON.parse(fs.readFileSync('package.json', 'utf-8'));
+    assert.equal(pkg.dependencies?.['whatsapp-web.js'], undefined, 'dependência whatsapp-web.js removida');
+    assert.equal(pkg.puppeteer, undefined, 'config puppeteer removida');
+    const dockerfile = fs.readFileSync('Dockerfile', 'utf-8');
+    assert.equal(/BUILD_WWEBJS|PUPPETEER_SKIP|wwebjs_auth|whatsapp-web\.js/i.test(dockerfile), false, 'Dockerfile sem resíduos wwebjs/Puppeteer');
   });
 });
 

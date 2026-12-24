@@ -72,6 +72,7 @@ services:
       - RATE_LIMIT_REDIS_URL=redis://redis:6379/0
       # WhatsApp provider: current (whatsapp-web.js) | evolution | baileys | cloud_api
       - WHATSAPP_PROVIDER=${WHATSAPP_PROVIDER:-current}
+      # O gateway interno usa exclusivamente Baileys; não há seleção de engine.
       # WhatsApp Business Cloud API (Meta) — canal oficial para campanhas
       - WHATSAPP_CLOUD_API_TOKEN=${WHATSAPP_CLOUD_API_TOKEN:-}
       - WHATSAPP_CLOUD_API_PHONE_NUMBER_ID=${WHATSAPP_CLOUD_API_PHONE_NUMBER_ID:-}
@@ -122,14 +123,11 @@ services:
     networks:
       - gasflow
 
-  # ── WhatsApp Service (whatsapp-web.js) ──────────────────
+  # ── WhatsApp Service (Baileys) ──────────────────────────
   whatsapp:
     build:
       context: ./whatsapp
       dockerfile: Dockerfile
-      args:
-        # 1 = imagem com Chromium (rollback wwebjs)
-        BUILD_WWEBJS: ${WHATSAPP_BUILD_WWEBJS:-0}
     container_name: gasflow-whatsapp
     environment:
       - PORT=3000
@@ -157,8 +155,7 @@ services:
       # Kill-switch: false = serviço apenas conversacional (campanhas via Cloud API)
       - WA_BROADCAST_ENABLED=${WA_BROADCAST_ENABLED:-true}
       - WA_CRITICAL_WEBHOOK_URL=${WA_CRITICAL_WEBHOOK_URL:-}
-      # Motor: baileys (WebSocket puro, default) | wwebjs (Chromium, rollback)
-      - WA_ENGINE=${WA_ENGINE:-baileys}
+      # Motor único: Baileys (WebSocket puro)
       - BAILEYS_AUTH_DIR=/app/baileys_auth
       - WA_LOG_LEVEL=${WA_LOG_LEVEL:-info}
     ports:
@@ -167,7 +164,6 @@ services:
       - "127.0.0.1:${WHATSAPP_PORT:-3001}:3000"
     volumes:
       - whatsapp_data:/app/data
-      - whatsapp_auth:/app/wwebjs_auth
       - baileys_auth:/app/baileys_auth
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost:3000/api/health || exit 1"]

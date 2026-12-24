@@ -66,9 +66,6 @@ export interface Settings {
   relayUrl?: string; // ex.: https://gasflow-relay.fly.dev
   relayToken?: string; // RELAY_TOKEN compartilhado
   relayTenant?: string; // identificador do depósito
-  // Protótipo WhatsApp Web embutido (WebContentsView) — pairing/status
-  // apenas; envio continua no Baileys. Default OFF (nenhuma view criada).
-  waWebPanel?: { enabled?: boolean };
   // Impressão (F10.7) — impressora instalada no Windows que recebe os
   // cupons. Vazio = worker roda e reporta NOT_CONFIGURED (a tela mostra que
   // a impressora não foi escolhida, em vez de o operador achar que imprimiu).
@@ -98,7 +95,6 @@ const DEFAULTS: Settings = {
     printServiceKey: "",
     relayServiceKey: "",
     deviceServiceKey: "",
-    waWebPanel: { enabled: false },
     printerName: "",
     printerEnabled: true,
 };
@@ -209,6 +205,7 @@ function migratePlaintextSecrets(userData: string, loaded: Settings): Settings {
 
 export function loadSettings(): Settings {
   let loaded: Settings;
+    let legacyCleaned = false;
     try {
     const raw = fs.readFileSync(settingsPath(), "utf-8");
     const parsed: unknown = JSON.parse(raw);
@@ -217,6 +214,14 @@ export function loadSettings(): Settings {
     }
     catch {
     loaded = { ...DEFAULTS };
+    }
+
+    // Migração de configuração: o painel WhatsApp Web (WebView) foi removido.
+    // Preserva todas as demais preferências do operador e só regrava se havia
+    // resíduo legado.
+    if (Object.prototype.hasOwnProperty.call(loaded as unknown as Record<string, unknown>, "waWebPanel")) {
+      delete (loaded as unknown as Record<string, unknown>).waWebPanel;
+      legacyCleaned = true;
     }
 
     const userData = app.getPath("userData");
@@ -255,8 +260,8 @@ export function loadSettings(): Settings {
         loaded.backendAdminPassword = generateKey("admin");
         generated = true;
     }
-    if (generated) {
-        persistSecrets(loaded);
+    if (generated || legacyCleaned) {
+        if (generated) persistSecrets(loaded);
         saveSettings(loaded);
     }
 

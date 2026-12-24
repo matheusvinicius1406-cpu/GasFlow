@@ -15,9 +15,8 @@ import { Button } from '@/components/ui/Button'
 import { Badge } from '@/components/ui/Badge'
 import { Input } from '@/components/ui/Input'
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
-import { Page, PageHeader, PageTitle, Section } from '@/components/layout/Page'
+import { Page, PageHeader, PageTitle } from '@/components/layout/Page'
 import { ConversationsPage } from './ConversationsPage'
-import { WhatsAppWebPanelPage } from './WhatsAppWebPanelPage'
 import { apiClient } from '@/lib/api/client'
 
 interface WhatsAppAccount {
@@ -59,6 +58,21 @@ function getStatusLabel(state: string): string {
     case 'disconnected': return 'Desconectado'
     default: return state
   }
+}
+
+/** Rótulo canônico da central única: WhatsApp 1 (primary) e WhatsApp 2 (secondary). */
+function accountLabel(account: { id: string; name: string }): string {
+  if (account.id === 'primary') return 'WhatsApp 1'
+  if (account.id === 'secondary') return 'WhatsApp 2'
+  return account.name || account.id
+}
+
+/** Mascara o número na UI (nunca exibe o telefone completo na listagem de contas). */
+function maskPhone(phone: string | null): string {
+  if (!phone) return '—'
+  const digits = phone.replace(/\D/g, '')
+  if (digits.length < 4) return '••••'
+  return `•••• ${digits.slice(-4)}`
 }
 
 function AccountCard({ account, onRefresh }: { account: WhatsAppAccount; onRefresh: () => void }) {
@@ -109,7 +123,7 @@ function AccountCard({ account, onRefresh }: { account: WhatsAppAccount; onRefre
   }
 
   const handleLogout = async () => {
-    if (!confirm(`Desconectar ${account.name}? Isso invalidará a sessão.`)) return
+    if (!confirm(`Desconectar ${accountLabel(account)}? Isso invalida a sessão no aparelho e exige novo QR Code para reconectar.`)) return
     setLoading(true)
     setError(null)
     try {
@@ -136,7 +150,10 @@ function AccountCard({ account, onRefresh }: { account: WhatsAppAccount; onRefre
         <CardTitle className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Smartphone className="h-5 w-5" />
-            <span>{account.name}</span>
+            <div>
+              <div className="leading-tight">{accountLabel(account)}</div>
+              <div className="text-xs font-normal text-muted-foreground">{account.name}</div>
+            </div>
           </div>
           <Badge variant={getStatusColor(account.status.state)}>
             {getStatusLabel(account.status.state)}
@@ -148,11 +165,11 @@ function AccountCard({ account, onRefresh }: { account: WhatsAppAccount; onRefre
         <div className="grid grid-cols-2 gap-4 text-sm">
           <div>
             <p className="text-muted-foreground">Conta</p>
-            <p className="font-medium">{account.id}</p>
+            <p className="font-medium">{accountLabel(account)} <span className="text-xs text-muted-foreground">({account.id})</span></p>
           </div>
           <div>
             <p className="text-muted-foreground">Telefone</p>
-            <p className="font-medium">{account.phone || '—'}</p>
+            <p className="font-medium" title="Número mascarado por segurança">{maskPhone(account.phone)}</p>
           </div>
           <div>
             <p className="text-muted-foreground">Última conexão</p>
@@ -210,7 +227,7 @@ function AccountCard({ account, onRefresh }: { account: WhatsAppAccount; onRefre
           ) : (
             <Button onClick={handleStop} variant="outline" disabled={loading} className="flex-1">
               {loading ? <LoadingSpinner size="sm" /> : <WifiOff className="h-4 w-4" />}
-              Desconectar
+              Parar conexão
             </Button>
           )}
           <Button
@@ -477,21 +494,15 @@ export function WhatsAppAccountsPage() {
           </CardContent>
         </Card>
       )}
-
-      {/* WhatsApp Web — seção operacional (reorg F3): mesma flag waWebPanel.enabled; sem rota própria */}
-      <Section title="WhatsApp Web">
-        <WhatsAppWebPanelPage embedded />
-      </Section>
     </Page>
   )
 }
 
 /**
- * Home do módulo WhatsApp — conversas + status de contas + WhatsApp Web.
+ * Home do módulo WhatsApp — conversas + status de contas.
  *
- * Reorg v1.1.6: tudo unificado numa única tela. O status de conexão
- * aparece como barra sutil no topo. WhatsApp Web (desktop) aparece como
- * seção colapsável quando o bridge está disponível.
+ * O status de conexão aparece como barra sutil no topo; todo o atendimento
+ * acontece em uma única experiência (sem WebView/WhatsApp Web embutido).
  */
 export function WhatsAppModulePage() {
   const navigate = useNavigate()
@@ -550,9 +561,6 @@ export function WhatsAppModulePage() {
       <div className="flex-1 overflow-hidden">
         <ConversationsPage />
       </div>
-
-      {/* WhatsApp Web — seção discreta (só no desktop, só com bridge) */}
-      <WhatsAppWebPanelPage embedded />
     </div>
   )
 }
