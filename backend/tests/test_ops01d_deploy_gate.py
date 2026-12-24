@@ -86,6 +86,7 @@ def test_verified_backup_precedes_migration(tmp_path):
     verify_index = next(
         i for i, command in enumerate(calls) if any("_assert_postgres_schema_current" in part for part in command)
     )
+    assert calls[list_index][-3:] == ["postgres", "pg_restore", "--list"]
     assert dump_index < list_index < migration_index < verify_index
     assert not any("up" in command for command in calls)
     assert result["status"] == "migration-completed"

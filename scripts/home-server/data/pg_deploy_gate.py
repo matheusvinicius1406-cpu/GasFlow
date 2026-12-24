@@ -160,7 +160,7 @@ def _execute_gate(
             dump_path.unlink(missing_ok=True)
             raise GateRefusal("pg_dump não produziu um arquivo custom válido")
 
-        restore_check = prefix + ["exec", "-T", "postgres", "pg_restore", "--list", "-"]
+        restore_check = prefix + ["exec", "-T", "postgres", "pg_restore", "--list"]
         with dump_path.open("rb") as dump_file:
             _run_checked(runner, restore_check, stdin=dump_file)
 
