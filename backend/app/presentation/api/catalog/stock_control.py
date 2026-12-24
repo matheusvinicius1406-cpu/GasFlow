@@ -32,6 +32,7 @@ from app.infrastructure.repositories.inventory_model import (
     StockConferenceItemModel,
     StockConferenceModel,
     StockMovementModel,
+    StockReservationModel,
     StockReturnModel,
 )
 from app.presentation.dependencies import TenantContext, require_permission
@@ -380,65 +381,179 @@ def confirm_conference(  # noqa: C901
 
 
 @router.post("/returns", status_code=201)
-def create_return(
+def create_return(  # noqa: C901
     data: ReturnCreate,
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(require_permission("inventory.return_inspect")),
 ) -> Dict[str, Any]:
+    """Registra devolução/retorno físico pendente de inspeção.
+
+    Com `delivery_id` o retorno é o retorno físico de uma entrega FAILED ou
+    CANCELLED que está em trânsito: `in_transit_quantity` cai e
+    `pending_inspection_quantity` sobe (nunca vai para o vendável).
+    Sem `delivery_id`, registra uma devolução manual que entra direto na
+    pendência de inspeção.
+    """
+    from app.infrastructure.repositories.delivery_persistence_model import DeliveryRecord
+
     code = data.product_codigo.strip()
     inv = _inventory(db, ctx.tenant_id, code)
     if inv is None:
         raise HTTPException(status_code=404, detail=f"Inventário não encontrado para {code}")
+    qty = int(data.quantity)
+    delivery_id = (data.delivery_id or "").strip() or None
+    order_codigo = (data.order_codigo or "").strip() or None
     now = datetime.utcnow()
-    model = StockReturnModel(
-        tenant_id=ctx.tenant_id,
-        order_codigo=(data.order_codigo or "").strip() or None,
-        delivery_id=(data.delivery_id or "").strip() or None,
-        product_codigo=code,
-        quantity=int(data.quantity),
-        status="PENDING_INSPECTION",
-        reason=(data.reason or "").strip() or None,
-        created_by=str(ctx.user_id or ""),
-        created_at=now,
-    )
-    db.add(model)
-    db.flush()
-    # Nunca volta ao vendável: fica separado em pending_inspection_quantity.
-    db.execute(
-        text(
-            "UPDATE inventory SET pending_inspection_quantity = "
-            "pending_inspection_quantity + :qty, updated_at = :now "
-            "WHERE tenant_id = :tenant AND product_codigo = :code"
-        ),
-        {"qty": int(data.quantity), "now": now, "tenant": ctx.tenant_id, "code": code},
-    )
-    db.add(
-        StockMovementModel(
+    actor = str(ctx.user_id or "")
+    transit_return = False
+    try:
+        if delivery_id:
+            delivery = (
+                db.query(DeliveryRecord)
+                .filter(
+                    DeliveryRecord.tenant_id == ctx.tenant_id,
+                    DeliveryRecord.delivery_id == delivery_id,
+                )
+                .with_for_update()
+                .first()
+            )
+            if delivery is None:
+                raise HTTPException(status_code=404, detail="Entrega não encontrada")
+            if (delivery.status or "").upper() not in ("FAILED", "CANCELLED"):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Retorno físico só pode ser registrado para entrega FAILED ou CANCELLED",
+                )
+            order_codigo = order_codigo or delivery.order_id
+            dispatched_rows = (
+                db.query(StockMovementModel)
+                .filter(
+                    StockMovementModel.reference_type == "DELIVERY",
+                    StockMovementModel.reference_id.like(f"{delivery_id}:dispatch:%"),
+                    StockMovementModel.product_codigo == code,
+                    StockMovementModel.type == MovementType.DISPATCH.value,
+                )
+                .all()
+            )
+            dispatched = sum(int(m.quantity or 0) for m in dispatched_rows)
+            if dispatched <= 0:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Não há saída em trânsito para esta entrega e produto",
+                )
+            already_rows = (
+                db.query(StockReturnModel)
+                .filter(
+                    StockReturnModel.tenant_id == ctx.tenant_id,
+                    StockReturnModel.delivery_id == delivery_id,
+                    StockReturnModel.product_codigo == code,
+                )
+                .all()
+            )
+            already_qty = sum(int(r.quantity or 0) for r in already_rows)
+            if already_qty + qty > dispatched:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"Retorno excede o trânsito da entrega (despachado: {dispatched}, "
+                        f"já registrado: {already_qty})"
+                    ),
+                )
+            result = db.execute(
+                text(
+                    "UPDATE inventory SET in_transit_quantity = in_transit_quantity - :qty, "
+                    "pending_inspection_quantity = pending_inspection_quantity + :qty, updated_at = :now "
+                    "WHERE tenant_id = :tenant AND product_codigo = :code "
+                    "AND in_transit_quantity >= :qty"
+                ),
+                {"qty": qty, "now": now, "tenant": ctx.tenant_id, "code": code},
+            )
+            if getattr(result, "rowcount", 0) == 0:
+                raise HTTPException(status_code=409, detail="Trânsito inconsistente no inventário")
+            # Produto voltou ao depósito: encerra a reserva DISPATCHED do pedido.
+            reservation = (
+                db.query(StockReservationModel)
+                .filter(
+                    StockReservationModel.tenant_id == ctx.tenant_id,
+                    StockReservationModel.order_codigo == order_codigo,
+                    StockReservationModel.product_codigo == code,
+                    StockReservationModel.status == "DISPATCHED",
+                )
+                .first()
+            )
+            if reservation is not None:
+                reservation.status = "RELEASED"
+                reservation.updated_at = now
+            transit_return = True
+
+        model = StockReturnModel(
+            tenant_id=ctx.tenant_id,
+            order_codigo=order_codigo,
+            delivery_id=delivery_id,
             product_codigo=code,
-            type=MovementType.RETURN_PENDING.value,
-            quantity=int(data.quantity),
-            quantity_full_delta=0,
-            quantity_empty_delta=0,
-            reason=f"Devolução pendente de inspeção #{model.id}"
-            + (f" — {model.reason}" if model.reason else ""),
-            reference_type="STOCK_RETURN",
-            reference_id=str(model.id),
-            balance_before=int(inv.quantity or 0),
-            balance_after=int(inv.quantity or 0),
+            quantity=qty,
+            status="PENDING_INSPECTION",
+            reason=(data.reason or "").strip() or None,
+            created_by=actor,
             created_at=now,
-            created_by=str(ctx.user_id or ""),
         )
-    )
-    _audit(
-        db,
-        ctx,
-        "STOCK_RETURN_CREATED",
-        "stock_return",
-        str(model.id),
-        after={"product_codigo": code, "quantity": int(data.quantity), "status": model.status},
-    )
-    db.commit()
+        db.add(model)
+        db.flush()
+        if not transit_return:
+            # Nunca volta ao vendável: fica separado em pending_inspection_quantity.
+            db.execute(
+                text(
+                    "UPDATE inventory SET pending_inspection_quantity = "
+                    "pending_inspection_quantity + :qty, updated_at = :now "
+                    "WHERE tenant_id = :tenant AND product_codigo = :code"
+                ),
+                {"qty": qty, "now": now, "tenant": ctx.tenant_id, "code": code},
+            )
+        db.add(
+            StockMovementModel(
+                product_codigo=code,
+                type=MovementType.RETURN_PENDING.value,
+                quantity=qty,
+                quantity_full_delta=0,
+                quantity_empty_delta=0,
+                reason=(
+                    f"Retorno físico de trânsito pendente de inspeção #{model.id}"
+                    if transit_return
+                    else f"Devolução pendente de inspeção #{model.id}"
+                )
+                + (f" — {model.reason}" if model.reason else ""),
+                reference_type="STOCK_RETURN",
+                reference_id=str(model.id),
+                balance_before=int(inv.quantity or 0),
+                balance_after=int(inv.quantity or 0),
+                created_at=now,
+                created_by=actor,
+            )
+        )
+        _audit(
+            db,
+            ctx,
+            "STOCK_RETURN_CREATED",
+            "stock_return",
+            str(model.id),
+            after={
+                "product_codigo": code,
+                "quantity": qty,
+                "status": model.status,
+                "delivery_id": delivery_id,
+                "order_codigo": order_codigo,
+                "source": "TRANSIT" if transit_return else "MANUAL",
+            },
+        )
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
     return _return_dict(model)
+
 
 
 @router.get("/returns")
@@ -470,6 +585,7 @@ def inspect_return(  # noqa: C901
             StockReturnModel.tenant_id == ctx.tenant_id,
             StockReturnModel.id == return_id,
         )
+        .with_for_update()
         .first()
     )
     if model is None:
@@ -496,27 +612,39 @@ def inspect_return(  # noqa: C901
                 detail="Pendência de inspeção inconsistente no inventário",
             )
         if decision == "APPROVED":
-            db.execute(
+            res = db.execute(
                 text(
                     "UPDATE inventory SET pending_inspection_quantity = "
                     "pending_inspection_quantity - :qty, quantity = quantity + :qty, "
                     "quantity_full = quantity_full + :qty, updated_at = :now "
-                    "WHERE tenant_id = :tenant AND product_codigo = :code"
+                    "WHERE tenant_id = :tenant AND product_codigo = :code "
+                    "AND pending_inspection_quantity >= :qty"
                 ),
                 {"qty": qty, "now": now, "tenant": ctx.tenant_id, "code": model.product_codigo},
             )
+            if getattr(res, "rowcount", 0) == 0:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Pendência de inspeção inconsistente no inventário",
+                )
             movement_type = MovementType.RETURN_APPROVED.value
             reason = data.reason or f"Devolução #{model.id} aprovada na inspeção"
             balance_after = int(inv.quantity or 0) + qty
         else:
-            db.execute(
+            res = db.execute(
                 text(
                     "UPDATE inventory SET pending_inspection_quantity = "
                     "pending_inspection_quantity - :qty, updated_at = :now "
-                    "WHERE tenant_id = :tenant AND product_codigo = :code"
+                    "WHERE tenant_id = :tenant AND product_codigo = :code "
+                    "AND pending_inspection_quantity >= :qty"
                 ),
                 {"qty": qty, "now": now, "tenant": ctx.tenant_id, "code": model.product_codigo},
             )
+            if getattr(res, "rowcount", 0) == 0:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Pendência de inspeção inconsistente no inventário",
+                )
             movement_type = MovementType.RETURN_REJECTED.value
             reason = f"Devolução #{model.id} rejeitada: {data.reason}"
             balance_after = int(inv.quantity or 0)

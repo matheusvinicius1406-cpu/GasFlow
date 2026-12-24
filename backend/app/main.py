@@ -41,6 +41,7 @@ from app.presentation.api.printer import router as printer_router
 from app.presentation.api.finance.payments import router as payments_router
 from app.presentation.api.finance.reports import router as reports_router
 from app.presentation.api.core.settings import router as settings_router
+from app.presentation.api.core.commercial_settings import router as commercial_settings_router
 from app.presentation.api.core.admin import router as admin_router
 from app.presentation.api.core.guardian import router as guardian_router
 from app.presentation.api.core.server_overview import router as server_overview_router
@@ -402,6 +403,7 @@ _root_api_routers = [
     reorder_router,
     whatsapp_automation_router,
     settings_router,
+    commercial_settings_router,
     admin_router,
     guardian_router,
     server_overview_router,

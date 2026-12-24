@@ -631,14 +631,14 @@ class SQLAlchemyDeliveryPersistenceRepository(TenantMixin):
                 return
             active = self._active_dispatch_attempt(record.delivery_id)
             if active is not None:
-                repo.return_transit_stock(
-                    order_codigo=record.order_id,
-                    delivery_id=record.delivery_id,
-                    items=quantities,
-                    attempt=active,
-                    commit=False,
-                )
-            # Falha não pode deixar reserva órfã: libera RESERVED/DISPATCHED.
+                # FALHA APÓS O DESPACHO: o produto saiu fisicamente do depósito
+                # e continua com o entregador/em trânsito. FAILED não prova o
+                # retorno físico. A quantidade permanece em in_transit_quantity
+                # até o registro do retorno físico (POST /inventory/returns com
+                # delivery_id), que move para pending_inspection_quantity. A
+                # reserva DISPATCHED só é encerrada nesse retorno físico.
+                return
+            # Falha antes do despacho: nada saiu do depósito; só libera reserva.
             repo.release_order_reservations(
                 record.order_id,
                 reason=f"Falha na entrega {record.delivery_id}",
@@ -661,13 +661,9 @@ class SQLAlchemyDeliveryPersistenceRepository(TenantMixin):
                 return
             active = self._active_dispatch_attempt(record.delivery_id)
             if active is not None:
-                repo.return_transit_stock(
-                    order_codigo=record.order_id,
-                    delivery_id=record.delivery_id,
-                    items=quantities,
-                    attempt=active,
-                    commit=False,
-                )
+                # Cancelamento pós-despacho: o produto continua em trânsito até
+                # o retorno físico registrado (mesma regra do FAILED).
+                return
             return
 
     def _delivery_stock_already_applied(self, record: DeliveryRecord, movement_type: str) -> bool:

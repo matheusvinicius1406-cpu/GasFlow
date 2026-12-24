@@ -266,6 +266,17 @@ def _commercial_baseline():
     finally:
         db.close()
     yield
+    # Não deixa os métodos de pagamento criados aqui vazarem para módulos
+    # seguintes (ex.: test_public_catalog espera somente o PIX ativo).
+    db = SessionLocal()
+    try:
+        db.query(PaymentMethodRecord).filter(
+            PaymentMethodRecord.tenant_id == "default",
+            PaymentMethodRecord.code.in_(["PIX", "DINHEIRO", "DEBITO", "CREDITO"]),
+        ).delete(synchronize_session=False)
+        db.commit()
+    finally:
+        db.close()
 
 
 def _phone() -> str:

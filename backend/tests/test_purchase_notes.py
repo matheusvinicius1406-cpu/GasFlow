@@ -92,10 +92,10 @@ def _create_note(client, admin_headers, items, supplier="Fornecedor Teste LTDA")
 def test_create_draft_does_not_change_stock(client, admin_headers):
     db = _db()
     try:
-        _create_product_with_inventory(db, f"P{uuid.uuid4().hex[:5].upper()}", 10)
-        product = _any_product(db)
-        # cria nota para o produto
-        codigo = product.product_codigo
+        codigo = f"P{uuid.uuid4().hex[:5].upper()}"
+        _create_product_with_inventory(db, codigo, 10)
+        # cria nota para o produto (código criado aqui, sem depender do
+        # primeiro inventário do banco compartilhado da suíte)
         note = _create_note(client, admin_headers, [{"product_codigo": codigo, "quantity": 5, "unit_price": 80.0}])
         assert note["status"] == "DRAFT"
 

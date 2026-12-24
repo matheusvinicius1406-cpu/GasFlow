@@ -31,6 +31,7 @@ import {
   ShoppingCart,
   Smartphone,
   Sparkles,
+  Store,
   Ticket,
   Truck,
   UserCog,
@@ -111,6 +112,7 @@ export const NAV_GROUPS: NavEntry[] = [
     icon: Settings,
     items: [
       { label: 'Geral', href: '/app/settings', icon: Settings },
+      { label: 'Configurações comerciais', href: '/app/settings/commercial', icon: Store },
       { label: 'Integrações', href: '/app/settings/integrations', icon: Plug },
       { label: 'Usuários', href: '/admin/users', icon: UserCog },
       { label: 'Auditoria', href: '/admin/audit', icon: ShieldCheck },

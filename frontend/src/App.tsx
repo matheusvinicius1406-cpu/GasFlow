@@ -145,6 +145,10 @@ const CentralFinanceiraPage = lazyPage(() => import('@/features/finance/CentralF
 const SettingsPage = lazyPage(() => import('@/features/settings/SettingsPage'), 'SettingsPage')
 const AISettingsPage = lazyPage(() => import('@/features/settings/AISettings'), 'AISettingsPage')
 const IntegrationsPage = lazyPage(() => import('@/features/settings/IntegrationsPage'), 'IntegrationsPage')
+const CommercialSettingsPage = lazyPage(
+  () => import('@/features/settings/CommercialSettingsPage'),
+  'CommercialSettingsPage',
+)
 const WorkflowsPage = lazyPage(() => import('@/features/automation/WorkflowsPage'), 'WorkflowsPage')
 const CouponsPage = lazyPage(() => import('@/features/promotions/CouponsPage'), 'CouponsPage')
 const PurchaseNotesPage = lazyPage(() => import('@/features/purchase/PurchaseNotesPage'), 'PurchaseNotesPage')
@@ -291,6 +295,16 @@ export function App() {
           }
         />
         <Route path="settings" element={route(SettingsPage)} />
+
+        {/* Configurações comerciais — somente administrador (guard settings.write + backend require_admin) */}
+        <Route
+          path="settings/commercial"
+          element={
+            <PermissionRoute permissions={['settings.write']}>
+              {route(CommercialSettingsPage)}
+            </PermissionRoute>
+          }
+        />
 
         {/* Integrações (revendas) — guard integration.read do backend */}
         <Route
