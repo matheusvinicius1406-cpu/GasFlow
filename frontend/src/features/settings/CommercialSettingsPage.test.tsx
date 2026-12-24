@@ -121,8 +121,9 @@ describe('CommercialSettingsPage', () => {
     renderPage()
     await waitFor(() => expect(screen.getByText(/Gás P13/)).toBeInTheDocument())
 
-    const saveButtons = screen.getAllByRole('button', { name: /Salvar preço/ })
-    fireEvent.click(saveButtons[0])
+    const firstSaveButton = screen.getAllByRole('button', { name: /Salvar preço/ })[0]
+    if (!firstSaveButton) throw new Error('botão Salvar preço ausente')
+    fireEvent.click(firstSaveButton)
 
     await waitFor(() => {
       expect(mockedPut).toHaveBeenCalledWith('/settings/commercial/products/P13', {
@@ -140,8 +141,9 @@ describe('CommercialSettingsPage', () => {
     })
     renderPage()
     await waitFor(() => expect(screen.getByText(/Gás P13/)).toBeInTheDocument())
-    const saveButtons = screen.getAllByRole('button', { name: /Salvar preço/ })
-    fireEvent.click(saveButtons[0])
+    const firstSaveButton = screen.getAllByRole('button', { name: /Salvar preço/ })[0]
+    if (!firstSaveButton) throw new Error('botão Salvar preço ausente')
+    fireEvent.click(firstSaveButton)
     await waitFor(() => {
       expect(
         screen.getByText('Preço total 2x não pode ser menor que o preço 1x'),
