@@ -24,6 +24,7 @@ from app.application.ai.provider_health import ProviderHealthTracker
 from app.application.ai.provider_router import ProviderDecision, ProviderRouter
 from app.application.ai.quota_service import AIQuotaExceeded, AIQuotaService
 from app.application.ai.request_context import current_request_context
+from app.domain.ai.error_codes import http_status_from_code
 from app.domain.ai.provider import LLMMessage, LLMProvider, LLMResponse
 from app.domain.ai.provider_policy import ProviderProfile
 
@@ -129,8 +130,23 @@ class MultiProviderOrchestrator(LLMProvider):
         result = []
         for kind, item in snapshot.items():
             item = dict(item)
+            health_item = health.get(kind) or {}
+            models = list(item.get("models") or [])
             item["configured"] = kind in self._candidates
             item["health"] = health.get(kind)
+            # Diagnóstico administrativo plano (sem segredos): modelo ativo,
+            # último HTTP/latência/sucesso/modelo, cooldown e falhas.
+            item["model"] = models[0] if models else None
+            item["last_model"] = health_item.get("last_model")
+            item["last_error"] = health_item.get("last_error") or item.get("last_error")
+            item["last_http_status"] = health_item.get("last_http_status")
+            item["last_latency_ms"] = health_item.get("last_latency_ms")
+            item["last_attempt_at"] = health_item.get("last_attempt_at")
+            item["last_error_at"] = health_item.get("last_error_at")
+            item["last_success_at"] = health_item.get("last_success_at")
+            item["consecutive_failures"] = int(health_item.get("consecutive_failures", 0))
+            item["cooldown_remaining_seconds"] = float(health_item.get("cooldown_remaining_seconds", 0.0))
+            item["circuit_open"] = bool(health_item.get("open", item.get("circuit_open", False)))
             result.append(item)
         return sorted(result, key=lambda row: (row.get("priority", 100), row["provider"]))
 
@@ -275,15 +291,27 @@ class MultiProviderOrchestrator(LLMProvider):
                 findings=[f.kind for f in findings],
             )
 
+        model_used = result.usage.model or candidate.provider.model_name
         if result.error:
-            self._health.record_failure(kind.value, result.error)
+            self._health.record_failure(
+                kind.value,
+                result.error,
+                http_status=result.http_status if result.http_status is not None else http_status_from_code(result.error),
+                latency_ms=latency_ms,
+                model=model_used,
+            )
             return (
                 result,
                 {"provider": kind.value, "outcome": "error", "reason": result.error},
                 False,
             )
 
-        self._health.record_success(kind.value)
+        self._health.record_success(
+            kind.value,
+            http_status=result.http_status if result.http_status is not None else 200,
+            latency_ms=latency_ms,
+            model=model_used,
+        )
         return result, {"provider": kind.value, "outcome": "success"}, False
 
     def _invoke(

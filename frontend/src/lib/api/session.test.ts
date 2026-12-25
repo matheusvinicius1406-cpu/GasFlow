@@ -10,6 +10,7 @@ import {
   SESSION_COOKIE_MODE,
   clearSessionTokens,
   getAccessToken,
+  isDesktopSecureSession,
   resolveSessionCookieMode,
   setAccessToken,
 } from './session'
@@ -41,6 +42,13 @@ describe('access token em memória', () => {
     expect(localStorage.getItem(ACCESS_TOKEN_KEY)).toBeNull()
     clearSessionTokens()
     expect(getAccessToken()).toBeNull()
+  })
+
+  it('detecta sessão segura do Desktop somente com flag explícita da ponte', () => {
+    expect(isDesktopSecureSession()).toBe(false)
+    ;(window as unknown as { gasflow?: { desktopSession?: boolean } }).gasflow = { desktopSession: true }
+    expect(isDesktopSecureSession()).toBe(true)
+    delete (window as unknown as { gasflow?: unknown }).gasflow
   })
 
   it('clearSessionTokens apaga também as chaves legadas', () => {

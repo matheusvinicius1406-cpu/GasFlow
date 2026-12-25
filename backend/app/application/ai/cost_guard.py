@@ -64,22 +64,31 @@ class CostGuard:
         """Devolve o motivo do bloqueio, ou ``None`` quando a chamada é segura."""
         return self.reason_for_profile(self._profiles.get(kind.value))
 
-    def reason_for_profile(self, profile: Optional[ProviderProfile]) -> Optional[str]:
+    def reason_for_profile(
+        self,
+        profile: Optional[ProviderProfile],
+        *,
+        used: Optional[int] = None,
+        usage_failed: bool = False,
+    ) -> Optional[str]:
         if profile is None:
             return "PROVIDER_UNKNOWN"
         reason = profile.block_reason()
         if reason:
             return reason
         if profile.daily_limit > 0:
-            try:
-                used = self._count_usage(profile.kind.value)
-            except Exception as exc:  # banco indisponível → não arrisca cobrança
-                logger.error(
-                    "ai.cost_guard.usage_unavailable provider=%s error=%s",
-                    profile.kind.value,
-                    type(exc).__name__,
-                )
+            if usage_failed:
                 return "PROVIDER_USAGE_UNAVAILABLE"
+            if used is None:
+                try:
+                    used = self._count_usage(profile.kind.value)
+                except Exception as exc:  # banco indisponível → não arrisca cobrança
+                    logger.error(
+                        "ai.cost_guard.usage_unavailable provider=%s error=%s",
+                        profile.kind.value,
+                        type(exc).__name__,
+                    )
+                    return "PROVIDER_USAGE_UNAVAILABLE"
             if used >= profile.daily_limit:
                 return BLOCK_DAILY
         if self._health is not None and self._health.is_open(profile.kind.value):
@@ -93,8 +102,26 @@ class CostGuard:
         result = []
         for profile in self._profiles.values():
             data = profile.safe_dict()
-            reason = self.reason_for_profile(profile)
+            used: Optional[int] = None
+            usage_failed = False
+            if profile.daily_limit > 0:
+                try:
+                    used = max(0, int(self._count_usage(profile.kind.value)))
+                except Exception as exc:  # banco indisponível → não arrisca cobrança
+                    usage_failed = True
+                    logger.error(
+                        "ai.cost_guard.usage_unavailable provider=%s error=%s",
+                        profile.kind.value,
+                        type(exc).__name__,
+                    )
+            reason = self.reason_for_profile(profile, used=used, usage_failed=usage_failed)
             data["eligible"] = reason is None
             data["block_reason"] = reason
+            if profile.daily_limit > 0 and used is not None:
+                data["daily_used"] = used
+                data["daily_remaining"] = max(0, int(profile.daily_limit) - used)
+            else:
+                data["daily_used"] = None
+                data["daily_remaining"] = None
             result.append(data)
         return sorted(result, key=lambda item: (item["priority"], item["provider"]))

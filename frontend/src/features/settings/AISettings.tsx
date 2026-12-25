@@ -28,6 +28,63 @@ interface AiSettings {
   timeout_seconds: number
 }
 
+interface AiProviderDiagnostic {
+  provider: string
+  model: string | null
+  models?: string[]
+  billing_class?: string
+  priority?: number
+  eligible: boolean
+  block_reason: string | null
+  reason_message: string | null
+  configured: boolean
+  last_error: string | null
+  last_error_message: string | null
+  last_http_status: number | null
+  last_latency_ms: number | null
+  last_success_at: string | null
+  cooldown_remaining_seconds: number
+  circuit_open: boolean
+  daily_limit?: number | null
+  daily_used?: number | null
+  daily_remaining?: number | null
+}
+
+interface AiProvidersResponse {
+  zero_cost_only: boolean
+  allow_paid_models: boolean
+  active_provider_mode: string
+  generated_at?: string
+  summary?: {
+    total: number
+    configured: number
+    eligible: number
+    blocked: number
+    circuit_open: number
+  }
+  providers: AiProviderDiagnostic[]
+}
+
+interface AiUsage {
+  date?: string
+  total_attempts: number
+  succeeded: number
+  failed: number
+  input_tokens: number
+  output_tokens: number
+  daily_used?: number
+  daily_limit?: number
+  daily_remaining?: number
+  global_used?: number
+  global_remaining?: number
+  circuit?: {
+    open: boolean
+    consecutive_failures: number
+    cooldown_remaining_seconds: number
+    last_error: string | null
+  }
+}
+
 const STATUS_STYLES: Record<AiStatus['state'], { badge: 'success' | 'warning' | 'secondary'; label: string }> = {
   ready: { badge: 'success', label: 'IA pronta' },
   preparing: { badge: 'warning', label: 'Preparando IA…' },
@@ -43,8 +100,16 @@ export function AISettingsPage() {
   const [saving, setSaving] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [testPrompt, setTestPrompt] = useState('')
-  const [testResult, setTestResult] = useState<{ response: string; provider: string; error: string | null } | null>(null)
+  const [testResult, setTestResult] = useState<{
+    response: string
+    provider: string
+    error: string | null
+    error_code?: string | null
+  } | null>(null)
   const [testing, setTesting] = useState(false)
+  const [diagnostics, setDiagnostics] = useState<AiProvidersResponse | null>(null)
+  const [usage, setUsage] = useState<AiUsage | null>(null)
+  const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -60,9 +125,27 @@ export function AISettingsPage() {
     }
   }, [])
 
+  const loadDiagnostics = useCallback(async () => {
+    try {
+      const [providersRes, usageRes] = await Promise.allSettled([api.ai.providers(), api.ai.usage()])
+      setDiagnostics(
+        providersRes.status === 'fulfilled' ? (providersRes.value.data as AiProvidersResponse) : null,
+      )
+      setUsage(usageRes.status === 'fulfilled' ? (usageRes.value.data as AiUsage) : null)
+      setDiagnosticsError(
+        providersRes.status === 'rejected' || usageRes.status === 'rejected'
+          ? 'Alguns dados do diagnóstico administrativo não estão disponíveis agora.'
+          : null,
+      )
+    } catch {
+      setDiagnosticsError('Diagnóstico administrativo indisponível no momento.')
+    }
+  }, [])
+
   useEffect(() => {
     load()
-  }, [load])
+    loadDiagnostics()
+  }, [load, loadDiagnostics])
 
   const toggleEnabled = async () => {
     if (!settings) return
@@ -82,7 +165,11 @@ export function AISettingsPage() {
     setTestResult(null)
     try {
       const { data } = await api.ai.test(testPrompt)
-      setTestResult(data as { response: string; provider: string; error: string | null })
+      setTestResult(
+        data as { response: string; provider: string; error: string | null; error_code?: string | null },
+      )
+      // O teste consome cota gratuita: atualiza o diagnóstico administrativo.
+      loadDiagnostics()
     } catch {
       setTestResult({ response: '', provider: 'none', error: 'IA temporariamente indisponível.' })
     } finally {
@@ -109,7 +196,8 @@ export function AISettingsPage() {
       <div>
         <h1 className="text-2xl font-bold text-foreground">Inteligência</h1>
         <p className="text-sm text-muted-foreground">
-          Assistente inteligente do GasFlow — funciona localmente, no seu computador.
+          Assistente inteligente do GasFlow — usa a IA centralizada do servidor, com provedores
+          gratuitos e dados sanitizados.
         </p>
       </div>
 
@@ -198,6 +286,80 @@ export function AISettingsPage() {
             <p className="text-xs">
               Serviço externo alternativo: não disponível nesta versão (decisão de privacidade).
             </p>
+
+            <div className="space-y-3 border-t border-border pt-3" data-testid="ai-diagnostics">
+              <p className="text-sm font-medium text-foreground">Diagnóstico administrativo</p>
+              {diagnosticsError && <p className="text-xs text-muted-foreground">{diagnosticsError}</p>}
+              {diagnostics && (
+                <div className="space-y-2 text-xs">
+                  <p>
+                    Política de custo zero: {diagnostics.zero_cost_only ? 'ativa' : 'inativa'} · modelos
+                    pagos: {diagnostics.allow_paid_models ? 'permitidos' : 'bloqueados'} · modo:{' '}
+                    <span className="font-mono text-foreground">{diagnostics.active_provider_mode}</span>
+                  </p>
+                  {diagnostics.summary && (
+                    <p data-testid="ai-diagnostics-summary">
+                      {diagnostics.summary.total} integrações · {diagnostics.summary.configured}{' '}
+                      configuradas · {diagnostics.summary.eligible} elegíveis ·{' '}
+                      {diagnostics.summary.blocked} bloqueadas · {diagnostics.summary.circuit_open} em
+                      cooldown
+                    </p>
+                  )}
+                  <ul className="space-y-1">
+                    {diagnostics.providers.map((item) => (
+                      <li key={item.provider} className="rounded border border-border p-2 font-mono">
+                        <span>{item.provider}</span>
+                        {item.model ? <span> · {item.model}</span> : null}
+                        <span> · {item.eligible ? 'elegível' : 'bloqueado'}</span>
+                        {!item.eligible && item.reason_message ? <span> · {item.reason_message}</span> : null}
+                        {item.last_http_status != null ? <span> · HTTP {item.last_http_status}</span> : null}
+                        {item.last_latency_ms != null ? (
+                          <span> · {Math.round(item.last_latency_ms)} ms</span>
+                        ) : null}
+                        {item.circuit_open ? (
+                          <span> · cooldown {Math.ceil(item.cooldown_remaining_seconds)}s</span>
+                        ) : null}
+                        {item.daily_limit != null && item.daily_remaining != null ? (
+                          <span>
+                            {' '}
+                            · cota {item.daily_used ?? 0}/{item.daily_limit} (restam {item.daily_remaining})
+                          </span>
+                        ) : null}
+                        {item.last_error_message ? (
+                          <span> · último erro: {item.last_error_message}</span>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {usage && (
+                <div className="space-y-1 border-t border-border pt-3 text-xs" data-testid="ai-usage-diagnostics">
+                  <p className="font-medium text-foreground">Uso de hoje ({usage.date})</p>
+                  <p>
+                    {usage.total_attempts} tentativas · {usage.succeeded} concluídas · {usage.failed}{' '}
+                    falhas · {usage.input_tokens + usage.output_tokens} tokens
+                  </p>
+                  {usage.daily_limit != null && usage.daily_remaining != null ? (
+                    <p>
+                      Cota diária: {usage.daily_used ?? usage.total_attempts}/{usage.daily_limit} (restam{' '}
+                      {usage.daily_remaining})
+                    </p>
+                  ) : null}
+                  {usage.global_used != null && usage.global_remaining != null ? (
+                    <p>
+                      Cota global: {usage.global_used} usadas · restam {usage.global_remaining}
+                    </p>
+                  ) : null}
+                  {usage.circuit && (
+                    <p>
+                      Circuito: {usage.circuit.open ? 'aberto' : 'fechado'} · falhas consecutivas:{' '}
+                      {usage.circuit.consecutive_failures}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
           </CardContent>
         )}
       </Card>
@@ -231,7 +393,8 @@ export function AISettingsPage() {
                 <p className="whitespace-pre-wrap">{testResult.response}</p>
               )}
               <p className="mt-2 text-xs text-muted-foreground">
-                {testResult.provider === 'local' ? 'Respondido pela IA.' : 'IA indisponível.'}
+                {testResult.error ? 'IA indisponível.' : 'Respondido pela IA.'}
+                {testResult.error && testResult.error_code ? ` (${testResult.error_code})` : ''}
               </p>
             </div>
           )}

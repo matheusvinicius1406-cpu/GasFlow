@@ -9,8 +9,11 @@ import {
   REFRESH_TOKEN_KEY,
   SESSION_COOKIE_MODE,
   SESSION_REFRESHED_EVENT,
+  clearLegacySessionStorage,
   clearSessionTokens,
   getAccessToken,
+  getDesktopBridge,
+  isDesktopSecureSession,
   setAccessToken,
 } from '@/lib/api/session'
 import type { User } from '@/types'
@@ -23,14 +26,7 @@ import { ChangePasswordGate } from './ChangePasswordGate'
  * /auth/me com o token da sessão — report login/logout/change-password.
  */
 function electronSessionBridge() {
-  return (
-    window as unknown as {
-      gasflow?: {
-        reportSessionToken?: (token: string) => Promise<unknown>
-        notifySessionChanged?: () => Promise<unknown>
-      }
-    }
-  ).gasflow
+  return getDesktopBridge()
 }
 
 export interface AuthContextType {
@@ -53,10 +49,17 @@ const AuthContext = createContext<AuthContextType | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
+  // Desktop seguro: token vem do main process/cofre (nunca localStorage).
   // Modo cookie: access nasce só na memória (restaurado via cookie no boot).
-  // Legado: como antes, do localStorage.
+  // Legado web: como antes, do localStorage.
+  const desktopSecure = isDesktopSecureSession()
+  const [desktopReady, setDesktopReady] = useState(!desktopSecure)
   const [token, setToken] = useState<string | null>(
-    SESSION_COOKIE_MODE ? getAccessToken() : localStorage.getItem(ACCESS_TOKEN_KEY),
+    desktopSecure
+      ? null
+      : SESSION_COOKIE_MODE
+        ? getAccessToken()
+        : localStorage.getItem(ACCESS_TOKEN_KEY),
   )
   const [permissions, setPermissions] = useState<string[]>([])
   const [mustChangePassword, setMustChangePassword] = useState(false)
@@ -83,11 +86,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       })
       setPermissions(Array.isArray(data.permissions) ? data.permissions : [])
       setMustChangePassword(Boolean(data.must_change_password))
-      // Sessão restaurada → repassa o token ao gate IPC.
-      const stored = SESSION_COOKIE_MODE
-        ? getAccessToken()
-        : localStorage.getItem(ACCESS_TOKEN_KEY)
-      if (stored) void electronSessionBridge()?.reportSessionToken?.(stored)
+      // Sessão restaurada → repassa o token ao gate IPC (no Desktop seguro o
+      // main já é a fonte da sessão; não há nada em localStorage).
+      if (!desktopSecure) {
+        const stored = SESSION_COOKIE_MODE
+          ? getAccessToken()
+          : localStorage.getItem(ACCESS_TOKEN_KEY)
+        if (stored) void electronSessionBridge()?.reportSessionToken?.(stored)
+      }
     } catch {
       // Access e refresh inválidos — a sessão morreu de vez.
       clearSessionTokens()
@@ -95,10 +101,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(null)
       setPermissions([])
       setMustChangePassword(false)
+      if (desktopSecure) void electronSessionBridge()?.desktopLogout?.()
     }
-  }, [])
+  }, [desktopSecure])
+
+  // Desktop seguro: hidrata o token a partir do main process uma única vez.
+  useEffect(() => {
+    if (!desktopSecure) return
+    let cancelled = false
+    const bridge = electronSessionBridge()
+    Promise.resolve(bridge?.getSessionToken?.())
+      .then((stored) => {
+        if (cancelled) return
+        // Remove resíduos de versões anteriores que guardavam o token no
+        // localStorage sem proteção — no Desktop seguro ele vive só no cofre.
+        clearLegacySessionStorage()
+        if (stored) {
+          setAccessToken(stored)
+          setToken(stored)
+        } else {
+          setIsLoading(false)
+        }
+        setDesktopReady(true)
+      })
+      .catch(() => {
+        if (cancelled) return
+        setIsLoading(false)
+        setDesktopReady(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [desktopSecure])
 
   useEffect(() => {
+    if (!desktopReady) return
     if (token) {
       fetchMe().finally(() => setIsLoading(false))
     } else if (SESSION_COOKIE_MODE) {
@@ -130,7 +167,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } else {
       setIsLoading(false)
     }
-  }, [token, fetchMe])
+  }, [token, fetchMe, desktopReady, desktopSecure])
 
   const login = async (email: string, password: string) => {
     let data
@@ -152,11 +189,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // válido em `gasflow_token` dos dois jeitos.
     const access = data.access_token || data.token
     setAccessToken(access)
-    if (SESSION_COOKIE_MODE) {
-      // Refresh fica no cookie httpOnly; qualquer refresh_token no corpo
-      // é descartado e chaves legadas são apagadas.
-      localStorage.removeItem(ACCESS_TOKEN_KEY)
-      localStorage.removeItem(REFRESH_TOKEN_KEY)
+    if (SESSION_COOKIE_MODE || desktopSecure) {
+      // Refresh fica no cookie httpOnly / no main process; qualquer
+      // refresh_token no corpo é descartado e chaves legadas são apagadas.
+      clearLegacySessionStorage()
     } else {
       localStorage.setItem(ACCESS_TOKEN_KEY, access)
       if (data.refresh_token) localStorage.setItem(REFRESH_TOKEN_KEY, data.refresh_token)
@@ -171,7 +207,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // P0 (3.8): reset admin seta a flag — o cliente bloqueia o app até a troca.
     setMustChangePassword(Boolean(data.user?.must_change_password))
     // P0 (3.6): token novo → gate IPC de permissões no main process.
-    void electronSessionBridge()?.reportSessionToken?.(access)
+    // No Desktop seguro o main já é dono da sessão e ignora reports do renderer.
+    if (!desktopSecure) void electronSessionBridge()?.reportSessionToken?.(access)
     // Permissões chegam no próximo fetchMe — busca imediata para a sessão.
     try {
       const me = await api.auth.me()
@@ -188,13 +225,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const detail = (event as CustomEvent<string>).detail
       const current =
         detail ||
-        (SESSION_COOKIE_MODE ? getAccessToken() : localStorage.getItem(ACCESS_TOKEN_KEY))
+        (SESSION_COOKIE_MODE || desktopSecure
+          ? getAccessToken()
+          : localStorage.getItem(ACCESS_TOKEN_KEY))
       if (current) setToken(current)
-      if (current) void electronSessionBridge()?.reportSessionToken?.(current)
+      if (current && !desktopSecure) void electronSessionBridge()?.reportSessionToken?.(current)
     }
     window.addEventListener(SESSION_REFRESHED_EVENT, onRefreshed)
     return () => window.removeEventListener(SESSION_REFRESHED_EVENT, onRefreshed)
-  }, [])
+  }, [desktopSecure])
 
   // P0 (3.8 reforçado): um 403 de "senha pendente" em pleno uso levanta o gate
   // — o backend passou a recusar rotas, então o usuário não pode ficar no escuro.
@@ -217,8 +256,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null)
     setPermissions([])
     setMustChangePassword(false)
-    // P0 (3.6): invalida o cache de permissões do gate IPC.
-    void electronSessionBridge()?.notifySessionChanged?.()
+    // P0 (3.6): invalida o cache de permissões do gate IPC. No Desktop seguro
+    // o main limpa o cofre e volta ao login nativo (sem cair no site público).
+    if (desktopSecure) {
+      void electronSessionBridge()?.desktopLogout?.()
+    } else {
+      void electronSessionBridge()?.notifySessionChanged?.()
+    }
   }
 
   // P0 (3.8): troca obrigatória — no sucesso o backend limpa a flag e o app desbloqueia.

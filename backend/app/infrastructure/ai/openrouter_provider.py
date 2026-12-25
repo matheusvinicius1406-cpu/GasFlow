@@ -240,7 +240,7 @@ class OpenRouterProvider(LLMProvider):
                     redacted_kinds=[f.kind for f in findings],
                 )
                 logger.warning("ai.openrouter_error code=%s model=%s", exc.code, decision.model_id)
-                return LLMResponse(content="", error=exc.code)
+                return LLMResponse(content="", error=exc.code, http_status=exc.status_code)
 
             # 5. Validação da resposta: modelo e custo.
             invalid = self._response_error(result, decision.model_id)
@@ -262,7 +262,7 @@ class OpenRouterProvider(LLMProvider):
                     result.model,
                     result.cost,
                 )
-                return LLMResponse(content="", error=invalid)
+                return LLMResponse(content="", error=invalid, http_status=200)
 
             logger.info(
                 "ai.openrouter_success model=%s cost=%s input_tokens=%s output_tokens=%s finish_reason=%s",
@@ -293,6 +293,7 @@ class OpenRouterProvider(LLMProvider):
                     latency_ms=float(latency_ms),
                 ),
                 finish_reason=result.finish_reason,
+                http_status=200,
             )
         finally:
             # Nunca deixa o slot de concorrência preso, inclusive em erro

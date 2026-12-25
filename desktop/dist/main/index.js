@@ -75,8 +75,17 @@ const updater_1 = require("./updater");
 const app_helpers_1 = require("./app-helpers");
 // P0 3.6 — gate de permissão para handlers IPC nativos (defesa em profundidade).
 const ipc_permissions_1 = require("./ipc-permissions");
+// Onda 3 — fluxo nativo splash → health/readiness → login/sessão segura.
+const desktop_flow_1 = require("./desktop-flow");
+const desktop_session_store_1 = require("./desktop-session-store");
+const shell_page_1 = require("./shell-page");
 let mainWindow = null;
 let settings = (0, config_1.loadSettings)();
+let sessionState = { token: null, refreshToken: null };
+let shellState = { phase: "splash", message: "Verificando serviços do GasFlow..." };
+let desktopBootInProgress = false;
+let pendingDeepLink = null;
+let updaterRegistered = false;
 let backend;
 let bridge;
 let waBridge;
@@ -123,6 +132,114 @@ function printCredential() {
 }
 function relayCredential() {
     return runLocalServices() ? (settings.relayServiceKey || "") : (settings.deviceServiceKey || "");
+}
+// ── Sessão nativa (cofre do SO; nunca localStorage em fluxo Desktop) ──
+const desktopSessionCrypto = {
+    isAvailable: () => {
+        try {
+            return electron_1.safeStorage.isEncryptionAvailable();
+        }
+        catch {
+            return false;
+        }
+    },
+    encrypt: (plain) => electron_1.safeStorage.encryptString(plain).toString("base64"),
+    decrypt: (encoded) => electron_1.safeStorage.decryptString(Buffer.from(encoded, "base64")),
+};
+const desktopSessionIo = {
+    readText: (file) => {
+        try {
+            return fs.readFileSync(file, "utf-8");
+        }
+        catch {
+            return null;
+        }
+    },
+    writeText: (file, content) => {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, content, { encoding: "utf-8", mode: 0o600 });
+    },
+    exists: (file) => fs.existsSync(file),
+    remove: (file) => {
+        try {
+            fs.unlinkSync(file);
+        }
+        catch { /* já removido */ }
+    },
+};
+function loadStoredDesktopSession() {
+    const stored = desktop_session_store_1.readDesktopSession(electron_1.app.getPath("userData"), desktopSessionCrypto, desktopSessionIo);
+    if (stored && stored.token) {
+        sessionState = { token: stored.token, refreshToken: stored.refreshToken || "" };
+    }
+}
+function persistDesktopSession() {
+    const userData = electron_1.app.getPath("userData");
+    // Default é não persistir sessão (mostrar login no próximo boot). Só grava
+    // no cofre quando a política explícita restoreSession está ligada.
+    if (sessionState.token && settings.restoreSession === true) {
+        desktop_session_store_1.writeDesktopSession(userData, { token: sessionState.token, refreshToken: sessionState.refreshToken || "" }, desktopSessionCrypto, desktopSessionIo);
+    }
+    else {
+        desktop_session_store_1.clearDesktopSession(userData, desktopSessionIo);
+    }
+}
+function clearDesktopSessionState() {
+    sessionState = { token: null, refreshToken: null };
+    persistDesktopSession();
+    (0, ipc_permissions_1.registerTokenProvider)(() => null);
+    (0, ipc_permissions_1.clearPermissionCache)();
+}
+function shellPageUrl() {
+    return "data:text/html;charset=utf-8," + encodeURIComponent(shell_page_1.SHELL_HTML);
+}
+function isShellSender(event) {
+    if (!event || !mainWindow || event.sender !== mainWindow.webContents)
+        return false;
+    try {
+        return String(event.sender.getURL() || "").startsWith("data:text/html");
+    }
+    catch {
+        return false;
+    }
+}
+function isTrustedAppSender(event) {
+    if (!event || !mainWindow || event.sender !== mainWindow.webContents)
+        return false;
+    try {
+        return (0, desktop_flow_1.isInternalAppUrl)(String(event.sender.getURL() || ""), backendUrl());
+    }
+    catch {
+        return false;
+    }
+}
+function setShellState(phase, message) {
+    shellState = { phase, message };
+    try {
+        if (mainWindow && !mainWindow.isDestroyed())
+            mainWindow.webContents.send("shell:state-changed", shellState);
+    }
+    catch { /* janela fechando */ }
+}
+function showShell(phase, message) {
+    setShellState(phase, message);
+    try {
+        if (!mainWindow || mainWindow.isDestroyed())
+            return;
+        const current = String(mainWindow.webContents.getURL() || "");
+        if (current.startsWith("data:text/html"))
+            return;
+        void mainWindow.loadURL(shellPageUrl()).catch((e) => logger_1.logger.error("app", `falha ao carregar shell: ${e?.message ?? e}`));
+    }
+    catch { /* best-effort */ }
+}
+function enterApp(route) {
+    const target = (0, desktop_flow_1.safeInternalRoute)(route || pendingDeepLink || "/app", backendUrl());
+    pendingDeepLink = null;
+    if (!mainWindow || mainWindow.isDestroyed())
+        return;
+    const url = `${backendUrl().replace(/\/+$/, "")}${target}`;
+    void mainWindow.loadURL(url).catch((e) => logger_1.logger.error("app", `falha ao abrir rota interna: ${e?.message ?? e}`));
 }
 function notify(title, body) {
     try {
@@ -380,6 +497,183 @@ function startOrchestrated(name) {
         logger_1.logger.warn("orchestrator", `${name}: boot inicial falhou — o health loop vai tentar de novo (${e.message})`);
     });
 }
+// ── Fluxo nativo: health/readiness → login (padrão) ou restauração explícita ──
+async function completeDesktopReadiness(showSplash = true) {
+    if (desktopBootInProgress)
+        return;
+    desktopBootInProgress = true;
+    try {
+        if (showSplash)
+            setShellState("splash", "Verificando serviços do GasFlow...");
+        const readiness = await desktop_flow_1.checkReadiness(backendUrl(), { fetchImpl: fetch });
+        if (!readiness.ok) {
+            logger_1.logger.warn("app", `readiness falhou após ${readiness.attempts} tentativa(s): ${readiness.detail}`);
+            setShellState("error", "Serviço indisponível no momento. Verifique o servidor e tente novamente.");
+            return;
+        }
+        // Política explícita: default é mostrar login. Só restaura quando o
+        // operador ligou restoreSession e o token guardado valida em /auth/me.
+        if (settings.restoreSession !== true) {
+            if (sessionState.token)
+                clearDesktopSessionState();
+            setShellState("login", "Entre com sua conta para acessar o painel interno.");
+            return;
+        }
+        let validated = false;
+        if (sessionState.token) {
+            validated = await desktop_flow_1.validateSessionToken(backendUrl(), sessionState.token, fetch);
+        }
+        if (desktop_flow_1.shouldRestoreSession({
+            restoreSession: settings.restoreSession === true,
+            storedToken: sessionState.token,
+            validated,
+        })) {
+            (0, ipc_permissions_1.registerTokenProvider)(() => sessionState.token);
+            (0, ipc_permissions_1.clearPermissionCache)();
+            logger_1.logger.info("app", "sessão restaurada (token validado em /auth/me)");
+            enterApp(pendingDeepLink || "/app");
+            return;
+        }
+        if (sessionState.token)
+            clearDesktopSessionState();
+        setShellState("login", "Entre com sua conta para acessar o painel interno.");
+    }
+    finally {
+        desktopBootInProgress = false;
+    }
+}
+async function handleShellLogin(payload) {
+    const parsed = desktop_flow_1.validateLoginPayload(payload);
+    if (!parsed.ok)
+        return { ok: false, error: parsed.error };
+    const base = backendUrl().replace(/\/+$/, "");
+    try {
+        const res = await fetch(`${base}/auth/login`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username: parsed.username, password: parsed.password, platform: "desktop" }),
+            signal: AbortSignal.timeout(desktop_flow_1.LOGIN_TIMEOUT_MS),
+        });
+        let data = null;
+        try {
+            data = await res.json();
+        }
+        catch {
+            data = null;
+        }
+        const access = data?.access_token || data?.token || "";
+        if (!res.ok || !data?.success || typeof access !== "string" || !access) {
+            logger_1.logger.warn("auth", `login nativo recusado (HTTP ${res.status})`);
+            return { ok: false, error: res.status === 401 ? "Usuário ou senha inválidos" : "Não foi possível entrar agora" };
+        }
+        sessionState = {
+            token: access,
+            refreshToken: typeof data.refresh_token === "string" ? data.refresh_token : "",
+        };
+        persistDesktopSession();
+        (0, ipc_permissions_1.registerTokenProvider)(() => sessionState.token);
+        (0, ipc_permissions_1.clearPermissionCache)();
+        logger_1.logger.info("auth", "login nativo aceito");
+        enterApp(pendingDeepLink || "/app");
+        return { ok: true };
+    }
+    catch (e) {
+        const timeout = e?.name === "TimeoutError" || e?.name === "AbortError";
+        logger_1.logger.warn("auth", `login nativo indisponível: ${timeout ? "timeout" : "erro de conexão"}`);
+        return { ok: false, error: timeout ? "Tempo esgotado ao conectar ao servidor" : "Não foi possível conectar ao servidor" };
+    }
+}
+async function handleDesktopRefresh() {
+    if (!sessionState.refreshToken)
+        return { ok: false };
+    const base = backendUrl().replace(/\/+$/, "");
+    try {
+        const res = await fetch(`${base}/auth/refresh`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ refresh_token: sessionState.refreshToken }),
+            signal: AbortSignal.timeout(desktop_flow_1.LOGIN_TIMEOUT_MS),
+        });
+        if (!res.ok) {
+            if (res.status === 401) {
+                clearDesktopSessionState();
+                showShell("login", "Sua sessão expirou. Entre novamente.");
+            }
+            return { ok: false };
+        }
+        const data = await res.json();
+        const access = data?.access_token || data?.token || "";
+        if (typeof access !== "string" || !access)
+            return { ok: false };
+        sessionState = {
+            token: access,
+            refreshToken: typeof data.refresh_token === "string" && data.refresh_token ? data.refresh_token : sessionState.refreshToken,
+        };
+        persistDesktopSession();
+        (0, ipc_permissions_1.registerTokenProvider)(() => sessionState.token);
+        (0, ipc_permissions_1.clearPermissionCache)();
+        return { ok: true, token: access };
+    }
+    catch {
+        return { ok: false };
+    }
+}
+async function handleDesktopLogout() {
+    const current = sessionState.token;
+    clearDesktopSessionState();
+    if (current) {
+        try {
+            await fetch(`${backendUrl().replace(/\/+$/, "")}/auth/logout`, {
+                method: "POST",
+                headers: { Authorization: `Bearer ${current}` },
+                signal: AbortSignal.timeout(3000),
+            });
+        }
+        catch { /* logout local já efetivado */ }
+    }
+    logger_1.logger.info("auth", "logout nativo concluído");
+    showShell("login", "Sessão encerrada. Entre com sua conta para continuar.");
+    return { ok: true };
+}
+function registerShellIpc() {
+    electron_1.ipcMain.handle("shell:state", (event) => {
+        if (!isShellSender(event))
+            return null;
+        return shellState;
+    });
+    electron_1.ipcMain.handle("shell:retry", (event) => {
+        if (!isShellSender(event))
+            return { ok: false };
+        void completeDesktopReadiness(true);
+        return { ok: true };
+    });
+    electron_1.ipcMain.handle("shell:login", async (event, payload) => {
+        if (!isShellSender(event))
+            return { ok: false, error: "origem não autorizada" };
+        return handleShellLogin(payload);
+    });
+    electron_1.ipcMain.handle("shell:quit", (event) => {
+        if (!isShellSender(event))
+            return { ok: false };
+        electron_1.app.quit();
+        return { ok: true };
+    });
+    electron_1.ipcMain.handle("auth:desktop-session-token", (event) => {
+        if (!isTrustedAppSender(event) || !sessionState.token)
+            return null;
+        return sessionState.token;
+    });
+    electron_1.ipcMain.handle("auth:desktop-refresh", async (event) => {
+        if (!isTrustedAppSender(event))
+            return { ok: false };
+        return handleDesktopRefresh();
+    });
+    electron_1.ipcMain.handle("auth:desktop-logout", async (event) => {
+        if (!isTrustedAppSender(event))
+            return { ok: false };
+        return handleDesktopLogout();
+    });
+}
 // ── IPC protegido (P0 3.6) ─────────────────────────────────────
 // O token de sessão vive no localStorage da janela (mesma origem do login
 // web) — o renderer o reporta ao main a cada login/logout/change-password,
@@ -387,7 +681,12 @@ function startOrchestrated(name) {
 // handlers IPC protegidos (defesa em profundidade — a validação primária
 // permanece no backend via require_permission).
 function registerProtectedIpc() {
-    electron_1.ipcMain.handle("auth:session-token", (_event, token) => {
+    electron_1.ipcMain.handle("auth:session-token", (event, token) => {
+        // No fluxo Desktop seguro o main é a única fonte da sessão: o renderer
+        // não pode sobrescrever o token do gate IPC. No modo web/legado o
+        // token reportado precisa vir de uma rota interna da mesma origem.
+        if (!isTrustedAppSender(event) || sessionState.token)
+            return { ok: false };
         if (!(0, app_helpers_1.isSessionToken)(token))
             return { ok: false };
         (0, ipc_permissions_1.registerTokenProvider)(() => token);
@@ -395,7 +694,9 @@ function registerProtectedIpc() {
         logger_1.logger.info("ipc.permissions", "token de sessão atualizado");
         return { ok: true };
     });
-    electron_1.ipcMain.handle("auth:session-changed", () => {
+    electron_1.ipcMain.handle("auth:session-changed", (event) => {
+        if (!isTrustedAppSender(event))
+            return { ok: false };
         // login/logout/change-password: força refetch de permissões.
         ipc_permissions_1.clearPermissionCache();
         return { ok: true };
@@ -541,6 +842,15 @@ function ensureAssistant() {
     return assistant;
 }
 // ── Janela ───────────────────────────────────────────────────────────
+function describeUrlForLog(target) {
+    try {
+        const parsed = new URL(target);
+        return `${parsed.origin}${parsed.pathname}`;
+    }
+    catch {
+        return "url-invalida";
+    }
+}
 function createWindow() {
     mainWindow = new electron_1.BrowserWindow({
         width: 1360,
@@ -557,36 +867,43 @@ function createWindow() {
             // nenhuma API do Node precisa escapulir para o renderer.
             sandbox: true,
             webSecurity: true,
-            // Ponte IPC (window.gasflow + window.gasflowUpdater) — dist/preload/index.js.
+            webviewTag: false,
+            // Ponte IPC (window.gasflow + window.gasflowUpdater + gasflowShell).
             preload: path_1.default.join(__dirname, "..", "preload", "index.js"),
         },
     });
-    // ── Política de navegação (§8.3) ────────────────────────────────
-    // Antes não havia nenhuma: um link na página (ou conteúdo injetado) podia
-    // navegar a janela principal para qualquer origem e links externos abriam
-    // uma janela Electron nova, sem preload e sem as proteções do app.
-    const isSameOrigin = (target) => {
-        try {
-            return new URL(target).origin === new URL(backendUrl()).origin;
-        }
-        catch {
-            return false;
-        }
-    };
-    // Links externos vão para o navegador do sistema — nunca para uma janela
-    // Electron controlada por conteúdo de terceiros.
+    // ── Política de navegação (§8.3 + Onda 3) ───────────────────────
+    // Só origem do backend e rotas internas (`/app`, `/admin`). Storefront
+    // público (`/`, `/produtos`, `/pedir`...), origens externas e redirects
+    // para fora são bloqueados. Popups são sempre negados; links externos
+    // explícitos vão para o navegador do sistema.
     mainWindow.webContents.setWindowOpenHandler(({ url }) => {
         if (/^https:\/\//i.test(url))
             void electron_1.shell.openExternal(url);
         return { action: "deny" };
     });
-    // Navegação da janela principal: só a própria origem do backend.
-    mainWindow.webContents.on("will-navigate", (event, url) => {
-        if (!isSameOrigin(url)) {
+    const guardNavigation = (event, url) => {
+        if (String(url || "").startsWith("data:text/html"))
+            return;
+        if (!(0, desktop_flow_1.isInternalAppUrl)(url, backendUrl())) {
             event.preventDefault();
-            logger_1.logger.warn("app", `navegação bloqueada para fora da origem: ${url}`);
+            logger_1.logger.warn("app", `navegação bloqueada: ${describeUrlForLog(url)}`);
+            return;
         }
-    });
+        try {
+            const parsed = new URL(url, backendUrl());
+            if (parsed.pathname === "/app/login" || parsed.pathname === "/login") {
+                event.preventDefault();
+                showShell("login", "Entre com sua conta para acessar o painel interno.");
+            }
+        }
+        catch {
+            event.preventDefault();
+        }
+    };
+    mainWindow.webContents.on("will-navigate", guardNavigation);
+    mainWindow.webContents.on("will-redirect", guardNavigation);
+    mainWindow.webContents.on("will-attach-webview", (event) => event.preventDefault());
     // Permissões de dispositivo: negadas por padrão (o app não usa câmera, mic
     // nem geolocalização no renderer; o rastreio do entregador é no Mobile).
     mainWindow.webContents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
@@ -599,15 +916,39 @@ function createWindow() {
         catch { /* janela fechando */ }
     });
     mainWindow.webContents.on("did-finish-load", () => {
-        // Renderer pronto: registra handlers e inicia o auto-update.
-        (0, updater_1.registerUpdateIpc)();
+        const current = String(mainWindow?.webContents.getURL() || "");
+        if (current.startsWith("data:text/html"))
+            return;
+        // Renderer do app pronto: registra handlers e inicia o auto-update.
+        if (!updaterRegistered) {
+            (0, updater_1.registerUpdateIpc)();
+            updaterRegistered = true;
+        }
         (0, updater_1.setupAutoUpdate)(() => settings.updateChannel);
     });
     mainWindow.once("ready-to-show", () => mainWindow?.show());
-    void mainWindow.loadURL(backendUrl());
+    // Boot: página local de splash + login nativo (nunca o storefront público).
+    setShellState("splash", "Verificando serviços do GasFlow...");
+    void mainWindow.loadURL(shellPageUrl());
     mainWindow.on("closed", () => {
         mainWindow = null;
     });
+}
+function handleDeepLink(link) {
+    if (!link)
+        return;
+    pendingDeepLink = link;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+        try {
+            mainWindow.show();
+            mainWindow.focus();
+            const current = String(mainWindow.webContents.getURL() || "");
+            if ((0, desktop_flow_1.isInternalAppUrl)(current, backendUrl())) {
+                enterApp(link);
+            }
+        }
+        catch { /* best-effort */ }
+    }
 }
 // ── Lifecycle ────────────────────────────────────────────────────────
 const gotLock = electron_1.app.requestSingleInstanceLock();
@@ -615,7 +956,13 @@ if (!gotLock) {
     electron_1.app.quit();
 }
 else {
-    electron_1.app.on("second-instance", () => mainWindow?.focus());
+    electron_1.app.on("second-instance", (_event, argv) => {
+        const link = (0, desktop_flow_1.findDeepLink)(argv);
+        if (link)
+            handleDeepLink(link);
+        else
+            mainWindow?.focus();
+    });
     electron_1.app.whenReady().then(async () => {
         const server = resolvedServer();
         // Modo central mal configurado é fail-closed: sem URL válida não existe
@@ -629,40 +976,28 @@ else {
             return;
         }
         logger_1.logger.info("app", `modo ${server.mode} → ${server.baseUrl}`);
+        loadStoredDesktopSession();
+        pendingDeepLink = (0, desktop_flow_1.findDeepLink)(process.argv);
         // Plano de serviços decidido uma vez (flags do settings.json) — as
         // decisões puras ficam em app-helpers.planServices (testadas sem GUI).
         // Em modo central, gateway WhatsApp e agente locais não sobem (§8.1).
         const plan = (0, app_helpers_1.planServicesForMode)(settings, server.runLocalServices);
-        // Handlers de settings registrados cedo — o renderer pode chamar a
-        // qualquer momento depois do preload.
+        // Handlers registrados cedo — o shell/renderer podem chamar após o preload.
         registerSettingsIpc();
         // Gate de permissões IPC (P0 3.6).
         registerProtectedIpc();
-        // AiService local (Ollama) não é instanciado — IA local removida.
-        try {
-            if (server.runLocalServices) {
-                // F10.3: backend sob orquestração — falha no boot não mata o app;
-                // o health loop continua tentando (a janela mostra o estado).
-                await startOrchestrated("backend");
-                createWindow();
-                logger_1.logger.info("app", `backend pronto em ${backendUrl()} — frontend original servido pelo FastAPI`);
-            }
-            else {
-                // Modo central: a janela carrega direto o Home Server. Sem
-                // backend local, sem SQLite local, sem watchdog de processo.
-                createWindow();
-                logger_1.logger.info("app", `cliente do Home Server: ${backendUrl()}`);
-            }
+        // Fluxo nativo: splash + login (Onda 3).
+        registerShellIpc();
+        // A janela nasce imediatamente no splash local; backend/readiness vêm depois.
+        createWindow();
+        if (server.runLocalServices) {
+            // F10.3: backend sob orquestração — falha no boot não mata o app;
+            // o shell mostra erro com retry limitado.
+            await startOrchestrated("backend");
+            logger_1.logger.info("app", "backend solicitado; aguardando health/readiness para liberar o login");
         }
-        catch (e) {
-            logger_1.logger.error("app", `backend não subiu: ${e.message}`);
-            // Janela de erro mínima (sem interface custom) — mensagem nativa.
-            const { dialog } = await Promise.resolve().then(() => __importStar(require("electron")));
-            await dialog.showErrorBox("GasFlow Desktop", `O backend não conseguiu iniciar.\n\n${e.message}\n\n` +
-                "Feche outras instâncias do GasFlow e tente novamente. Se o problema continuar,\n" +
-                "consulte os logs em %APPDATA%\\gasflow-desktop\\logs.");
-            electron_1.app.quit();
-            return;
+        else {
+            logger_1.logger.info("app", `cliente do Home Server: ${server.baseUrl}`);
         }
         // Serviços em segundo plano sob orquestração — independentes: falha
         // de um não trava o outro. waEnabled=false pula o WhatsApp.
@@ -698,10 +1033,7 @@ else {
         else {
             logger_1.logger.info("print", "printerEnabled=false — worker de impressão não iniciado");
         }
-        // Ollama removido da operação: NÃO há mais detecção, instalação ou
-        // download automático no boot. Nenhuma inferência local é disparada
-        // sem uma ação explícita do operador.
-        logger_1.logger.info("ai.setup", "auto-provisionamento local desativado (Ollama removido)");
+        logger_1.logger.info("ai.setup", "IA local removida; apenas IA central de custo zero no backend");
         // App do Entregador (Fase 1): relay outbound p/ localização em tempo
         // real. Desligado por padrão (relayEnabled=false no settings.json).
         // A decisão (flag E url) vem do plano de serviços, a mesma testada em
@@ -712,12 +1044,6 @@ else {
                 : "modo central: dispositivo sem credencial registrada — ingestão de posições não iniciada");
         }
         else if (plan.relay) {
-            // Fix do elo morto (rastreador): posição vinda da rua era entregue
-            // ao renderer e descartada — o mapa do operador nunca via o
-            // entregador fora da WiFi do depósito. Agora o main process ingere
-            // no backend (auth service-to-service via credencial própria do
-            // relay/dispositivo). O tenant NÃO vai no corpo: o servidor o
-            // resolve da credencial.
             const relayIngest = new relay_ingest_1.IngestClient({
                 baseUrl: backendUrl(),
                 serviceKey: relayCredential(),
@@ -740,9 +1066,12 @@ else {
             });
             relayClient.start();
         }
+        await completeDesktopReadiness(false);
         electron_1.app.on("activate", () => {
-            if (electron_1.BrowserWindow.getAllWindows().length === 0)
+            if (electron_1.BrowserWindow.getAllWindows().length === 0) {
                 createWindow();
+                void completeDesktopReadiness(false);
+            }
         });
     });
     electron_1.app.on("before-quit", () => {

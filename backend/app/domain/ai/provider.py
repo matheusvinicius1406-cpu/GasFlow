@@ -37,6 +37,9 @@ class LLMResponse:
     usage: LLMUsage = field(default_factory=LLMUsage)
     finish_reason: str = "stop"
     error: Optional[str] = None
+    # Status HTTP observado na chamada ao provedor (diagnóstico administrativo).
+    # None quando a falha ocorreu antes de qualquer chamada HTTP.
+    http_status: Optional[int] = None
 
 
 class LLMProvider(ABC):

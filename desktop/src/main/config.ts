@@ -32,9 +32,12 @@ export interface Settings {
    * `integration.agent`). Emitida pelo administrador do Home Server; é a única
    * identidade que recebe `auth_config` pela rota dedicada do agente. */
   agentServiceKey?: string;
-  ollamaBaseUrl: string;
-  ollamaTextModel: string;
-  ollamaVisionModel: string;
+  /**
+   * Política explícita de restauração de sessão no boot. Default false:
+   * o fluxo nativo sempre mostra o login; true restaura apenas se o token
+   * guardado no cofre validar contra /auth/me.
+   */
+  restoreSession?: boolean;
   backendAdminPassword: string;
   waEnabled: boolean;
   waPort: number;
@@ -80,9 +83,7 @@ const DEFAULTS: Settings = {
     gasflowApiUrl: "http://localhost:8000",
     gasflowToken: "",
     agentServiceKey: "",
-    ollamaBaseUrl: "http://localhost:11434",
-    ollamaTextModel: "llama3.2",
-    ollamaVisionModel: "llama3.2-vision",
+    restoreSession: false,
     // Backend local (uvicorn) — senha do login admin/original do frontend
     backendAdminPassword: "",
     // WhatsApp local (serviço embutido no app desktop)
@@ -216,12 +217,15 @@ export function loadSettings(): Settings {
     loaded = { ...DEFAULTS };
     }
 
-    // Migração de configuração: o painel WhatsApp Web (WebView) foi removido.
-    // Preserva todas as demais preferências do operador e só regrava se havia
-    // resíduo legado.
-    if (Object.prototype.hasOwnProperty.call(loaded as unknown as Record<string, unknown>, "waWebPanel")) {
-      delete (loaded as unknown as Record<string, unknown>).waWebPanel;
-      legacyCleaned = true;
+    // Migração de configuração: o painel WhatsApp Web (WebView) e a IA local
+    // (Ollama) foram removidos da operação. Preserva todas as demais
+    // preferências do operador e só regrava se havia resíduo legado.
+    const legacyRecord = loaded as unknown as Record<string, unknown>;
+    for (const legacyKey of ["waWebPanel", "ollamaBaseUrl", "ollamaTextModel", "ollamaVisionModel"]) {
+      if (Object.prototype.hasOwnProperty.call(legacyRecord, legacyKey)) {
+        delete legacyRecord[legacyKey];
+        legacyCleaned = true;
+      }
     }
 
     const userData = app.getPath("userData");

@@ -34,8 +34,8 @@ Diagnóstico original preservado: [docs/ONDA-1-DIAGNOSTICO.md](./ONDA-1-DIAGNOST
 |---|---|---|---|---|---|
 | 1 — Diagnóstico | Concluída (revalidar) | `docs/ONDA-1-DIAGNOSTICO.md` | `8e31090` (base, sem alteração de código) | Somente leitura | Nenhum |
 | 2 — WhatsApp | Implementada/testada localmente; deploy pendente de gate | Testes `whatsapp` 198/198, `desktop` 188/188, frontend WhatsApp 9/9; backup de sessões `C:\GasFlowBackups\whatsapp-sessions\20261224-161104` (SHA-256 `2048C8E7…16F1`; 0 arquivos de sessão no container) | ver diário | Não publicado (gate) | Credencial real da conta secundária |
-| 3 — Desktop login | Não iniciada | — | — | Não alterar sem gate | Nenhum conhecido |
-| 4 — IA zero custo | Não iniciada | — | — | Não alterar sem gate | Elegibilidade de modelo gratuito |
+| 3 — Desktop login | Implementada/testada localmente; build Windows pendente de validação | `desktop` typecheck + 172/172 testes; frontend `tsc` OK e testes Desktop 32/32; artefato anterior validado, rebuild em execução | ver diário | Não publicado (gate) | Smart App Control/NSIS `spawn UNKNOWN` no build novo (contornado com script NSIS explícito em validação) |
+| 4 — IA zero custo | Implementada/testada localmente; geração gratuita real validada | Backend 260 testes IA/260 passando + `test_ai_diagnostics.py` 25/25; geração real `openrouter`/`nvidia/nemotron-3.5-lightning:free` resposta `OK`; frontend `tsc` OK, testes AISettings pendentes de reexecução | ver diário | Não alterar sem gate (produção já verificada sem alteração) | Nenhum bloqueio de elegibilidade; provedores extras desabilitados sem chave |
 | 5 — Site e Vendas | Não iniciada | — | — | Não publicar catálogo incompleto | Dados comerciais reais |
 | 6 — Despacho/mapa | Não iniciada | — | — | Não inventar coordenada/rota | Coordenada oficial do depósito |
 | 7 — GasFlow Server | Não iniciada | — | — | Operações restritas | Confiança CA/hostname |
@@ -55,17 +55,17 @@ Diagnóstico original preservado: [docs/ONDA-1-DIAGNOSTICO.md](./ONDA-1-DIAGNOST
 - [x] Testes unitários/integração/regressão e busca automatizada de resíduos WWebJS (teste `whatsapp/tests/provider-manager.test.ts`: 198/198; Desktop 188/188; frontend WhatsApp 9/9)
 
 ### Onda 3 — Desktop
-- [ ] Splash → health/readiness com timeout/retry → login nativo → rota interna; logout → login
-- [ ] Deep links/rotas protegidas, nenhum redirecionamento ao storefront público
-- [ ] Token fora de localStorage desprotegido; IPC allowlist; TLS preservado
-- [ ] Remover resíduos Ollama/waWebPanel do config com migração segura
-- [ ] Testes de cold launch, login/logout, backend fora, deep link, navegação externa, build Windows
+- [x] Splash → health/readiness com timeout/retry → login nativo → rota interna; logout → login (`desktop/src/main/desktop-flow.ts`, `shell-page.ts`, `index.ts`; renderer `AuthProvider`/`session.ts`/`client.ts`)
+- [x] Deep links/rotas protegidas, nenhum redirecionamento ao storefront público (allowlist de rotas internas e bloqueio de navegação externa/popups)
+- [x] Token fora de localStorage desprotegido (cofre `safeStorage` via `desktop-session-store.ts`, padrão não restaurar sessão); IPC allowlist; TLS preservado (sem relaxamento)
+- [x] Remover resíduos Ollama/waWebPanel do config com migração segura (remove chaves sem perder preferências; removeu `ai-service.ts`/`ai-setup.ts` e exclusões obsoletas do builder)
+- [ ] Testes de cold launch, login/logout, backend fora, deep link, navegação externa, build Windows — testes unitários Desktop 172/172 (2026-12-25), typecheck OK, `tsc` frontend OK; `[!]` build Windows NSIS novo bloqueado por Smart App Control neste host (artefato anterior 1.2.1: 187.605.078 bytes, SHA-256 `831D3EAD5112756B3CAAB6A84468EC26305E7AFCC95D55202AC310152E48CB7A`); empacotamento precisa de assinatura Authenticode ou host sem SAC
 
 ### Onda 4 — IA centralizada custo zero
-- [ ] Diagnóstico administrativo com provider/modelo/política/motivo/HTTP/quota/último sucesso/cooldown
-- [ ] Erros padronizados (chave ausente/inválida, limite gratuito, fora do ar, inelegível, timeout, resposta inválida)
-- [ ] Auditoria de privacidade e verificação de ausência de segredos em bundles/logs
-- [ ] Testes fail-closed e geração real gratuita verificada
+- [x] Diagnóstico administrativo com provider/modelo/política/motivo/HTTP/quota/último sucesso/cooldown (`/ai/providers`, `/ai/usage`, `AISettings.tsx`, `provider_health.py`, `quota_service.py`)
+- [x] Erros padronizados (chave ausente/inválida, limite gratuito, fora do ar, inelegível, timeout, resposta inválida) em `domain/ai/error_codes.py` e `presentation/api/ai.py`
+- [x] Auditoria de privacidade e verificação de ausência de segredos em bundles/logs (sem chaves no cliente; endpoints nunca expõem chave; Desktop sem `ai-service` local)
+- [x] Testes fail-closed e geração real gratuita verificada (backend IA: 81/81 em `test_ai_diagnostics.py`+`test_ai_openrouter_core.py`, 2026-12-25; geração real `openrouter`/`nvidia/nemotron-3.5-lightning:free` resposta `OK`)
 
 ### Onda 5 — Site e Vendas Online
 - [ ] ADR: módulo operacional “Site e Vendas Online” + técnico em Configurações → Integrações → Site GasFlow
@@ -113,3 +113,12 @@ Diagnóstico original preservado: [docs/ONDA-1-DIAGNOSTICO.md](./ONDA-1-DIAGNOST
 - Busca de resíduos: nenhuma referência a `whatsapp-web.js`/`wwebjs`/`WA_ENGINE`/`wa-web-panel` em `whatsapp/src` (exceto histórico), `desktop/src` e `frontend/src`; composes de produção e dev sem `WA_ENGINE` e sem montar `wwebjs_auth` (volume legado mantido no compose de prod apenas para rollback/backup, não montado).
 - Decisão/segurança: nenhum segredo/QR/pairing code impresso; envio externo continua bloqueado por `WA_SEND_MODE` (default `dry-run`); produção não foi reiniciada nem publicada (exige gate/backup).
 - Bloqueio remanescente: `[!]` conta `secondary` sem credencial de serviço real fornecida pelo proprietário; `[!]` endpoint de contatos/grupos JID/LID não existe no gateway atual — UI de conversas usa os dados reais disponíveis (nome/telefone/conta/estado/mensagens/mídia quando houver `media_url`).
+
+### 2026-12-24 · Onda 3 — execução (America/Belém, UTC-3)
+- Revalidação: `main` em `01ccb93` sincronizada com `origin/main`; alterações Onda 3/4 apenas locais, sem tocar produção/containers.
+- Fluxo nativo: splash (`shell-page.ts`) → health/readiness com timeout/retry limitado (`desktop-flow.ts`) → login (padrão mostrar login; restauração apenas com `restoreSession` explícito, token no cofre do SO via `safeStorage`) → rota interna permitida; logout limpa estado e retorna ao login; deep links/redirects/popups protegidos; single-instance lock e TLS sem bypass preservados; `ipc-permissions`/allowlist do preload mantidos.
+- Config: remoção de `waWebPanel` e resíduos Ollama com migração de settings sem perder demais preferências; removidos `desktop/src/main/{ai-service,ai-setup}.ts`, testes e artefatos compilados; excluídos do empacotamento.
+- Frontend Desktop seguro: `frontend/src/features/auth/AuthProvider.tsx`, `frontend/src/lib/api/{session,client}.ts` usam ponte IPC/cofre e logout nativo em 401 quando sessão Desktop segura; nunca redireciona ao site público.
+- Testes: `cd desktop; npm run typecheck` OK; `npm test` 172 pass / 0 fail; `frontend` `npx tsc -b --noEmit` OK; Vitest Desktop 5 arquivos 32 pass / 0 fail.
+- Build Windows: primeira tentativa após remoção de exclusões obsoletas falhou em `WineVmManager.execWine`/`NsisTarget.computeScriptAndSignUninstaller` com `spawn UNKNOWN`; causa ambiental confirmada: Smart App Control (Code Integrity 3077/3118) bloqueou execução do instalador NSIS não assinado usado para gerar o uninstaller. Contorno local reversível: script NSIS explícito em `%TEMP%\opencode\gasflow-installer.nsi` definindo `UNINSTALLER_OUT_FILE` pré-extraído, sem alterar política de segurança nem desativar proteção; rebuild em validação.
+- Bloqueio/limitação: `[!]` build NSIS não assinado (sem certificado Authenticode) sofre bloqueio de Smart App Control neste host; instalador final só será marcado homologado após validação de tamanho/hash/versão/asar. Nenhum segredo, sessão ou dado de produção foi alterado.

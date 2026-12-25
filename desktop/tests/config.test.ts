@@ -41,7 +41,7 @@ test("defaults: waEnabled=true, waPort=3101 e merge com settings.json", () => {
     const s1 = cfg.loadSettings();
     assert.equal(s1.waEnabled, true, "waEnabled default deve ser true");
     assert.equal(s1.waPort, 3101);
-    assert.equal(s1.ollamaTextModel, "llama3.2");
+    assert.equal((s1 as Record<string, unknown>).ollamaTextModel, undefined, "config sem resíduo Ollama");
     assert.ok(String(s1.waApiKey).startsWith("wa-"), "waApiKey gerada na 1ª execução");
     assert.ok(s1.backendAdminPassword.length > 0, "senha admin gerada na 1ª execução");
     assert.ok(fs.existsSync(path.join(tmp, "LOGIN.txt")), "LOGIN.txt escrito");
@@ -64,6 +64,41 @@ test("defaults: waEnabled=true, waPort=3101 e merge com settings.json", () => {
     // keys sensíveis persistidas entre loads
     assert.equal(s2.waApiKey, s1.waApiKey);
     assert.equal(s2.backendAdminPassword, s1.backendAdminPassword);
+  });
+});
+
+test("migração remove waWebPanel/Ollama do settings.json preservando preferências", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gf-cfg-test-"));
+  withStubbedElectron(tmp, () => {
+    delete req.cache[req.resolve(cfgPath)];
+    fs.writeFileSync(
+      path.join(tmp, "settings.json"),
+      JSON.stringify({
+        waPort: 3300,
+        waEnabled: false,
+        waAutoReply: true,
+        printerName: "Minha Impressora",
+        waWebPanel: { enabled: true },
+        ollamaBaseUrl: "http://localhost:11434",
+        ollamaTextModel: "llama3.2",
+        ollamaVisionModel: "llama3.2-vision",
+        restoreSession: true,
+      }),
+      "utf-8",
+    );
+    const cfg = req(cfgPath);
+    const s = cfg.loadSettings();
+    assert.equal(s.waPort, 3300, "preferência preservada");
+    assert.equal(s.waEnabled, false, "preferência preservada");
+    assert.equal(s.waAutoReply, true, "preferência preservada");
+    assert.equal(s.printerName, "Minha Impressora", "preferência preservada");
+    assert.equal(s.restoreSession, true, "política de restauração preservada");
+    const persisted = JSON.parse(fs.readFileSync(path.join(tmp, "settings.json"), "utf-8"));
+    assert.equal("waWebPanel" in persisted, false, "waWebPanel removido");
+    assert.equal("ollamaBaseUrl" in persisted, false, "ollamaBaseUrl removido");
+    assert.equal("ollamaTextModel" in persisted, false, "ollamaTextModel removido");
+    assert.equal("ollamaVisionModel" in persisted, false, "ollamaVisionModel removido");
+    assert.equal(persisted.waPort, 3300, "arquivo migrado mantém preferências");
   });
 });
 

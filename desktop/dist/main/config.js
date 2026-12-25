@@ -20,9 +20,7 @@ const DEFAULTS = {
     gasflowApiUrl: "http://localhost:8000",
     gasflowToken: "",
     agentServiceKey: "",
-    ollamaBaseUrl: "http://localhost:11434",
-    ollamaTextModel: "llama3.2",
-    ollamaVisionModel: "llama3.2-vision",
+    restoreSession: false,
     // Backend local (uvicorn) — senha do login admin/original do frontend
     backendAdminPassword: "",
     // WhatsApp local (serviço embutido no app desktop)
@@ -144,12 +142,15 @@ function loadSettings() {
     catch {
         loaded = { ...DEFAULTS };
     }
-    // Migração de configuração: o painel WhatsApp Web (WebView) foi removido.
-    // Preserva todas as demais preferências do operador e só regrava se havia
-    // resíduo legado.
-    if (Object.prototype.hasOwnProperty.call(loaded, "waWebPanel")) {
-        delete loaded.waWebPanel;
-        legacyCleaned = true;
+    // Migração de configuração: o painel WhatsApp Web (WebView) e a IA local
+    // (Ollama) foram removidos da operação. Preserva todas as demais
+    // preferências do operador e só regrava se havia resíduo legado.
+    const legacyRecord = loaded;
+    for (const legacyKey of ["waWebPanel", "ollamaBaseUrl", "ollamaTextModel", "ollamaVisionModel"]) {
+        if (Object.prototype.hasOwnProperty.call(legacyRecord, legacyKey)) {
+            delete legacyRecord[legacyKey];
+            legacyCleaned = true;
+        }
     }
     const userData = electron_1.app.getPath("userData");
     // Segredos vêm do cofre cifrado, quando disponível.

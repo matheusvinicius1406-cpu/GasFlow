@@ -73,7 +73,31 @@ export const SESSION_COOKIE_MODE: boolean = resolveSessionCookieMode(
   import.meta.env?.VITE_SESSION_COOKIE_MODE,
 )
 
-/** Access token em memória (nunca persistido em modo cookie). */
+/** Ponte exposta pelo preload do Desktop (window.gasflow). */
+export interface GasflowDesktopBridge {
+  desktopSession?: boolean
+  getSessionToken?: () => Promise<string | null>
+  desktopRefreshSession?: () => Promise<{ ok?: boolean; token?: string }>
+  desktopLogout?: () => Promise<unknown>
+  reportSessionToken?: (token: string) => Promise<unknown>
+  notifySessionChanged?: () => Promise<unknown>
+}
+
+export function getDesktopBridge(): GasflowDesktopBridge | null {
+  if (typeof window === 'undefined') return null
+  const bridge = (window as unknown as { gasflow?: GasflowDesktopBridge }).gasflow
+  return bridge ?? null
+}
+
+/**
+ * Desktop com sessão protegida: o token vive no main process/cofre do SO e
+ * nunca é escrito no localStorage do renderer.
+ */
+export function isDesktopSecureSession(): boolean {
+  return getDesktopBridge()?.desktopSession === true
+}
+
+/** Access token em memória (nunca persistido em modo cookie/Desktop seguro). */
 let accessTokenInMemory: string | null = null
 
 export function getAccessToken(): string | null {
@@ -84,13 +108,18 @@ export function setAccessToken(token: string | null): void {
   accessTokenInMemory = token
 }
 
-/** Apaga memória + chaves legadas. Seguro chamar em qualquer modo. */
-export function clearSessionTokens(): void {
-  accessTokenInMemory = null
+/** Remove apenas resíduos legados do localStorage (preserva a memória). */
+export function clearLegacySessionStorage(): void {
   try {
     localStorage.removeItem(ACCESS_TOKEN_KEY)
     localStorage.removeItem(REFRESH_TOKEN_KEY)
   } catch {
-    // Ambiente sem localStorage (teste/SSR) — memória já foi limpa.
+    // Ambiente sem localStorage (teste/SSR) — nada a limpar.
   }
+}
+
+/** Apaga memória + chaves legadas. Seguro chamar em qualquer modo. */
+export function clearSessionTokens(): void {
+  accessTokenInMemory = null
+  clearLegacySessionStorage()
 }

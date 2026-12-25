@@ -42,6 +42,7 @@ from app.application.ai.context_builder import AIContextBuilder, ContextDeniedEr
 from app.application.ai.tool_executor import AIToolExecutor
 from app.application.ai.tool_registry import AIToolRegistry
 from app.application.ai.tool_runtime import ToolIdentity
+from app.domain.ai.error_codes import describe_ai_error, describe_block_reason
 from app.domain.ai.tools import ToolRegistry, ToolDefinition, ToolType, ToolPermission
 
 logger = logging.getLogger("gasflow.ai.api")
@@ -826,6 +827,7 @@ class AiTestResponse(BaseModel):
     response: str
     provider: str = Field(description="local | online | none")
     error: Optional[str] = None
+    error_code: Optional[str] = None
 
 
 class AiSettingsIn(BaseModel):
@@ -882,13 +884,48 @@ def ai_providers(_ctx: TenantContext = Depends(require_permission("ai.use"))):
     qualquer bloqueio. É somente leitura: habilitar/desabilitar provedor exige
     alterar o ambiente do Home Server (proteção de custo não é um toggle de UI).
     """
+    from datetime import timezone
     from app.application.ai.provider_factory import get_multi_provider_status
 
+    zero_cost_only = bool(settings.ai_zero_cost_only and not settings.ai_allow_paid_models)
+    priority = list(settings.ai_provider_priority)
+    providers = []
+    for row in get_multi_provider_status():
+        row = dict(row)
+        reason = row.get("block_reason")
+        last_error = row.get("last_error")
+        row["reason"] = reason
+        row["reason_message"] = describe_block_reason(reason)
+        row["last_error_message"] = describe_ai_error(last_error).message if last_error else None
+        providers.append(row)
+
+    summary = {
+        "total": len(providers),
+        "configured": sum(1 for p in providers if p.get("configured")),
+        "eligible": sum(1 for p in providers if p.get("eligible")),
+        "blocked": sum(1 for p in providers if not p.get("eligible")),
+        "circuit_open": sum(1 for p in providers if p.get("circuit_open")),
+    }
     return {
-        "zero_cost_only": bool(settings.ai_zero_cost_only and not settings.ai_allow_paid_models),
-        "priority": list(settings.ai_provider_priority),
+        "zero_cost_only": zero_cost_only,
+        "allow_paid_models": bool(settings.ai_allow_paid_models),
+        "priority": priority,
         "active_provider_mode": settings.ai_provider,
-        "providers": get_multi_provider_status(),
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "policy": {
+            "zero_cost_only": zero_cost_only,
+            "allow_paid_models": bool(settings.ai_allow_paid_models),
+            "active_provider_mode": settings.ai_provider,
+            "priority": priority,
+            "global_daily_limit": settings.ai_global_daily_limit,
+            "user_daily_limit": settings.ai_user_daily_limit,
+            "global_rpm_limit": settings.ai_global_rpm_limit,
+            "circuit_failure_threshold": settings.ai_circuit_failure_threshold,
+            "circuit_cooldown_seconds": settings.ai_circuit_cooldown_seconds,
+            "privacy_guard": True,
+        },
+        "summary": summary,
+        "providers": providers,
     }
 
 
@@ -973,6 +1010,7 @@ def ai_test(
             response="",
             provider="none",
             error="Inteligência desativada nas configurações.",
+            error_code="AI_DISABLED",
         )
 
     bind_request_context(user_id=ctx.user_id, tenant_id=ctx.tenant_id, module="ai.test")
@@ -988,31 +1026,33 @@ def ai_test(
     else:
         provider_label = "online"
 
+    audit_details = {
+        "provider": provider_label,
+        "model": provider.model_name,
+        "latency_ms": round(latency_ms, 1),
+        "prompt_hash": hashlib.sha256(body.prompt.encode("utf-8")).hexdigest()[:16],
+        "success": result.error is None,
+    }
+    if result.error:
+        audit_details["error_code"] = describe_ai_error(result.error).code
+        audit_details["http_status"] = result.http_status
     _ai_audit(
         db,
         ctx,
         action="ai.test.prompt",
-        details={
-            "provider": provider_label,
-            "model": provider.model_name,
-            "latency_ms": round(latency_ms, 1),
-            "prompt_hash": hashlib.sha256(body.prompt.encode("utf-8")).hexdigest()[:16],
-            "success": result.error is None,
-        },
+        details=audit_details,
         result="SUCCESS" if result.error is None else "FAILURE",
     )
 
     error = result.error
     if error or not enabled:
-        if not enabled:
-            message = "Inteligência desativada nas configurações."
-        elif error is not None and (
-            error in ("AI_DISABLED",) or error.startswith(("LLM_UNAVAILABLE", "LLM_HTTP_ERROR"))
-        ):
-            message = "IA temporariamente indisponível."
-        else:
-            message = error or "Erro desconhecido."
-        return AiTestResponse(response="", provider=provider_label, error=message)
+        info = describe_ai_error(error)
+        return AiTestResponse(
+            response="",
+            provider=provider_label,
+            error=info.message,
+            error_code=info.code,
+        )
     return AiTestResponse(response=result.content, provider=provider_label)
 
 

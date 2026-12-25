@@ -56,8 +56,23 @@ test("contextBridge expõe window.gasflow com a API esperada", () => {
     "printerTest",
     "reportSessionToken",
     "notifySessionChanged",
+    "getSessionToken",
+    "desktopRefreshSession",
+    "desktopLogout",
   ]) {
     assert.equal(typeof api?.[fn], "function", `gasflow.${fn} deve ser função`);
+  }
+  assert.equal((api as unknown as Record<string, unknown>).desktopSession, true);
+});
+
+test("gasflowShell expõe só o fluxo nativo (estado, retry, login, quit, onState)", () => {
+  const shell = exposed["gasflowShell"] as Record<string, unknown> | undefined;
+  assert.ok(shell, "window.gasflowShell deve existir");
+  for (const fn of ["getState", "retry", "login", "quit", "onState"]) {
+    assert.equal(typeof shell?.[fn], "function", `gasflowShell.${fn} deve ser função`);
+  }
+  for (const banned of ["exec", "shell", "spawn", "eval", "readFile", "writeFile"]) {
+    assert.equal(shell?.[banned], undefined, `gasflowShell.${banned} não deve existir`);
   }
 });
 

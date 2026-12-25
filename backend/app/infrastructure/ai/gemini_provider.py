@@ -101,9 +101,11 @@ class GeminiProvider(LLMProvider):
         error = classify_http_status(status)
         if error:
             logger.warning("ai.gemini.http_error code=%s status=%s", error, status)
-            return LLMResponse(content="", error=error)
+            return LLMResponse(content="", error=error, http_status=status)
 
-        return self._parse_response(data)
+        result = self._parse_response(data)
+        result.http_status = status
+        return result
 
     def _build_payload(
         self,

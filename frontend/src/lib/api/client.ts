@@ -8,6 +8,8 @@ import {
   SESSION_REFRESHED_EVENT,
   clearSessionTokens,
   getAccessToken,
+  getDesktopBridge,
+  isDesktopSecureSession,
   setAccessToken,
 } from './session'
 
@@ -37,6 +39,32 @@ function clearSession() {
 let refreshInFlight: Promise<string | null> | null = null
 
 async function refreshAccessToken(migrateLegacy = false): Promise<string | null> {
+  // Desktop seguro: o refresh fica no main process/cofre do SO; o renderer
+  // apenas pede a renovação via ponte IPC (nada em localStorage).
+  if (isDesktopSecureSession()) {
+    if (!refreshInFlight) {
+      refreshInFlight = (async () => {
+        try {
+          const result = await getDesktopBridge()?.desktopRefreshSession?.()
+          const access = result && result.ok && typeof result.token === 'string' ? result.token : null
+          if (!access) return null
+          setAccessToken(access)
+          try {
+            window.dispatchEvent(new CustomEvent(SESSION_REFRESHED_EVENT, { detail: access }))
+          } catch {
+            // Ambiente sem CustomEvent (SSR/teste) — irrelevante para o fluxo.
+          }
+          return access
+        } catch {
+          return null
+        } finally {
+          refreshInFlight = null
+        }
+      })()
+    }
+    return refreshInFlight
+  }
+
   // Modo cookie: o refresh vive no cookie httpOnly — corpo vazio, o
   // navegador anexa o cookie (withCredentials). Exceção de transição:
   // se ainda houver refresh legado no localStorage, ele é enviado UMA
@@ -105,7 +133,7 @@ apiClient.interceptors.request.use(
   (config) => {
     // Modo cookie: só memória. Legado: localStorage primeiro (desktop/
     // realtime/testes leem de lá), memória como espelho.
-    const token = SESSION_COOKIE_MODE
+    const token = SESSION_COOKIE_MODE || isDesktopSecureSession()
       ? getAccessToken()
       : localStorage.getItem(ACCESS_TOKEN_KEY) ?? getAccessToken()
     if (token) {
@@ -140,7 +168,12 @@ apiClient.interceptors.response.use(
 
     if (status === 401 && !isSessionEndpoint) {
       clearSession()
-      window.location.href = '/app/login'
+      if (isDesktopSecureSession()) {
+        // Main limpa o cofre e volta ao login nativo — nunca cai no site público.
+        void getDesktopBridge()?.desktopLogout?.()
+      } else {
+        window.location.href = '/app/login'
+      }
     }
 
     // P0 (3.8 reforçado): o backend recusa rotas fora de /auth enquanto a troca
@@ -451,5 +484,7 @@ export const api = {
     test: (prompt: string) => apiClient.post('/ai/test', { prompt }),
     settings: () => apiClient.get('/ai/settings'),
     updateSettings: (data: { enabled?: boolean }) => apiClient.patch('/ai/settings', data),
+    providers: () => apiClient.get('/ai/providers'),
+    usage: () => apiClient.get('/ai/usage'),
   },
 }

@@ -18,6 +18,13 @@ function subscribe(channel, callback) {
     return () => electron_1.ipcRenderer.removeListener(channel, listener);
 }
 const api = {
+    // Fluxo nativo do Desktop: sinaliza sessão segura (token no main/cofre,
+    // nunca em localStorage) e permite ao renderer vivo obter/renovar/encerrar
+    // a sessão sem conhecer detalhes de armazenamento.
+    desktopSession: true,
+    getSessionToken: () => electron_1.ipcRenderer.invoke("auth:desktop-session-token"),
+    desktopRefreshSession: () => electron_1.ipcRenderer.invoke("auth:desktop-refresh"),
+    desktopLogout: () => electron_1.ipcRenderer.invoke("auth:desktop-logout"),
     // Notas de compra: PDF via printToPDF em janela offscreen
     exportPdf: (html, filename) => electron_1.ipcRenderer.invoke("purchase:export-pdf", { html, filename }),
     // F9: relatórios — printToPDF da view atual (gráficos já renderizados)
@@ -49,3 +56,16 @@ const updaterApi = {
     onStateChange: (cb) => subscribe("update:state", cb),
 };
 electron_1.contextBridge.exposeInMainWorld("gasflowUpdater", updaterApi);
+
+/**
+ * Splash + login nativo (página local do main process). Superfície mínima e
+ * allowlisted; o renderer da página local não recebe Node nem funções extras.
+ */
+const shellApi = {
+    getState: () => electron_1.ipcRenderer.invoke("shell:state"),
+    retry: () => electron_1.ipcRenderer.invoke("shell:retry"),
+    login: (username, password) => electron_1.ipcRenderer.invoke("shell:login", { username, password }),
+    quit: () => electron_1.ipcRenderer.invoke("shell:quit"),
+    onState: (cb) => subscribe("shell:state-changed", cb),
+};
+electron_1.contextBridge.exposeInMainWorld("gasflowShell", shellApi);

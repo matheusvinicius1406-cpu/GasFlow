@@ -405,6 +405,17 @@ class AIQuotaService:
                 if event.requested_model:
                     per_model[event.requested_model] = per_model.get(event.requested_model, 0) + 1
 
+            # Cota global do dia (sem filtro de usuário/provedor) para o painel
+            # administrativo mostrar usado/restante sem expor conteúdo.
+            global_query = db.query(func.count(AIUsageEventModel.id)).filter(
+                AIUsageEventModel.created_at >= day_start
+            )
+            if tenant_id:
+                global_query = global_query.filter(AIUsageEventModel.tenant_id == tenant_id)
+            global_used = int(global_query.scalar() or 0)
+            user_used = total if user_id else None
+            daily_limit = self.limits.user_daily if user_id else self.limits.global_daily
+
             return {
                 "date": day_start.date().isoformat(),
                 "total_attempts": total,
@@ -413,6 +424,15 @@ class AIQuotaService:
                 "input_tokens": input_tokens,
                 "output_tokens": output_tokens,
                 "per_model": per_model,
+                "daily_used": total,
+                "daily_limit": daily_limit,
+                "daily_remaining": max(0, int(daily_limit) - total),
+                "global_used": global_used,
+                "global_remaining": max(0, int(self.limits.global_daily) - global_used),
+                "user_used": user_used,
+                "user_remaining": (
+                    max(0, int(self.limits.user_daily) - user_used) if user_used is not None else None
+                ),
                 "limits": {
                     "global_daily": self.limits.global_daily,
                     "user_daily": self.limits.user_daily,

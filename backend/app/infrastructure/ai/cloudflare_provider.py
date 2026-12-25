@@ -123,14 +123,14 @@ class CloudflareAIProvider(LLMProvider):
         error = classify_http_status(status)
         if error:
             logger.warning("ai.cloudflare.http_error code=%s status=%s", error, status)
-            return LLMResponse(content="", error=error)
+            return LLMResponse(content="", error=error, http_status=status)
 
         if data.get("success") is False:
-            return LLMResponse(content="", error="AI_PROVIDER_REFUSED")
+            return LLMResponse(content="", error="AI_PROVIDER_REFUSED", http_status=status)
 
         content, input_tokens, output_tokens = self._parse_result(data)
         if not content.strip():
-            return LLMResponse(content="", error="AI_EMPTY_RESPONSE")
+            return LLMResponse(content="", error="AI_EMPTY_RESPONSE", http_status=status)
 
         return LLMResponse(
             content=content,
@@ -139,6 +139,7 @@ class CloudflareAIProvider(LLMProvider):
                 output_tokens=output_tokens,
                 model=self._model,
             ),
+            http_status=status,
         )
 
     @staticmethod

@@ -138,7 +138,7 @@ class OpenAICompatibleProvider(LLMProvider):
         if error:
             self._last_error = error
             logger.warning("ai.%s.http_error code=%s status=%s", self.provider_name, error, status)
-            return LLMResponse(content="", error=error)
+            return LLMResponse(content="", error=error, http_status=status)
 
         try:
             if self.parser == "cohere":
@@ -147,11 +147,11 @@ class OpenAICompatibleProvider(LLMProvider):
                 content, input_tokens, output_tokens, finish = self._parse_openai(data)
         except (KeyError, TypeError, ValueError, IndexError):
             self._last_error = "AI_INVALID_RESPONSE"
-            return LLMResponse(content="", error="AI_INVALID_RESPONSE")
+            return LLMResponse(content="", error="AI_INVALID_RESPONSE", http_status=status)
 
         if not content.strip():
             self._last_error = "AI_EMPTY_RESPONSE"
-            return LLMResponse(content="", error="AI_EMPTY_RESPONSE")
+            return LLMResponse(content="", error="AI_EMPTY_RESPONSE", http_status=status)
 
         return LLMResponse(
             content=content,
@@ -161,6 +161,7 @@ class OpenAICompatibleProvider(LLMProvider):
                 model=self._model,
             ),
             finish_reason=finish,
+            http_status=status,
         )
 
     @staticmethod

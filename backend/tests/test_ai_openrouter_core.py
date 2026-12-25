@@ -332,6 +332,31 @@ def test_quota_snapshot_reports_totals_and_limits(session_factory):
     assert snapshot["limits"]["global_daily"] == 10
 
 
+def test_quota_snapshot_reports_used_and_remaining(session_factory):
+    quota = _quota(session_factory, user_daily=3, global_daily=10)
+    reservation = quota.reserve(user_id="u1", tenant_id="t1")
+    quota.record(reservation, requested_model=ERNIE)
+    quota.release(reservation)
+
+    admin = quota.snapshot(tenant_id="t1")
+    assert admin["daily_used"] == 1
+    assert admin["daily_limit"] == 10
+    assert admin["daily_remaining"] == 9
+    assert admin["global_used"] == 1
+    assert admin["global_remaining"] == 9
+    assert admin["user_used"] is None
+    assert admin["user_remaining"] is None
+
+    user = quota.snapshot(tenant_id="t1", user_id="u1")
+    assert user["daily_used"] == 1
+    assert user["daily_limit"] == 3
+    assert user["daily_remaining"] == 2
+    assert user["global_used"] == 1
+    assert user["global_remaining"] == 9
+    assert user["user_used"] == 1
+    assert user["user_remaining"] == 2
+
+
 def test_quota_limits_concurrent_requests(session_factory):
     quota = _quota(session_factory, max_concurrent=2)
     first = quota.reserve(user_id="u1", tenant_id="t1")
