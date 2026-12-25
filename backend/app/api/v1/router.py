@@ -45,6 +45,7 @@ from app.presentation.api.backup_ops import (
     retention_router as whatsapp_retention_router,
     router as backup_ops_router,
 )
+from app.presentation.api.site_operations import router as site_operations_router
 
 api_v1_router = APIRouter(prefix="/api/v1")
 
@@ -95,4 +96,5 @@ api_v1_router.include_router(contacts_crm_router, tags=["Contacts CRM"])
 api_v1_router.include_router(purchase_notes_router, tags=["Purchase Notes"])
 api_v1_router.include_router(mobile_version_router, tags=["Mobile Update"])
 api_v1_router.include_router(backup_ops_router, tags=["Backup Ops"])
+api_v1_router.include_router(site_operations_router, tags=["Site Operations"])
 api_v1_router.include_router(whatsapp_retention_router, tags=["WhatsApp Retention"])

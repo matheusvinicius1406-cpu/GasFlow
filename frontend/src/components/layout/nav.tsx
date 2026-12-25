@@ -108,6 +108,13 @@ export const NAV_GROUPS: NavEntry[] = [
   // calor, orçamento e auditoria (as URLs antigas viram redirect).
   { label: 'Financeiro', icon: DollarSign, href: '/app/finance' },
   {
+    label: 'Site e Vendas',
+    icon: Store,
+    items: [
+      { label: 'Site e Vendas Online', href: '/app/site', icon: Store },
+    ],
+  },
+  {
     label: 'Configurações',
     icon: Settings,
     items: [

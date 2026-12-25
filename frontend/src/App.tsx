@@ -145,6 +145,11 @@ const CentralFinanceiraPage = lazyPage(() => import('@/features/finance/CentralF
 const SettingsPage = lazyPage(() => import('@/features/settings/SettingsPage'), 'SettingsPage')
 const AISettingsPage = lazyPage(() => import('@/features/settings/AISettings'), 'AISettingsPage')
 const IntegrationsPage = lazyPage(() => import('@/features/settings/IntegrationsPage'), 'IntegrationsPage')
+const SiteIntegrationPage = lazyPage(
+  () => import('@/features/settings/SiteIntegrationPage'),
+  'SiteIntegrationPage',
+)
+const SiteSalesPage = lazyPage(() => import('@/features/site/SiteSalesPage'), 'SiteSalesPage')
 const CommercialSettingsPage = lazyPage(
   () => import('@/features/settings/CommercialSettingsPage'),
   'CommercialSettingsPage',
@@ -312,6 +317,26 @@ export function App() {
           element={
             <PermissionRoute permissions={['integration.read']}>
               {route(IntegrationsPage)}
+            </PermissionRoute>
+          }
+        />
+
+        {/* Integração técnica do Site GasFlow — backend exige admin */}
+        <Route
+          path="settings/integrations/site"
+          element={
+            <PermissionRoute permissions={['settings.write']}>
+              {route(SiteIntegrationPage)}
+            </PermissionRoute>
+          }
+        />
+
+        {/* Módulo operacional Site e Vendas Online — backend exige admin */}
+        <Route
+          path="site"
+          element={
+            <PermissionRoute permissions={['settings.write']}>
+              {route(SiteSalesPage)}
             </PermissionRoute>
           }
         />

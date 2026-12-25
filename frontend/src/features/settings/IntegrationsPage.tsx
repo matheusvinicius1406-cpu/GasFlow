@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { AlertTriangle, Plug, Plus, RefreshCw, Trash2, KeyRound, Wifi, Copy } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
@@ -294,6 +295,24 @@ export function IntegrationsPage() {
           )}
         </PageActions>
       </PageHeader>
+
+      <Card>
+        <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-sm font-medium text-foreground">Site GasFlow</p>
+            <p className="text-xs text-muted-foreground">
+              Configuração técnica do site público: URL, teste de conexão e status. A operação
+              comercial (catálogo e pedidos online) fica em Site e Vendas Online.
+            </p>
+          </div>
+          <Link
+            to="/app/settings/integrations/site"
+            className="inline-flex h-10 shrink-0 items-center justify-center rounded-md border border-input px-4 text-sm font-medium transition-colors hover:bg-accent"
+          >
+            Abrir Site GasFlow
+          </Link>
+        </CardContent>
+      </Card>
 
       {integrations.length > 0 && (
         <div className="grid gap-4 md:grid-cols-3">

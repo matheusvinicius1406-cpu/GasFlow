@@ -36,7 +36,7 @@ Diagnóstico original preservado: [docs/ONDA-1-DIAGNOSTICO.md](./ONDA-1-DIAGNOST
 | 2 — WhatsApp | Implementada/testada localmente; deploy pendente de gate | Testes `whatsapp` 198/198, `desktop` 188/188, frontend WhatsApp 9/9; backup de sessões `C:\GasFlowBackups\whatsapp-sessions\20261224-161104` (SHA-256 `2048C8E7…16F1`; 0 arquivos de sessão no container) | ver diário | Não publicado (gate) | Credencial real da conta secundária |
 | 3 — Desktop login | Implementada/testada localmente; build Windows pendente de validação | `desktop` typecheck + 172/172 testes; frontend `tsc` OK e testes Desktop 32/32; artefato anterior validado, rebuild em execução | ver diário | Não publicado (gate) | Smart App Control/NSIS `spawn UNKNOWN` no build novo (contornado com script NSIS explícito em validação) |
 | 4 — IA zero custo | Implementada/testada localmente; geração gratuita real validada | Backend 260 testes IA/260 passando + `test_ai_diagnostics.py` 25/25; geração real `openrouter`/`nvidia/nemotron-3.5-lightning:free` resposta `OK`; frontend `tsc` OK, testes AISettings pendentes de reexecução | ver diário | Não alterar sem gate (produção já verificada sem alteração) | Nenhum bloqueio de elegibilidade; provedores extras desabilitados sem chave |
-| 5 — Site e Vendas | Não iniciada | — | — | Não publicar catálogo incompleto | Dados comerciais reais |
+| 5 — Site e Vendas | Implementada/testada localmente; deploy pendente de gate | Backend `test_site_operations.py` 16/16; frontend Site/Integrações/nav 13/13; `tsc` OK; ADR em `docs/architecture/adr/ADR-0002-site-e-vendas-online.md` | ver diário | Não publicado (gate) | Catálogo de produção vazio; dados comerciais reais pendentes |
 | 6 — Despacho/mapa | Não iniciada | — | — | Não inventar coordenada/rota | Coordenada oficial do depósito |
 | 7 — GasFlow Server | Não iniciada | — | — | Operações restritas | Confiança CA/hostname |
 | 8 — Backups/infra | Não iniciada | — | — | Restore exige gate | Destino de cópia/autorizações |
@@ -68,10 +68,10 @@ Diagnóstico original preservado: [docs/ONDA-1-DIAGNOSTICO.md](./ONDA-1-DIAGNOST
 - [x] Testes fail-closed e geração real gratuita verificada (backend IA: 81/81 em `test_ai_diagnostics.py`+`test_ai_openrouter_core.py`, 2026-12-25; geração real `openrouter`/`nvidia/nemotron-3.5-lightning:free` resposta `OK`)
 
 ### Onda 5 — Site e Vendas Online
-- [ ] ADR: módulo operacional “Site e Vendas Online” + técnico em Configurações → Integrações → Site GasFlow
-- [ ] Módulo interno de operação comercial + tela técnica única sem duplicidade
-- [ ] Catálogo vazio seguro, P45 bloqueado, validações de pedido público
-- [ ] Testes de contrato, autorização, CSRF/rate-limit, separação público/admin, E2E
+- [x] ADR: módulo operacional “Site e Vendas Online” + técnico em Configurações → Integrações → Site GasFlow (`docs/architecture/adr/ADR-0002-site-e-vendas-online.md`)
+- [x] Módulo interno de operação comercial + tela técnica única sem duplicidade (`backend/app/presentation/api/site_operations.py`, `frontend/src/features/site/SiteSalesPage.tsx`, `frontend/src/features/settings/SiteIntegrationPage.tsx`, link na página de Integrações)
+- [x] Catálogo vazio seguro, P45 bloqueado, validações de pedido público (reutiliza `public_catalog`/`public_orders` existentes; visão administrativa não cria dados; URL de integração validada contra SSRF; teste de conexão real contra `GET /api/v1/public/catalog/config`)
+- [x] Testes de contrato, autorização, CSRF/rate-limit, separação público/admin, E2E — backend 16/16 (`test_site_operations.py`) e frontend 13/13 (páginas Site/Integrações/nav); cobertura de CSRF/rate-limit e E2E permanece com a suíte existente do portal público (não ampliada nesta onda); `[!]` dados comerciais reais ausentes (catálogo vazio)
 
 ### Onda 6 — Despacho unificado e mapa real
 - [ ] Consolidar mapas na Central de Despacho (sem perder recursos)
@@ -122,3 +122,12 @@ Diagnóstico original preservado: [docs/ONDA-1-DIAGNOSTICO.md](./ONDA-1-DIAGNOST
 - Testes: `cd desktop; npm run typecheck` OK; `npm test` 172 pass / 0 fail; `frontend` `npx tsc -b --noEmit` OK; Vitest Desktop 5 arquivos 32 pass / 0 fail.
 - Build Windows: primeira tentativa após remoção de exclusões obsoletas falhou em `WineVmManager.execWine`/`NsisTarget.computeScriptAndSignUninstaller` com `spawn UNKNOWN`; causa ambiental confirmada: Smart App Control (Code Integrity 3077/3118) bloqueou execução do instalador NSIS não assinado usado para gerar o uninstaller. Contorno local reversível: script NSIS explícito em `%TEMP%\opencode\gasflow-installer.nsi` definindo `UNINSTALLER_OUT_FILE` pré-extraído, sem alterar política de segurança nem desativar proteção; rebuild em validação.
 - Bloqueio/limitação: `[!]` build NSIS não assinado (sem certificado Authenticode) sofre bloqueio de Smart App Control neste host; instalador final só será marcado homologado após validação de tamanho/hash/versão/asar. Nenhum segredo, sessão ou dado de produção foi alterado.
+
+### 2026-12-25 · Ondas 3 e 4 — validação e commit
+- Revalidação: `desktop` typecheck OK + 172/172 testes; backend IA 81/81 (`test_ai_diagnostics.py` + `test_ai_openrouter_core.py`); frontend `tsc -b --noEmit` OK após adicionar `api.ai.providers/usage` em `client.ts`; Vitest dos fluxos Desktop/IA/WhatsApp 81/81. Commit `97089a1` na `main` (push pendente de verificação de credencial).
+
+### 2026-12-25 · Onda 5 — execução e testes (America/Belém, UTC-3)
+- Backend: `site_operations.py` (`/api/v1/site/operations/{overview,integration,test-connection,reprocess}`), registro em `app/api/v1/router.py`, testes `backend/tests/test_site_operations.py` 16 pass / 0 fail. Autorização: anônimo 401, operador 403, admin 200; URL pública validada (scheme, userinfo, query/fragment, link-local/metadata); teste de conexão real com servidor HTTP local (sucesso e contrato inválido); reprocessamento idempotente; nenhum segredo/token no payload.
+- Frontend: `SiteSalesPage` (`/app/site`, menu “Site e Vendas”), `SiteIntegrationPage` (`/app/settings/integrations/site`, link em Integrações), rotas guardadas por `settings.write` (backend exige admin). Testes `SiteSalesPage.test.tsx`, `SiteIntegrationPage.test.tsx`, `IntegrationsPage.test.tsx`, `nav.test.tsx`: 13 pass / 0 fail; `tsc` OK.
+- Dados: nenhum produto, preço, estoque ou pedido fictício criado; catálogo vazio exibido como vazio; P45 permanece bloqueado pela regra existente; nenhuma migração de banco necessária.
+- Produção: não alterada (sem deploy/restart); bloqueio `[!]` dados comerciais reais para publicar catálogo.
