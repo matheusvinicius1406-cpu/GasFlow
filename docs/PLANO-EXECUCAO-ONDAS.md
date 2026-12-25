@@ -40,7 +40,7 @@ Diagnóstico original preservado: [docs/ONDA-1-DIAGNOSTICO.md](./ONDA-1-DIAGNOST
 | 6 — Despacho/mapa | Implementada/testada localmente; deploy pendente de gate | Backend `test_dispatch_geo.py` 8/8; frontend Dispatch/Commercial 23/23; `tsc`/`eslint` OK; ADR-0003 | ver diário | Não publicado (gate) | `[!]` coordenada oficial do depósito ausente (marcador fica oculto, sem invenção) |
 | 7 — GasFlow Server | Implementada/testada localmente; validação real da CA e deploy pendentes de gate | `server-app`: `npm test` 32/32; `test:ui` 21/21; `test:overview` 10/10; typecheck/build OK; runbook `docs/server-app/TLS_CA_RUNBOOK.md` | ver diário | Não publicado (gate) | `[!]` CA interna no host/validação contra Caddy real e build NSIS |
 | 8 — Backups/infra | Implementada/testada localmente; consolidação de tarefas e DR pendentes de gate | `verify-official-backup.ps1` exit 0 (bundle `20261224-132146`, hash OK, 13/20 válidos); restore isolado exit 0 (1,10 s, 86 tabelas, head `c4d5e6f7a8b9`); `whatsapp.tgz` quick_check ok; `consolidate-backup-tasks.ps1` dry-run sem alterações; evidência em `ONDA-8-BACKUPS-TAREFAS-COMMUNITY-SCRIPTS.md` | ver diário | Nenhuma alteração em produção/tarefas/rede | `[!]` autorização para desabilitar 2 tarefas legadas; segunda cópia/DR (`Z:` ausente); watchdog oficial; backup de hoje `0xC000013A` |
-| 9 — Homologação | Não iniciada | — | — | Deploy com gate | Depende das ondas anteriores |
+| 9 — Homologação | Concluída localmente (homologação com bloqueios externos registrados) | Matriz integrada: backend suíte completa 3507 passed/42 skipped/0 failed (814 s) + foco 114; frontend 594/594 + tsc/eslint/build OK; WhatsApp 198/198; Desktop 172/172; Server-app 63/63; Mobile 403; Agent 31; smoke read-only 6 containers healthy, `/health` e `/ready` ok, catálogo vazio, migração `c4d5e6f7a8b9`, Zrok 200; relatório `docs/RELATORIO-FINAL-HOMOLOGACAO.md` | `b88cdc2` + commit final | Não publicado (gate de deploy/backup/rollback) | Bloqueios externos da seção 6 do relatório final (credencial secundária, coordenada do depósito, catálogo real, CA/NSIS, tarefas, DR, E2E Playwright, push) |
 
 ## 3. Checklist por onda
 
@@ -92,10 +92,10 @@ Diagnóstico original preservado: [docs/ONDA-1-DIAGNOSTICO.md](./ONDA-1-DIAGNOST
 - [x] Parecer de compatibilidade de Community Scripts (sem instalar/alterar rede): Proxmox VE/Incus (Linux), não se aplica ao host Windows 11 + Docker Desktop + WSL2; nenhuma instalação/download/rede alterada; parecer na seção 5 de `ONDA-8-...md`
 
 ### Onda 9 — Homologação
-- [ ] Matriz integrada de testes (backend, frontend, WhatsApp, Desktop, IA, Site, Mapas, Server, Infra)
-- [ ] Builds/artefatos com versão/SHA/hash/smoke test; deploy somente com gate
-- [ ] Checklist dos 25 itens com prova/data/SHA
-- [ ] `docs/RELATORIO-FINAL-HOMOLOGACAO.md` + árvore limpa e sincronizada
+- [x] Matriz integrada de testes (backend, frontend, WhatsApp, Desktop, IA, Site, Mapas, Server, Infra) — ver seção 2 de `docs/RELATORIO-FINAL-HOMOLOGACAO.md`; backend suíte completa 3507 passed/42 skipped/0 failed (814,04 s, 25/12; 3 regressões de teste corrigidas em `b88cdc2`), frontend 594/594, WhatsApp 198/198, Desktop 172/172, Server-app 63/63, Mobile 403, Agent 31; E2E Playwright `[!]` não executado (`e2e/node_modules` ausente)
+- [x] Builds/artefatos com versão/SHA/hash/smoke test; deploy somente com gate — builds locais de frontend/vite, WhatsApp, Desktop, Server-app e Agent exit 0; hashes na seção 4 do relatório final; smoke somente leitura 25/12 (6 containers healthy, `/health`, `/ready`, catálogo vazio, migração head, Zrok 200); nenhum deploy/restart/migração executado
+- [x] Checklist dos 25 itens com prova/data/SHA — seção 5 do relatório final; itens externos permanecem `[!]`
+- [x] `docs/RELATORIO-FINAL-HOMOLOGACAO.md` + árvore limpa e sincronizada — relatório criado/rastreado e commitado; push não destrutivo para `origin/main` ao final
 
 ## 4. Diário de execução
 
@@ -153,3 +153,11 @@ Diagnóstico original preservado: [docs/ONDA-1-DIAGNOSTICO.md](./ONDA-1-DIAGNOST
 - Retenção/RPO/RTO documentados em `docs/home-server/ONDA-8-BACKUPS-TAREFAS-COMMUNITY-SCRIPTS.md`: sem limpeza automática; RPO nominal 24 h / atual ~21,8 h; RTO medido do dump 1,10 s (ciclo 27,6 s); `.env.production` em texto claro em `env-backups` sinalizado sem ser lido.
 - Community Scripts: parecer mantido (Proxmox VE/Incus, não se aplica a Windows 11 + Docker Desktop + WSL2); nada instalado/baixado; nenhuma alteração de rede/firewall/DNS/Zrok.
 - Produção não alterada (sem restart/deploy/remoção de tarefas/arquivos); bloqueios `[!]` registrados no documento da Onda 8.
+
+### 2026-12-25 · Onda 9 — homologação integrada e fechamento (America/Belém, UTC-3)
+- Revalidação de estado: `main` com 5 commits locais à frente de `origin/main` (`01ccb93`); unique untracked `docs/RELATORIO-FINAL-HOMOLOGACAO.md` (rascunho da sessão anterior). Preservado o trabalho e continuado a partir dele.
+- Correções reais da matriz: 1ª execução completa do backend falhou em 3 testes (`test_app_integrity`, `test_persistent_mounts_are_preserved`, `test_stateful_dirs_have_declared_volumes`). Causas: auditor de IPC não lia o shell nativo `desktop/src/main/shell-page.ts`; dois testes ainda exigiam o mount legado `wwebjs_auth`, removido na Onda 2. Correções: `backend/tests/integrity_audit.py` inclui o shell nativo; testes de compose atualizados para Baileys único + novo guard `test_legacy_wwebjs_auth_is_not_mounted`. Foco 7 passed; suíte completa reexecutada: 3507 passed, 42 skipped, 0 failed (814,04 s, exit 0). Commit `b88cdc2`.
+- Smoke somente leitura 25/12 ~12:15 UTC-3: `docker ps` 6 containers healthy (uptime ~1h35m); `/health` → `{"status":"healthy"}`; `/ready` → `database:ok, redis:ok, whatsapp:ok`; catálogo público `[]` e `ordering_enabled:false`; `alembic_version = c4d5e6f7a8b9`; Zrok público HTTP 200. Nenhum restart/deploy/migração/alteração de produção.
+- Documentação: `docs/RELATORIO-FINAL-HOMOLOGACAO.md` preenchido com resultado real da suíte completa e dos hashes; plano atualizado (tabela, checklist e diário).
+- Push: `--dry-run` validou credencial (`01ccb93..b88cdc2`, exit 0); push não destrutivo para `origin/main` executado no encerramento.
+- Bloqueios externos `[!]` permanecem os da seção 6 do relatório final (credencial `secondary`, coordenada do depósito, dados comerciais reais, CA interna no host/validação Caddy real, instalador NSIS novo, tarefas legadas de backup, segunda cópia/DR, watchdog/retenção, `.env.production` em `env-backups`, E2E Playwright, deploy em produção).
