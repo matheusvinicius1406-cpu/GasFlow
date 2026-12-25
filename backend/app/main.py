@@ -53,6 +53,7 @@ from app.presentation.api.coupons import router as coupons_router
 from app.presentation.api.public_signup import router as public_signup_router
 from app.presentation.api.public_tracking import router as public_tracking_router
 from app.presentation.api.public_catalog import router as public_catalog_router
+from app.presentation.api.site_operations import router as site_operations_router
 from app.presentation.api.public_orders import router as public_orders_router
 from app.presentation.api.public_contact import router as public_contact_router
 from app.presentation.api.leads import router as leads_router
@@ -408,6 +409,7 @@ _root_api_routers = [
     guardian_router,
     server_overview_router,
     backup_ops_router,
+    site_operations_router,
     whatsapp_retention_router,
     coupons_router,
     public_signup_router,

@@ -112,6 +112,8 @@ BASE = "/api/v1/site/operations"
 class TestSiteOperationsAuthorization:
     def test_anonimo_recebe_401(self, client):
         assert client.get(f"{BASE}/overview").status_code == 401
+        # Mesmo contrato na superfície /api (modo embutido/proxy Vite).
+        assert client.get("/site/operations/overview").status_code == 401
 
     def test_operador_recebe_403_em_todas_rotas(self, client, operator_headers):
         assert client.get(f"{BASE}/overview", headers=operator_headers).status_code == 403

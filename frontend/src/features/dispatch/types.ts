@@ -152,6 +152,38 @@ export interface DispatchSummary {
   }
 }
 
+export interface DispatchDepot {
+  latitude: number
+  longitude: number
+  source: string
+  label: string | null
+  address: string | null
+  precision_m: number | null
+  responsible: string | null
+  verified_at: string | null
+}
+
+export interface DispatchGeoStatus {
+  routing: {
+    provider: string
+    real_routing: boolean
+    osrm_configured: boolean
+    estimated_only: boolean
+    label: string
+    reason: string | null
+  }
+  map: {
+    tiles: string
+    attribution: string
+    viewport: { latitude: number; longitude: number; zoom: number }
+    tile_policy: string
+  }
+  depot: DispatchDepot | null
+  depot_configured: boolean
+  generated_at: string
+  tenant_id: string
+}
+
 export interface DispatchBoard {
   generated_at: string
   timezone: string

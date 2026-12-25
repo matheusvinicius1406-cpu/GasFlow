@@ -654,6 +654,17 @@ export function useDispatchCenter() {
   })
 }
 
+export function useDispatchRoutingStatus() {
+  return useQuery({
+    queryKey: ['dispatch-routing-status'],
+    queryFn: async () => {
+      const { data } = await api.deliveryOps.dispatchRoutingStatus()
+      return data as import('@/features/dispatch/types').DispatchGeoStatus
+    },
+    refetchInterval: 60_000,
+  })
+}
+
 export function useDispatchTrips() {
   return useQuery({
     queryKey: ['dispatch-trips'],

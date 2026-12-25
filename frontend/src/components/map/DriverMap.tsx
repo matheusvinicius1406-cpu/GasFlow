@@ -61,6 +61,21 @@ export interface MapStopMarker {
   status?: string
 }
 
+/** Coordenada oficial do depósito (só existe quando configurada pelo proprietário). */
+export interface MapDepotMarker {
+  latitude: number
+  longitude: number
+  label?: string | null
+  address?: string | null
+  source?: string | null
+}
+
+export interface MapViewport {
+  latitude: number
+  longitude: number
+  zoom?: number
+}
+
 interface DriverMapProps {
   points: DriverMapPoint[]
   /** Altura do mapa (classe Tailwind no container). Default: h-72. */
@@ -85,6 +100,10 @@ interface DriverMapProps {
    * Desenha marcadores numerados na ordem da viagem.
    */
   stopMarkers?: MapStopMarker[]
+  /** Central de Despacho: coordenada oficial do depósito, quando configurada. */
+  depot?: MapDepotMarker | null
+  /** Enquadramento inicial (região operacional), não é marcador. */
+  viewport?: MapViewport | null
   /** Central de Despacho: centraliza/seguir o entregador selecionado. */
   focus?: { latitude: number; longitude: number; zoom?: number } | null
 }
@@ -109,7 +128,7 @@ function ageLabel(ageSeconds?: number): string {
   return `${Math.floor(minutes / 60)}h atrás`
 }
 
-export function DriverMap({ points, className = 'h-72', trails, destination, optimizedRoute, stopMarkers, focus }: DriverMapProps) {
+export function DriverMap({ points, className = 'h-72', trails, destination, optimizedRoute, stopMarkers, depot, viewport, focus }: DriverMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<L.Map | null>(null)
   const layerRef = useRef<L.LayerGroup | null>(null)
@@ -118,15 +137,19 @@ export function DriverMap({ points, className = 'h-72', trails, destination, opt
   const validStopMarkers = (stopMarkers ?? []).filter(
     (s) => Number.isFinite(s.latitude) && Number.isFinite(s.longitude)
   )
-  const showMap = points.length > 0 || validStopMarkers.length > 0
+  const validDepot =
+    depot && Number.isFinite(depot.latitude) && Number.isFinite(depot.longitude) ? depot : null
+  const showMap = points.length > 0 || validStopMarkers.length > 0 || validDepot !== null
 
   // Cria o mapa uma única vez (e quando o container passa a existir depois de
   // um estado vazio — antes o efeito rodava sem ref e nunca reinicializava).
   useEffect(() => {
     if (!showMap || !containerRef.current || mapRef.current) return
     const map = L.map(containerRef.current, {
-      center: [-30.0346, -51.2177], // Porto Alegre — região de operação
-      zoom: 12,
+      // Enquadramento da região operacional (Belém/Icoaraci). Não é marcador:
+      // o marcador de depósito só existe quando há coordenada oficial.
+      center: [viewport?.latitude ?? -1.299, viewport?.longitude ?? -48.48],
+      zoom: viewport?.zoom ?? 13,
       zoomControl: true,
       attributionControl: true,
     })
@@ -237,24 +260,49 @@ export function DriverMap({ points, className = 'h-72', trails, destination, opt
       }
     }
 
-    // Enquadramento: só refaz o fitBounds quando o conjunto de pontos/paradas
+    // Central de Despacho: depósito só quando há coordenada oficial configurada.
+    if (validDepot) {
+      const depotIcon = L.divIcon({
+        className: 'gasflow-dispatch-depot',
+        html: '<span style="display:flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:6px;background:#101114;color:#f4f4f4;font-size:11px;font-weight:700;border:2px solid #f5b52e;box-shadow:0 1px 3px rgba(0,0,0,.45);">DEP</span>',
+        iconSize: [24, 24],
+        iconAnchor: [12, 12],
+        popupAnchor: [0, -14],
+      })
+      const depotLabel = validDepot.label || 'Depósito'
+      const depotLines = [
+        `<strong>${escapeHtml(depotLabel)}</strong>`,
+        validDepot.address ? escapeHtml(validDepot.address) : '',
+        validDepot.source === 'env' ? 'Origem: variável de ambiente' : 'Origem: configurações comerciais',
+      ].filter(Boolean)
+      L.marker([validDepot.latitude, validDepot.longitude], { icon: depotIcon })
+        .bindPopup(depotLines.join('<br/>'))
+        .addTo(layer)
+    }
+
+    // Enquadramento: só refaz o fitBounds quando o conjunto de marcadores
     // muda (ex.: filtro de entregador ou novas paradas) — atualizações de GPS
     // do mesmo entregador não podem resetar o pan/zoom manual do operador.
-    const boundsKey =
-      valid.length > 0
-        ? `p:${valid.map((p) => p.driver_id).sort().join(',')}`
-        : `s:${validStopMarkers.map((s) => `${s.delivery_id}:${s.sequence}`).sort().join(',')}`
-    if (boundsKey && boundsKey !== lastBoundsKeyRef.current) {
+    const fitCoords: Array<[number, number]> = [
+      ...valid.map((p) => [p.latitude, p.longitude] as [number, number]),
+      ...validStopMarkers.map((s) => [s.latitude, s.longitude] as [number, number]),
+      ...(validDepot ? ([[validDepot.latitude, validDepot.longitude]] as Array<[number, number]>) : []),
+    ]
+    const boundsKey = [
+      valid.length > 0 ? `p:${valid.map((p) => p.driver_id).sort().join(',')}` : '',
+      validStopMarkers.length > 0
+        ? `s:${validStopMarkers.map((s) => `${s.delivery_id}:${s.sequence}`).sort().join(',')}`
+        : '',
+      validDepot ? `d:${validDepot.latitude},${validDepot.longitude}` : '',
+    ]
+      .filter(Boolean)
+      .join('|')
+    if (boundsKey && boundsKey !== lastBoundsKeyRef.current && fitCoords.length > 0) {
       lastBoundsKeyRef.current = boundsKey
-      if (valid.length > 0) {
-        const bounds = L.latLngBounds(valid.map((p) => [p.latitude, p.longitude] as [number, number]))
-        map.fitBounds(bounds.pad(0.25), { maxZoom: 15 })
-      } else {
-        const bounds = L.latLngBounds(validStopMarkers.map((s) => [s.latitude, s.longitude] as [number, number]))
-        map.fitBounds(bounds.pad(0.25), { maxZoom: 15 })
-      }
+      const bounds = L.latLngBounds(fitCoords)
+      map.fitBounds(bounds.pad(0.25), { maxZoom: 15 })
     }
-  }, [points, trails, destination, optimizedRoute, stopMarkers])
+  }, [points, trails, destination, optimizedRoute, stopMarkers, depot])
 
   // Foco/seguir entregador: centraliza apenas quando o alvo muda, para não
   // sobrescrever o pan/zoom manual a cada atualização de posição.

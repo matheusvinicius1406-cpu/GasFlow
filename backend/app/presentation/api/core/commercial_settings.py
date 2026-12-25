@@ -119,6 +119,13 @@ class CommercialSettingsUpdate(BaseModel):
     depot_latitude: Optional[float] = None
     depot_longitude: Optional[float] = None
     clear_depot: bool = False
+    # Metadados da coordenada oficial (não são inferidos; preenchidos pelo responsável).
+    depot_label: Optional[str] = None
+    depot_address: Optional[str] = None
+    depot_precision_m: Optional[float] = None
+    depot_source: Optional[str] = None
+    depot_responsible: Optional[str] = None
+    depot_verified_at: Optional[str] = None
 
 
 class ProductPriceUpdate(BaseModel):
@@ -232,11 +239,19 @@ def get_commercial_settings(
     settings_service = SettingsService(db, ctx.tenant_id)
     lat = settings_service.get_value("commerce.depot_latitude")
     lng = settings_service.get_value("commerce.depot_longitude")
+    depot_meta = {
+        "label": settings_service.get_value("commerce.depot_label"),
+        "address": settings_service.get_value("commerce.depot_address"),
+        "precision_m": settings_service.get_value("commerce.depot_precision_m"),
+        "declared_source": settings_service.get_value("commerce.depot_source"),
+        "responsible": settings_service.get_value("commerce.depot_responsible"),
+        "verified_at": settings_service.get_value("commerce.depot_verified_at"),
+    }
     depot = (
-        {"latitude": env_depot[0], "longitude": env_depot[1], "source": "env"}
+        {"latitude": env_depot[0], "longitude": env_depot[1], "source": "env", **{k: None for k in depot_meta}}
         if env_depot is not None
         else (
-            {"latitude": float(lat), "longitude": float(lng), "source": "settings"}
+            {"latitude": float(lat), "longitude": float(lng), "source": "settings", **depot_meta}
             if lat is not None and lng is not None
             else None
         )
@@ -351,7 +366,16 @@ def update_commercial_settings(  # noqa: C901
     if data.clear_depot:
         updates["commerce.depot_latitude"] = None
         updates["commerce.depot_longitude"] = None
-    elif "depot_latitude" in payload or "depot_longitude" in payload:
+        for meta_key in (
+            "commerce.depot_label",
+            "commerce.depot_address",
+            "commerce.depot_precision_m",
+            "commerce.depot_source",
+            "commerce.depot_responsible",
+            "commerce.depot_verified_at",
+        ):
+            updates[meta_key] = None
+    else:
         lat_value = data.depot_latitude if "depot_latitude" in payload else None
         lng_value = data.depot_longitude if "depot_longitude" in payload else None
         current_lat = SettingsService(db, ctx.tenant_id).get_value("commerce.depot_latitude")
@@ -375,6 +399,48 @@ def update_commercial_settings(  # noqa: C901
         else:
             updates["commerce.depot_latitude"] = None
             updates["commerce.depot_longitude"] = None
+
+    # Metadados opcionais da coordenada oficial: só são gravados quando
+    # enviados explicitamente; nunca são inferidos.
+    _meta_limits = {
+        "depot_label": ("commerce.depot_label", 120),
+        "depot_address": ("commerce.depot_address", 300),
+        "depot_source": ("commerce.depot_source", 160),
+        "depot_responsible": ("commerce.depot_responsible", 120),
+        "depot_verified_at": ("commerce.depot_verified_at", 40),
+    }
+    for field_name, (setting_key, max_len) in _meta_limits.items():
+        if field_name in payload:
+            raw = payload[field_name]
+            if raw is None:
+                updates[setting_key] = None
+            else:
+                text = str(raw).strip()
+                if len(text) > max_len:
+                    raise HTTPException(status_code=422, detail=f"Campo {field_name} muito longo")
+                if field_name == "depot_verified_at" and text:
+                    from datetime import datetime as _dt
+
+                    try:
+                        _dt.fromisoformat(text.replace("Z", "+00:00"))
+                    except ValueError as exc:
+                        raise HTTPException(
+                            status_code=422,
+                            detail="depot_verified_at deve estar em ISO 8601",
+                        ) from exc
+                updates[setting_key] = text or None
+    if "depot_precision_m" in payload:
+        raw_precision = payload["depot_precision_m"]
+        if raw_precision is None:
+            updates["commerce.depot_precision_m"] = None
+        else:
+            try:
+                precision = float(raw_precision)
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=422, detail="Precisão inválida") from exc
+            if precision < 0 or precision > 100000:
+                raise HTTPException(status_code=422, detail="Precisão fora do intervalo (0–100000 m)")
+            updates["commerce.depot_precision_m"] = precision
 
     if not updates:
         raise HTTPException(status_code=422, detail="Nenhuma alteração informada")

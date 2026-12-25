@@ -7,15 +7,17 @@ import {
   MapPin,
   Navigation,
   RefreshCw,
+  Route,
   UserPlus,
 } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Select } from '@/components/ui/Select'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { DriverMap, type DriverMapPoint, type MapStopMarker } from '@/components/map/DriverMap'
-import { useAssignDelivery } from '@/lib/api/hooks'
+import { useAssignDelivery, useDispatchRoutingStatus } from '@/lib/api/hooks'
 import { useToast } from '@/components/ui/Toast'
 import { cn } from '@/lib/utils'
 import {
@@ -305,6 +307,10 @@ export function DispatchBoardTab({
   const [listFilter, setListFilter] = useState<'ALL' | 'UNASSIGNED' | 'ACTIVE'>('ALL')
   const [followDriver, setFollowDriver] = useState(false)
   const [centerTarget, setCenterTarget] = useState<{ latitude: number; longitude: number; zoom?: number } | null>(null)
+  const [showDrivers, setShowDrivers] = useState(true)
+  const [showStops, setShowStops] = useState(true)
+  const [showDepot, setShowDepot] = useState(true)
+  const { data: geo } = useDispatchRoutingStatus()
 
   const { summary } = board
   const drivers = board.drivers
@@ -330,20 +336,23 @@ export function DispatchBoardTab({
 
   const mapStops: MapStopMarker[] = useMemo(
     () =>
-      filteredActive
-        .filter((item) => item.has_coordinates && item.latitude !== null && item.longitude !== null)
-        .map((item, idx) => ({
-          delivery_id: item.id,
-          latitude: item.latitude as number,
-          longitude: item.longitude as number,
-          sequence: item.sequence ?? idx + 1,
-          label: `${item.customer_name || item.order_id} · ${item.driver_name || item.driver_id || ''}`,
-          status: item.status,
-        })),
-    [filteredActive]
+      showStops
+        ? filteredActive
+            .filter((item) => item.has_coordinates && item.latitude !== null && item.longitude !== null)
+            .map((item, idx) => ({
+              delivery_id: item.id,
+              latitude: item.latitude as number,
+              longitude: item.longitude as number,
+              sequence: item.sequence ?? idx + 1,
+              label: `${item.customer_name || item.order_id} · ${item.driver_name || item.driver_id || ''}`,
+              status: item.status,
+            }))
+        : [],
+    [filteredActive, showStops]
   )
 
   const mapPoints: DriverMapPoint[] = useMemo(() => {
+    if (!showDrivers) return []
     const points: DriverMapPoint[] = []
     for (const driver of drivers) {
       if (selectedDriverId && driver.driver_id !== selectedDriverId) continue
@@ -376,7 +385,7 @@ export function DispatchBoardTab({
       }
     }
     return points
-  }, [drivers, liveByDriver, selectedDriverId])
+  }, [drivers, liveByDriver, selectedDriverId, showDrivers])
 
   const selectedDriver = selectedDriverId ? drivers.find((d) => d.driver_id === selectedDriverId) ?? null : null
 
@@ -545,19 +554,97 @@ export function DispatchBoardTab({
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
+          <div className="rounded-lg border border-border bg-background p-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                <Route className="h-4 w-4 text-primary" aria-hidden="true" />
+                {geo
+                  ? geo.routing.label
+                  : 'Carregando estado do roteamento…'}
+              </span>
+              {geo ? (
+                <Badge variant={geo.routing.real_routing ? 'success' : 'warning'}>
+                  {geo.routing.real_routing ? 'Rota viária real' : 'Sem rota viária real'}
+                </Badge>
+              ) : null}
+            </div>
+            {geo && !geo.routing.real_routing ? (
+              <p className="mt-1 text-muted-foreground">
+                {geo.routing.reason || 'Roteamento viário real não está configurado.'} As distâncias
+                exibidas são estimativas em linha reta, não rotas de rua.
+              </p>
+            ) : null}
+            {geo?.depot_configured && geo.depot ? (
+              <p className="mt-1 text-muted-foreground">
+                Depósito oficial:{' '}
+                <span className="text-foreground">
+                  {geo.depot.label || 'coordenada configurada'}
+                </span>
+                {geo.depot.address ? ` · ${geo.depot.address}` : ''} · origem{' '}
+                {geo.depot.source === 'env' ? 'variável de ambiente' : 'configurações comerciais'}
+              </p>
+            ) : geo && !geo.depot_configured ? (
+              <p className="mt-1 text-muted-foreground">
+                Coordenada oficial do depósito não configurada — o mapa não exibe marcador de
+                depósito.{' '}
+                <Link
+                  className="text-primary underline-offset-4 hover:underline"
+                  to="/app/settings/commercial"
+                >
+                  Configurar nas configurações comerciais
+                </Link>
+              </p>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Camadas do mapa">
+            <Button
+              type="button"
+              size="sm"
+              variant={showDrivers ? 'default' : 'outline'}
+              aria-pressed={showDrivers}
+              onClick={() => setShowDrivers((prev) => !prev)}
+            >
+              Entregadores
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={showStops ? 'default' : 'outline'}
+              aria-pressed={showStops}
+              onClick={() => setShowStops((prev) => !prev)}
+            >
+              Paradas
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={showDepot ? 'default' : 'outline'}
+              aria-pressed={showDepot}
+              disabled={!geo?.depot_configured}
+              onClick={() => setShowDepot((prev) => !prev)}
+            >
+              Depósito
+            </Button>
+          </div>
+
           <DriverMap
             points={mapPoints}
             stopMarkers={mapStops}
+            depot={showDepot && geo?.depot ? geo.depot : null}
+            viewport={geo?.map.viewport ?? null}
             focus={focus}
             className="h-[320px] sm:h-[420px]"
           />
-          {mapPoints.length === 0 && mapStops.length === 0 ? (
+          {mapPoints.length === 0 && mapStops.length === 0 && !(showDepot && geo?.depot) ? (
             <p className="text-xs text-muted-foreground">
-              O mapa aparece quando houver posição de entregador ou parada com coordenadas reais. Coordenadas nunca são inventadas.
+              O mapa aparece quando houver posição de entregador, parada com coordenadas reais ou
+              coordenada oficial do depósito configurada. Coordenadas nunca são inventadas.
             </p>
           ) : null}
           <p className="text-[11px] text-muted-foreground">
-            Mapa © OpenStreetMap contributors. Coordenadas das paradas são as mesmas exibidas na lista.
+            Mapa © OpenStreetMap contributors. Coordenadas das paradas são as mesmas exibidas na
+            lista.
           </p>
 
           {board.alerts.length > 0 ? (

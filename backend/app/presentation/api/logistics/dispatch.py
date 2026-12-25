@@ -8,7 +8,7 @@ GET  /api/v1/dispatch/status     → Dispatch dashboard summary
 
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel, Field
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from app.domain.delivery.dispatch_engine import (
     DispatchEngine,
@@ -17,6 +17,7 @@ from app.domain.delivery.dispatch_engine import (
     DriverCandidate,
     OrderItem,
 )
+from app.core.config import settings
 from app.presentation.dependencies import get_tenant_context, require_admin
 from app.domain.security.models import TenantContext
 
@@ -161,6 +162,28 @@ async def assign_driver_to_delivery(
         raise HTTPException(400, detail=str(e)) from e
     except Exception as e:
         raise HTTPException(500, detail=f"Assignment failed: {e}") from e
+    finally:
+        db.close()
+
+
+@router.get("/routing-status")
+async def dispatch_routing_status(
+    ctx: TenantContext = Depends(get_tenant_context),
+) -> Dict[str, Any]:
+    """Estado real do roteamento e do depósito para a Central de Despacho.
+
+    Nunca inventa rota, coordenada ou ETA: informa explicitamente se o
+    roteamento viário real (OSRM) está ativo ou se apenas há estimativa em
+    linha reta (Haversine). O depósito só aparece quando configurado de forma
+    explícita (env ou configurações comerciais), com a origem do dado.
+    """
+    from sqlalchemy.orm import Session as DBSession
+    from app.application.dispatch.geo import build_geo_status
+    from app.infrastructure.database.init_db import engine
+
+    db = DBSession(bind=engine)
+    try:
+        return build_geo_status(db, ctx.tenant_id)
     finally:
         db.close()
 

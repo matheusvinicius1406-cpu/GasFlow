@@ -37,7 +37,7 @@ Diagnóstico original preservado: [docs/ONDA-1-DIAGNOSTICO.md](./ONDA-1-DIAGNOST
 | 3 — Desktop login | Implementada/testada localmente; build Windows pendente de validação | `desktop` typecheck + 172/172 testes; frontend `tsc` OK e testes Desktop 32/32; artefato anterior validado, rebuild em execução | ver diário | Não publicado (gate) | Smart App Control/NSIS `spawn UNKNOWN` no build novo (contornado com script NSIS explícito em validação) |
 | 4 — IA zero custo | Implementada/testada localmente; geração gratuita real validada | Backend 260 testes IA/260 passando + `test_ai_diagnostics.py` 25/25; geração real `openrouter`/`nvidia/nemotron-3.5-lightning:free` resposta `OK`; frontend `tsc` OK, testes AISettings pendentes de reexecução | ver diário | Não alterar sem gate (produção já verificada sem alteração) | Nenhum bloqueio de elegibilidade; provedores extras desabilitados sem chave |
 | 5 — Site e Vendas | Implementada/testada localmente; deploy pendente de gate | Backend `test_site_operations.py` 16/16; frontend Site/Integrações/nav 13/13; `tsc` OK; ADR em `docs/architecture/adr/ADR-0002-site-e-vendas-online.md` | ver diário | Não publicado (gate) | Catálogo de produção vazio; dados comerciais reais pendentes |
-| 6 — Despacho/mapa | Não iniciada | — | — | Não inventar coordenada/rota | Coordenada oficial do depósito |
+| 6 — Despacho/mapa | Implementada/testada localmente; deploy pendente de gate | Backend `test_dispatch_geo.py` 8/8; frontend Dispatch/Commercial 23/23; `tsc`/`eslint` OK; ADR-0003 | ver diário | Não publicado (gate) | `[!]` coordenada oficial do depósito ausente (marcador fica oculto, sem invenção) |
 | 7 — GasFlow Server | Não iniciada | — | — | Operações restritas | Confiança CA/hostname |
 | 8 — Backups/infra | Não iniciada | — | — | Restore exige gate | Destino de cópia/autorizações |
 | 9 — Homologação | Não iniciada | — | — | Deploy com gate | Depende das ondas anteriores |
@@ -74,11 +74,11 @@ Diagnóstico original preservado: [docs/ONDA-1-DIAGNOSTICO.md](./ONDA-1-DIAGNOST
 - [x] Testes de contrato, autorização, CSRF/rate-limit, separação público/admin, E2E — backend 16/16 (`test_site_operations.py`) e frontend 13/13 (páginas Site/Integrações/nav); cobertura de CSRF/rate-limit e E2E permanece com a suíte existente do portal público (não ampliada nesta onda); `[!]` dados comerciais reais ausentes (catálogo vazio)
 
 ### Onda 6 — Despacho unificado e mapa real
-- [ ] Consolidar mapas na Central de Despacho (sem perder recursos)
-- [ ] Camadas/filtros/estados reais; privacidade de localização
-- [ ] Geometria OSM real + atribuição + roteamento real ou limitação explícita
-- [ ] Depósito: estrutura de coordenada validada; [!] aguardando coordenada oficial do proprietário
-- [ ] Testes de autorização, GPS ausente, OSRM, Icoaraci, E2E
+- [x] Consolidar mapas na Central de Despacho (sem perder recursos): `DriverMap` agora aceita viewport, camadas e marcador oficial de depósito; filtros de entregador/prioridade/lista preservados
+- [x] Camadas/filtros/estados reais; privacidade de localização: toggles Entregadores/Paradas/Depósito; posição só aparece com GPS real (ao vivo ou backend), stale sinalizado; nenhuma coordenada em logs/telemetria; minutos/dados sem fabricação
+- [x] Geometria OSM real + atribuição + roteamento real ou limitação explícita: `GET /api/v1/dispatch/routing-status` (e `/api`) expõe `real_routing` somente com `ROUTING_PROVIDER=osrm` + `OSRM_BASE_URL`; caso contrário declara Haversine/estimativa em linha reta; mapa OSM com atribuição visível
+- [x] Depósito: estrutura de coordenada validada com metadados de origem/verificação (`commerce.depot_*`) e marcador só quando configurado; `[!]` aguardando coordenada oficial do proprietário
+- [x] Testes de autorização, GPS ausente, OSRM, Icoaraci, E2E: backend `test_dispatch_geo.py` 8/8 (401, Haversine sem rota real, OSRM sem/com URL, depósito ausente/configurado/metadados inválidos); frontend `DispatchPage.test.tsx` + `CommercialSettingsPage.test.tsx` 23/23; viewport padrão Belém/Icoaraci (não é marcador); E2E visual em navegador não executado nesta sessão
 
 ### Onda 7 — GasFlow Server
 - [ ] TLS confiável via CA interna/hostname correto; sem bypass; Zrok preservado
@@ -131,3 +131,9 @@ Diagnóstico original preservado: [docs/ONDA-1-DIAGNOSTICO.md](./ONDA-1-DIAGNOST
 - Frontend: `SiteSalesPage` (`/app/site`, menu “Site e Vendas”), `SiteIntegrationPage` (`/app/settings/integrations/site`, link em Integrações), rotas guardadas por `settings.write` (backend exige admin). Testes `SiteSalesPage.test.tsx`, `SiteIntegrationPage.test.tsx`, `IntegrationsPage.test.tsx`, `nav.test.tsx`: 13 pass / 0 fail; `tsc` OK.
 - Dados: nenhum produto, preço, estoque ou pedido fictício criado; catálogo vazio exibido como vazio; P45 permanece bloqueado pela regra existente; nenhuma migração de banco necessária.
 - Produção: não alterada (sem deploy/restart); bloqueio `[!]` dados comerciais reais para publicar catálogo.
+
+### 2026-12-25 · Onda 6 — mapa canônico, roteamento e depósito (America/Belém, UTC-3)
+- Backend: `GET /api/v1/dispatch/routing-status` (também na raiz/`/api` via `_root_api_routers`), fonte única em `app/application/dispatch/geo.py`; `commercial_settings` aceita metadados opcionais do depósito (`commerce.depot_label/address/source/responsible/verified_at/precision_m`) com validação de tamanho/ISO 8601/precisão; `test_dispatch_geo.py` 8/8 + `test_commercial_settings_api.py` 8/8 + `test_site_operations.py` 17/17 (inclui superfície `/site/operations` na raiz após corrigir registro do router no `main.py`).
+- Frontend: `DriverMap` com viewport inicial Belém/Icoaraci (antes Porto Alegre), camada/marcador de depósito e atribuição OSM; `DispatchBoardTab` com estado real do roteamento (OSRM × Haversine/estimativa) e toggles de camadas; `CommercialSettingsPage` com metadados de confirmação do depósito; `tsc -b --noEmit` e `eslint` OK; Vitest `DispatchPage` + `CommercialSettingsPage` 23/23.
+- Sem dados fictícios: nenhuma coordenada de depósito, rota ou posição inventada; bloqueio `[!]` coordenada oficial do proprietário permanece; E2E visual em navegador não executado nesta sessão.
+- Produção: não alterada (sem deploy/restart).

@@ -62,7 +62,17 @@ interface CommercialSettings {
     minimum_order: number | null
     minimum_order_defined: boolean
     p13_max_distance_defined: boolean
-    depot: { latitude: number; longitude: number; source: string } | null
+    depot: {
+      latitude: number
+      longitude: number
+      source: string
+      label?: string | null
+      address?: string | null
+      precision_m?: number | null
+      declared_source?: string | null
+      responsible?: string | null
+      verified_at?: string | null
+    } | null
     depot_configured: boolean
     route_provider: string
   }
@@ -166,6 +176,14 @@ export function CommercialSettingsPage() {
   const [neighborhoodInput, setNeighborhoodInput] = useState('')
   const [policyDraft, setPolicyDraft] = useState('')
   const [depotDraft, setDepotDraft] = useState({ latitude: '', longitude: '' })
+  const [depotMeta, setDepotMeta] = useState({
+    label: '',
+    address: '',
+    source: '',
+    responsible: '',
+    verified_at: '',
+    precision_m: '',
+  })
 
   const applyData = useCallback((next: CommercialSettings) => {
     setData(next)
@@ -180,6 +198,17 @@ export function CommercialSettingsPage() {
     setDepotDraft({
       latitude: next.delivery.depot ? String(next.delivery.depot.latitude) : '',
       longitude: next.delivery.depot ? String(next.delivery.depot.longitude) : '',
+    })
+    setDepotMeta({
+      label: next.delivery.depot?.label ?? '',
+      address: next.delivery.depot?.address ?? '',
+      source: next.delivery.depot?.declared_source ?? '',
+      responsible: next.delivery.depot?.responsible ?? '',
+      verified_at: next.delivery.depot?.verified_at ?? '',
+      precision_m:
+        next.delivery.depot?.precision_m !== null && next.delivery.depot?.precision_m !== undefined
+          ? String(next.delivery.depot.precision_m)
+          : '',
     })
   }, [])
 
@@ -321,7 +350,29 @@ export function CommercialSettingsPage() {
       setFormError('Coordenadas fora do intervalo válido.')
       return
     }
-    await saveSettings({ depot_latitude: lat, depot_longitude: lng }, 'Origem de roteamento atualizada.')
+    const precisionRaw = depotMeta.precision_m.trim()
+    let precision: number | null = null
+    if (precisionRaw !== '') {
+      precision = Number(precisionRaw)
+      if (!Number.isFinite(precision) || precision < 0 || precision > 100000) {
+        setFormError('Precisão fora do intervalo (0–100000 m).')
+        return
+      }
+    }
+    const text = (value: string) => value.trim() || null
+    await saveSettings(
+      {
+        depot_latitude: lat,
+        depot_longitude: lng,
+        depot_label: text(depotMeta.label),
+        depot_address: text(depotMeta.address),
+        depot_source: text(depotMeta.source),
+        depot_responsible: text(depotMeta.responsible),
+        depot_verified_at: text(depotMeta.verified_at),
+        depot_precision_m: precision,
+      },
+      'Origem de roteamento atualizada. A coordenada só é exibida no mapa quando configurada.',
+    )
   }
 
   const clearDepot = async () => {
@@ -778,6 +829,65 @@ export function CommercialSettingsPage() {
                 />
               </label>
             </div>
+            <div className="grid gap-3 md:grid-cols-2">
+              <label className="text-sm">
+                <span className="text-muted-foreground">Nome do depósito (opcional)</span>
+                <Input
+                  value={depotMeta.label}
+                  placeholder="Ex.: Depósito principal"
+                  onChange={(e) => setDepotMeta({ ...depotMeta, label: e.target.value })}
+                />
+              </label>
+              <label className="text-sm">
+                <span className="text-muted-foreground">Endereço confirmado (opcional)</span>
+                <Input
+                  value={depotMeta.address}
+                  placeholder="Endereço validado pelo proprietário"
+                  onChange={(e) => setDepotMeta({ ...depotMeta, address: e.target.value })}
+                />
+              </label>
+              <label className="text-sm">
+                <span className="text-muted-foreground">Origem da confirmação (opcional)</span>
+                <Input
+                  value={depotMeta.source}
+                  placeholder="Ex.: confirmacao_proprietario"
+                  onChange={(e) => setDepotMeta({ ...depotMeta, source: e.target.value })}
+                />
+              </label>
+              <label className="text-sm">
+                <span className="text-muted-foreground">Responsável pela confirmação (opcional)</span>
+                <Input
+                  value={depotMeta.responsible}
+                  placeholder="Nome ou função de quem confirmou"
+                  onChange={(e) => setDepotMeta({ ...depotMeta, responsible: e.target.value })}
+                />
+              </label>
+              <label className="text-sm">
+                <span className="text-muted-foreground">Confirmado em ISO 8601 (opcional)</span>
+                <Input
+                  value={depotMeta.verified_at}
+                  placeholder="2026-12-25T12:00:00-03:00"
+                  onChange={(e) => setDepotMeta({ ...depotMeta, verified_at: e.target.value })}
+                />
+              </label>
+              <label className="text-sm">
+                <span className="text-muted-foreground">Precisão em metros (opcional)</span>
+                <Input
+                  type="number"
+                  min={0}
+                  max={100000}
+                  step="1"
+                  value={depotMeta.precision_m}
+                  placeholder="Ex.: 15"
+                  onChange={(e) => setDepotMeta({ ...depotMeta, precision_m: e.target.value })}
+                />
+              </label>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Esses metadados registram quem confirmou a coordenada oficial. Eles não são inferidos
+              e não movem o ponto: o marcador do depósito só aparece na Central de Despacho com a
+              coordenada salva acima.
+            </p>
             <div className="flex gap-2">
               <Button disabled={saving} onClick={saveDepot}>
                 <Save className="h-4 w-4 mr-1" /> Salvar origem
@@ -785,12 +895,24 @@ export function CommercialSettingsPage() {
               <Button
                 variant="ghost"
                 disabled={saving}
-                onClick={() =>
+                onClick={() => {
                   setDepotDraft({
                     latitude: data.delivery.depot ? String(data.delivery.depot.latitude) : '',
                     longitude: data.delivery.depot ? String(data.delivery.depot.longitude) : '',
                   })
-                }
+                  setDepotMeta({
+                    label: data.delivery.depot?.label ?? '',
+                    address: data.delivery.depot?.address ?? '',
+                    source: data.delivery.depot?.declared_source ?? '',
+                    responsible: data.delivery.depot?.responsible ?? '',
+                    verified_at: data.delivery.depot?.verified_at ?? '',
+                    precision_m:
+                      data.delivery.depot?.precision_m !== null &&
+                      data.delivery.depot?.precision_m !== undefined
+                        ? String(data.delivery.depot.precision_m)
+                        : '',
+                  })
+                }}
               >
                 <X className="h-4 w-4 mr-1" /> Cancelar
               </Button>

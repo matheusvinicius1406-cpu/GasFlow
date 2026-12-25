@@ -346,6 +346,7 @@ export const api = {
     dispatchSummary: () => apiClient.get('/delivery/dispatch/summary'),
     dispatchCenter: () => apiClient.get('/delivery/dispatch/center'),
     dispatchTrips: () => apiClient.get('/delivery/dispatch/trips'),
+    dispatchRoutingStatus: () => apiClient.get('/dispatch/routing-status'),
     dispatchPerformance: (params?: { days?: number }) =>
       apiClient.get('/delivery/dispatch/performance', { params }),
     listVehicles: () => apiClient.get('/delivery/vehicles'),

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderWithProviders } from '@/test/utils'
 import type {
   DispatchBoard,
+  DispatchGeoStatus,
   DispatchPerformance,
   DispatchTripsResponse,
 } from '../types'
@@ -29,6 +30,7 @@ let trackingState: {
   lastByDriver: Record<string, { driver_id: string; latitude: number; longitude: number; recorded_at: string }>
   isConnected: boolean
 }
+let geoState: { data: DispatchGeoStatus | undefined }
 
 vi.mock('@/lib/api/hooks', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api/hooks')>()
@@ -37,6 +39,7 @@ vi.mock('@/lib/api/hooks', async (importOriginal) => {
     useDispatchCenter: () => centerState,
     useDispatchTrips: () => tripsState,
     useDispatchPerformance: () => perfState,
+    useDispatchRoutingStatus: () => geoState,
     useAssignDelivery: () => ({ mutateAsync: assignMock, isPending: false }),
     useUpdateDeliveryTrip: () => ({ mutateAsync: updateTripMock, isPending: false }),
     useUpdateDeliveryStatus: () => ({ mutateAsync: updateStatusMock, isPending: false }),
@@ -51,6 +54,7 @@ vi.mock('@/components/map/DriverMap', () => ({
   DriverMap: (props: {
     points?: Array<{ driver_id: string }>
     stopMarkers?: Array<{ delivery_id: string; sequence: number }>
+    depot?: { latitude: number; longitude: number; label?: string | null } | null
     focus?: { latitude: number; longitude: number } | null
   }) => (
     <div
@@ -58,6 +62,7 @@ vi.mock('@/components/map/DriverMap', () => ({
       data-points={props.points?.length ?? 0}
       data-stops={props.stopMarkers?.length ?? 0}
       data-stops-seq={(props.stopMarkers ?? []).map((s) => s.sequence).join(',')}
+      data-depot={props.depot ? `${props.depot.latitude},${props.depot.longitude},${props.depot.label ?? ''}` : ''}
       data-focus={props.focus ? `${props.focus.latitude},${props.focus.longitude}` : ''}
     />
   ),
@@ -459,6 +464,28 @@ function resetStates() {
   tripsState = { data: makeTrips(), isLoading: false, error: null, refetch: refetchTripsMock, isFetching: false }
   perfState = { data: makePerformance(), isLoading: false, error: null, refetch: refetchPerfMock, isFetching: false }
   trackingState = { lastByDriver: {}, isConnected: true }
+  geoState = {
+    data: {
+      routing: {
+        provider: 'haversine',
+        real_routing: false,
+        osrm_configured: false,
+        estimated_only: true,
+        label: 'Estimativa em linha reta (Haversine) — sem rota viária real',
+        reason: 'ROUTING_PROVIDER não está definido como osrm.',
+      },
+      map: {
+        tiles: 'OpenStreetMap',
+        attribution: '© OpenStreetMap contributors',
+        viewport: { latitude: -1.299, longitude: -48.48, zoom: 13 },
+        tile_policy: 'Uso sujeito à política do OSM.',
+      },
+      depot: null,
+      depot_configured: false,
+      generated_at: new Date().toISOString(),
+      tenant_id: 'default',
+    },
+  }
 }
 
 describe('DispatchPage (Central de Despacho)', () => {
@@ -559,7 +586,53 @@ describe('DispatchPage (Central de Despacho)', () => {
     expect(screen.getByText('Cliente Pendente')).toBeInTheDocument()
   })
 
-  it('usa posição ao vivo do WebSocket no mapa quando disponível', () => {
+  it('mostra status explícito sem rota real e permite filtrar camadas do mapa', () => {
+    renderWithProviders(<DispatchPage />)
+    expect(screen.getByText(/Estimativa em linha reta \(Haversine\)/)).toBeInTheDocument()
+    expect(screen.getByText('Sem rota viária real')).toBeInTheDocument()
+    expect(
+      screen.getByText(/Coordenada oficial do depósito não configurada/)
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Depósito' })).toBeDisabled()
+
+    const map = screen.getByTestId('driver-map')
+    expect(map).toHaveAttribute('data-stops', '1')
+    expect(map).toHaveAttribute('data-depot', '')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Paradas' }))
+    expect(map).toHaveAttribute('data-stops', '0')
+    fireEvent.click(screen.getByRole('button', { name: 'Entregadores' }))
+    expect(map).toHaveAttribute('data-points', '0')
+  })
+
+  it('exibe marcador de depósito somente quando a coordenada oficial está configurada', () => {
+    geoState = {
+      data: {
+        ...geoState.data!,
+        depot_configured: true,
+        depot: {
+          latitude: -1.31,
+          longitude: -48.49,
+          source: 'settings',
+          label: 'Depósito Icoaraci',
+          address: 'Endereço confirmado pelo proprietário',
+          precision_m: 15,
+          responsible: 'proprietario',
+          verified_at: '2026-12-25T12:00:00-03:00',
+        },
+      },
+    }
+    renderWithProviders(<DispatchPage />)
+    const map = screen.getByTestId('driver-map')
+    expect(map).toHaveAttribute('data-depot', '-1.31,-48.49,Depósito Icoaraci')
+    expect(screen.getByText('Depósito Icoaraci')).toBeInTheDocument()
+    expect(screen.getByText(/Endereço confirmado pelo proprietário/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Depósito' })).not.toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Depósito' }))
+    expect(map).toHaveAttribute('data-depot', '')
+  })
+
+  it('mostra posição ao vivo do WebSocket no mapa quando disponível', () => {
     trackingState = {
       isConnected: true,
       lastByDriver: {
