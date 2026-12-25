@@ -297,8 +297,14 @@ def desktop_emitted() -> set[str]:
 
 
 def renderer_source_text() -> str:
-    """Fontes do renderer vivo (React) — sem testes, que mockam a ponte."""
-    return _source_text(FRONTEND)
+    """Fontes do renderer vivo (React + shell nativo do Desktop) — sem testes.
+
+    O shell nativo (`desktop/src/main/shell-page.ts`) é renderizado no BrowserWindow
+    de splash/login e consome `window.gasflowShell` (onState/quit/getState/...).
+    """
+    shell = DESKTOP / "main" / "shell-page.ts"
+    extra = _read(shell) if shell.is_file() else ""
+    return _source_text(FRONTEND) + "\n" + extra
 
 
 def renderer_uses(method: str, text: str) -> bool:

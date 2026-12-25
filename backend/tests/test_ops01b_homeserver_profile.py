@@ -330,7 +330,6 @@ def test_persistent_mounts_are_preserved() -> None:
         "backend": {"backups_data": "/app/backups"},
         "whatsapp": {
             "whatsapp_data": "/app/data",
-            "whatsapp_auth": "/app/wwebjs_auth",
             "baileys_auth": "/app/baileys_auth",
             "whatsapp_uploads": "/app/uploads",
             "whatsapp_export": "/app/export",

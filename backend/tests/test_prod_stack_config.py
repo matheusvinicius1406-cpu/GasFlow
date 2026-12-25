@@ -501,7 +501,6 @@ STATEFUL_MOUNTS = {
     "backend": {"backups_data": "/app/backups"},
     "whatsapp": {
         "whatsapp_data": "/app/data",
-        "whatsapp_auth": "/app/wwebjs_auth",
         "baileys_auth": "/app/baileys_auth",
         "whatsapp_uploads": "/app/uploads",
         "whatsapp_export": "/app/export",
@@ -517,6 +516,13 @@ def test_stateful_dirs_have_declared_volumes() -> None:
         for volume, container_path in mounts.items():
             assert f"- {volume}:{container_path}" in block, f"{service}: {container_path} sem volume"
             assert volume in declared, f"volume {volume} não declarado no topo do compose"
+
+
+def test_legacy_wwebjs_auth_is_not_mounted() -> None:
+    """Baileys é o único motor: o serviço não pode voltar a montar a sessão WWebJS."""
+    compose = _read(COMPOSE)
+    block = _service_block(compose, "whatsapp")
+    assert "wwebjs_auth:/app" not in block, "mount legado wwebjs_auth reintroduzido no serviço"
 
 
 def test_uploads_and_session_dirs_excluded_from_image() -> None:
