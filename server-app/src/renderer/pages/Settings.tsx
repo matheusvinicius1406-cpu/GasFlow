@@ -29,6 +29,7 @@ export function SettingsPage({ onAuthChange }: { onAuthChange?: () => void }) {
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
+  const [pendingSave, setPendingSave] = useState(false)
 
   const [auth, setAuth] = useState<CredentialStatus | null>(null)
   const [authLoaded, setAuthLoaded] = useState(false)
@@ -76,6 +77,7 @@ export function SettingsPage({ onAuthChange }: { onAuthChange?: () => void }) {
     }
     setError(null)
     setSaved(false)
+    setPendingSave(false)
     try {
       const result = await api.setConfig(config)
       setConfig(result.config)
@@ -175,14 +177,41 @@ export function SettingsPage({ onAuthChange }: { onAuthChange?: () => void }) {
                   value={config.baseUrl}
                   onChange={(event) => {
                     setSaved(false)
+                    setPendingSave(false)
                     setConfig({ ...config, baseUrl: event.target.value })
                   }}
-                  placeholder="https://127.0.0.1"
+                  placeholder="https://gasflow.home"
                   disabled={!hasBridge}
                 />
               </Field>
+              {pendingSave ? (
+                <Banner tone="warning" title="Confirmar alteração do endereço">
+                  <div className="stack">
+                    <span>
+                      Novo endereço: <span className="mono">{config.baseUrl}</span>. A validação TLS
+                      permanece estrita e a alteração será registrada na auditoria local.
+                    </span>
+                    <div className="row">
+                      <Button variant="primary" onClick={() => void save()} disabled={!hasBridge}>
+                        Confirmar gravação
+                      </Button>
+                      <Button variant="ghost" onClick={() => setPendingSave(false)}>
+                        Cancelar
+                      </Button>
+                    </div>
+                  </div>
+                </Banner>
+              ) : null}
               <div className="row">
-                <Button variant="primary" onClick={() => void save()} disabled={!hasBridge}>
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    setError(null)
+                    setSaved(false)
+                    setPendingSave(true)
+                  }}
+                  disabled={!hasBridge || pendingSave}
+                >
                   Salvar
                 </Button>
                 {!hasBridge ? <span className="muted">Disponível apenas no aplicativo desktop.</span> : null}
@@ -313,7 +342,17 @@ export function SettingsPage({ onAuthChange }: { onAuthChange?: () => void }) {
             },
             {
               term: 'Confiar na CA interna do Caddy',
-              value: <span className="badge badge--neutral">Etapa futura</span>,
+              value: (
+                <span className="badge badge--neutral">
+                  CA aditiva via GASFLOW_SERVER_CA_PATH (sem bypass)
+                </span>
+              ),
+            },
+            {
+              term: 'Trilha de auditoria local',
+              value: (
+                <StatusBadge state="healthy" label="Append-only, sem segredos" showDot={false} />
+              ),
             },
             {
               term: 'Armazenamento de credenciais no renderer',
@@ -338,7 +377,9 @@ export function SettingsPage({ onAuthChange }: { onAuthChange?: () => void }) {
         por este aplicativo. A credencial administrativa, quando informada, é gravada cifrada em{' '}
         <span className="mono">admin-credential.bin</span> pelo <span className="mono">safeStorage</span>; o token nunca
         é exposto ao renderer nem ao <span className="mono">server-config.json</span>. A validação TLS permanece sempre
-        ativa; confiar na CA interna do Caddy é uma etapa futura e não desliga a verificação de certificados.
+        ativa; para confiar na CA interna do Caddy, aponte <span className="mono">GASFLOW_SERVER_CA_PATH</span> para o
+        certificado raiz público — ele é somado às raízes do sistema e a verificação nunca é desligada. Login, logout e
+        alterações de endereço são registrados em <span className="mono">audit-log.jsonl</span>, sem tokens ou senhas.
       </Banner>
     </div>
   )

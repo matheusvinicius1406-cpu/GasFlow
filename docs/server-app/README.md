@@ -34,9 +34,10 @@ server-app/
 | Item | Estado |
 |---|---|
 | `contextIsolation` / `sandbox` / `nodeIntegration` | `true` / `true` / `false` |
-| IPC | allowlist fixa (`server:status`, `server:overview`, `server:diagnostics`, `server:config:get`, `server:config:set`) |
-| Execução de comando / Docker Socket | **não existem** |
-| TLS | verificação **sempre ativa**; host remoto exige HTTPS |
+| IPC | allowlist fixa, auditada (`server:status`, `server:overview`, `server:diagnostics`, `server:config:get`, `server:config:set`, `server:auth:*`, `server:audit:list`) |
+| Execução de comando / Docker Socket | **não existem** (sem terminal/shell) |
+| TLS | validação **sempre ativa**; padrão `https://gasflow.home`; CA interna opcional via `GASFLOW_SERVER_CA_PATH` (aditiva, sem bypass); host remoto exige HTTPS |
+| Ações mutáveis | confirmação na UI, lock/cooldown (`MutationGuard`), timeout e trilha de auditoria local append-only (`audit-log.jsonl`), sem tokens/senhas |
 | Navegação | somente o `dist/renderer/index.html`; no dev, somente a origem explícita do Vite |
 | Permissões | câmera, microfone, geolocalização e notificações negadas por padrão |
 
@@ -44,9 +45,12 @@ server-app/
 > sempre estrita. Configurações antigas com `allowSelfSigned` são lidas e
 > descartadas na próxima gravação; jamais autorizam bypass de TLS.
 >
-> Para o Caddy interno, o caminho continua sendo confiar na CA ou usar um
-> endereço coberto pelo certificado. A confiança na CA interna ainda **não**
-> está implementada; está prevista para uma etapa futura (F9).
+> Para o Caddy interno, o caminho é apontar `GASFLOW_SERVER_CA_PATH` para o
+> certificado raiz público da CA interna e usar um endereço coberto pelo
+> certificado (`https://gasflow.home` ou o IP da LAN no SAN). A CA é somada às
+> raízes do sistema; a verificação nunca é desligada. Instalar a CA no
+> Windows/host ou validar contra o Caddy real exige autorização do proprietário
+> — ver [`TLS_CA_RUNBOOK.md`](./TLS_CA_RUNBOOK.md).
 
 ## Dados
 
@@ -60,11 +64,14 @@ Fontes **reais** consumidas hoje:
 
 ### Canal `server:diagnostics`
 
-Canal de leitura criado na F3.2. O processo principal executa `/health` e
-`/ready` em paralelo, mede a ida e volta da readiness e devolve apenas o que o
-servidor respondeu (`checkedAt`, `latencyMs`, `health`, `ready`). Não há entrada
-vinda do renderer, não há canal genérico e nenhum header, token ou credencial
-atravessa a ponte.
+Canal de leitura criado na F3.2. O processo principal executa `/health`,
+`/ready` e o diagnóstico TLS estrito em paralelo, mede a ida e volta da
+readiness e devolve apenas o que o servidor respondeu (`checkedAt`,
+`latencyMs`, `health`, `ready`, `tls`). Não há entrada vinda do renderer, não
+há canal genérico e nenhum header, token ou credencial atravessa a ponte. O
+diagnóstico TLS expõe URL (origem), origem da CA, timestamp, validade,
+`subject`, `issuer`, SAN, protocolo/cifra e mensagem segura — nunca desliga a
+validação.
 
 Regras aplicadas na interface (`src/renderer/lib/diagnostics.ts`):
 
@@ -93,10 +100,10 @@ a UI mostra “Acesso não autorizado”.
 cd server-app
 npm install                 # baixa o binário do Electron
 npm run typecheck
-npm test                    # 19 testes (7 de URL + 12 de segurança)
-npm run test:ui             # 17 testes de estado/texto do Dashboard (F3.3.1)
+npm test                    # 32 testes (7 URL + 16 segurança/IPC + 9 TLS/auditoria/guard/auth)
+npm run test:ui             # 21 testes de estado/texto do Dashboard + indicadores TLS
 npm run test:overview       # 10 testes da visão consolidada (F3.4)
-npm run test:all            # suíte completa (46 testes)
+npm run test:all            # suíte completa (63 testes)
 npm run build               # dist/main + dist/preload + dist/renderer
 npm start                   # build + abre a janela (permanece aberta)
 npm run dist                # instalador NSIS
@@ -293,8 +300,7 @@ isolado), não o túnel público (expirado).
   validado em container isolado, ainda não aplicado ao serviço em execução.
 - Expor metadados de backup ao backend (arquivo `status.json` no volume, sem
   montar os dumps) para sair de `unknown`.
-- Fluxo de login/token no app (hoje `GASFLOW_SERVER_ADMIN_TOKEN` no processo
-  principal).
+- Fluxo de login/token no app implementado na Onda 7 (`safeStorage` + refresh em 401); validar contra o backend real com credencial do proprietário.
 - cAdvisor ou socket proxy somente-leitura para healthcheck real de containers.
-- Confiar a CA interna do Caddy para acesso por loopback/LAN.
-- Instalador assinado (`npm run dist` não executado nesta homologação).
+- CA interna do Caddy: app aceita CA aditiva via `GASFLOW_SERVER_CA_PATH` e usa `https://gasflow.home` por padrão; instalar a CA no host/validar contra o Caddy real permanece `[!]` pendente de autorização do proprietário.
+- Instalador assinado (`npm run dist` não executado nesta homologação; Smart App Control bloqueia NSIS sem Authenticode neste host).

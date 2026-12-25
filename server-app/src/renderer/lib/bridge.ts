@@ -23,18 +23,54 @@ export interface AuthResult {
   credential: CredentialStatus
 }
 
+export interface TlsCertificateInfo {
+  subject: string | null
+  issuer: string | null
+  san: string[]
+  validFrom: string | null
+  validTo: string | null
+  daysRemaining: number | null
+  fingerprint256: string | null
+}
+
+/** Diagnóstico TLS estrito produzido no processo principal. */
+export interface TlsProbeResult {
+  checkedAt: string
+  url: string
+  host: string
+  port: number
+  applicable: boolean
+  authorized: boolean
+  status: 'valid' | 'invalid' | 'not_applicable'
+  protocol: string | null
+  cipher: string | null
+  caSource: 'environment' | 'none'
+  certificate: TlsCertificateInfo | null
+  failure: string | null
+}
+
+/** Entrada da trilha de auditoria local (já redigida no processo principal). */
+export interface AuditEntry {
+  timestamp: string
+  action: string
+  outcome: 'ok' | 'denied' | 'error'
+  actor: string
+  detail: string
+}
+
 /**
  * Resposta do canal `server:diagnostics`.
  *
  * Espelha `DiagnosticsPayload` do processo principal: duas sondagens HTTP
- * independentes e o tempo de ida e volta da readiness. Serializável e sem
- * headers, tokens ou credenciais.
+ * independentes, o tempo de ida e volta da readiness e o diagnóstico TLS.
+ * Serializável e sem headers, tokens ou credenciais.
  */
 export interface DiagnosticsPayload {
   checkedAt: string
   latencyMs: number | null
   health: ProbeResult
   ready: ProbeResult
+  tls?: TlsProbeResult
 }
 
 export interface GasFlowServerBridge {
@@ -46,6 +82,7 @@ export interface GasFlowServerBridge {
   getAuthStatus: () => Promise<CredentialStatus>
   login: (credentials: { username: string; password: string }) => Promise<AuthResult>
   logout: () => Promise<CredentialStatus>
+  getAuditLog?: (limit?: number) => Promise<AuditEntry[]>
 }
 
 declare global {

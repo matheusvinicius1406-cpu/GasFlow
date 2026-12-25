@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { app, BrowserWindow, session, shell } from 'electron'
+import { LocalAuditLog } from './audit-log'
 import { registerIpcHandlers } from './ipc'
 import { isAllowedNavigation } from './navigation'
 import { DENY_RENDERER_PERMISSION } from './security'
@@ -229,6 +230,19 @@ function createWindow(): void {
 }
 
 app.whenReady().then(() => {
+  // Trilha de auditoria local (append-only). Sem tokens, senhas ou headers.
+  try {
+    const auditLog = new LocalAuditLog(path.join(app.getPath('userData'), 'audit-log.jsonl'))
+    auditLog.append({
+      action: 'app.ready',
+      outcome: 'ok',
+      actor: 'local-operator',
+      detail: `GasFlow Server ${app.getVersion()}`,
+    })
+  } catch {
+    // Auditoria nunca impede a abertura do aplicativo.
+  }
+
   // Nenhuma permissão de câmera, microfone, geolocalização ou notificação:
   // o renderer é somente leitura e não precisa de acesso ao dispositivo.
   session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {

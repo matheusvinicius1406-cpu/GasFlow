@@ -8,12 +8,14 @@ import { normalizeBaseUrl } from './net'
  * descartadas, nunca interpretadas como autorização para ignorar certificados.
  */
 export interface ServerConfig {
-  /** Base do Home Server, sem barra final. Ex.: https://127.0.0.1 */
+  /** Base do Home Server, sem barra final. Ex.: https://gasflow.home */
   baseUrl: string
 }
 
 export const DEFAULT_CONFIG: ServerConfig = Object.freeze({
-  baseUrl: 'https://127.0.0.1',
+  // Hostname coberto pelo certificado da CA interna do Caddy (Caddyfile:
+  // `gasflow.home, {$GASFLOW_LAN_IP}`). `127.0.0.1` fica fora do SAN.
+  baseUrl: 'https://gasflow.home',
 })
 
 /**

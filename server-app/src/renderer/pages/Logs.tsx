@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   Banner,
   Card,
@@ -10,6 +10,7 @@ import {
   Select,
   UnavailableState,
 } from '../components/ui'
+import { bridge, type AuditEntry } from '../lib/bridge'
 import { readyOf, reasonOf } from '../lib/overview'
 import type { LogLine, OverviewState } from '../lib/types'
 
@@ -18,6 +19,80 @@ const LEVEL_LABEL: Record<LogLine['level'], string> = {
   info: 'info',
   warning: 'aviso',
   error: 'erro',
+}
+
+function AuditTrailCard() {
+  const [entries, setEntries] = useState<AuditEntry[] | null>(null)
+  const [available, setAvailable] = useState(true)
+
+  useEffect(() => {
+    const api = bridge()
+    if (!api || typeof api.getAuditLog !== 'function') {
+      setAvailable(false)
+      return
+    }
+    let active = true
+    api
+      .getAuditLog(30)
+      .then((result) => {
+        if (!active) return
+        setEntries(Array.isArray(result) ? result : [])
+      })
+      .catch(() => {
+        if (active) setAvailable(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  return (
+    <Card
+      title="Auditoria local"
+      subtitle="Ações mutáveis do processo principal (login, logout e alteração de endereço), em trilha append-only e sem segredos."
+    >
+      {!available ? (
+        <Banner tone="neutral" title="Trilha local indisponível">
+          Disponível apenas no aplicativo desktop com a ponte IPC desta versão.
+        </Banner>
+      ) : entries === null ? (
+        <span className="muted">Carregando trilha local…</span>
+      ) : entries.length === 0 ? (
+        <EmptyState
+          title="Nenhum evento local"
+          description="Ainda não há ações mutáveis registradas nesta instalação."
+        />
+      ) : (
+        <div className="log-console">
+          {entries.map((entry, index) => (
+            <div className="log-row" key={`${entry.timestamp}-${index}`}>
+              <span className="log-time">
+                {new Date(entry.timestamp).toLocaleTimeString('pt-BR')}
+              </span>
+              <span
+                className={cx(
+                  'log-level',
+                  entry.outcome === 'ok'
+                    ? 'log-level--info'
+                    : entry.outcome === 'denied'
+                      ? 'log-level--warning'
+                      : 'log-level--error',
+                )}
+              >
+                {entry.outcome}
+              </span>
+              <span className="log-service" title={entry.actor}>
+                {entry.action}
+              </span>
+              <span className="log-message">
+                {entry.detail || '—'} <span className="muted">({entry.actor})</span>
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
+  )
 }
 
 export function LogsPage({ overview }: { overview: OverviewState }) {
@@ -125,6 +200,8 @@ export function LogsPage({ overview }: { overview: OverviewState }) {
           </div>
         )}
       </Card>
+
+      <AuditTrailCard />
 
       <Banner tone="neutral" title="Dados sensíveis">
         Tokens, senhas e chaves nunca são exibidos nem registrados por este aplicativo. A redação definitiva é

@@ -38,7 +38,7 @@ Diagnóstico original preservado: [docs/ONDA-1-DIAGNOSTICO.md](./ONDA-1-DIAGNOST
 | 4 — IA zero custo | Implementada/testada localmente; geração gratuita real validada | Backend 260 testes IA/260 passando + `test_ai_diagnostics.py` 25/25; geração real `openrouter`/`nvidia/nemotron-3.5-lightning:free` resposta `OK`; frontend `tsc` OK, testes AISettings pendentes de reexecução | ver diário | Não alterar sem gate (produção já verificada sem alteração) | Nenhum bloqueio de elegibilidade; provedores extras desabilitados sem chave |
 | 5 — Site e Vendas | Implementada/testada localmente; deploy pendente de gate | Backend `test_site_operations.py` 16/16; frontend Site/Integrações/nav 13/13; `tsc` OK; ADR em `docs/architecture/adr/ADR-0002-site-e-vendas-online.md` | ver diário | Não publicado (gate) | Catálogo de produção vazio; dados comerciais reais pendentes |
 | 6 — Despacho/mapa | Implementada/testada localmente; deploy pendente de gate | Backend `test_dispatch_geo.py` 8/8; frontend Dispatch/Commercial 23/23; `tsc`/`eslint` OK; ADR-0003 | ver diário | Não publicado (gate) | `[!]` coordenada oficial do depósito ausente (marcador fica oculto, sem invenção) |
-| 7 — GasFlow Server | Não iniciada | — | — | Operações restritas | Confiança CA/hostname |
+| 7 — GasFlow Server | Implementada/testada localmente; validação real da CA e deploy pendentes de gate | `server-app`: `npm test` 32/32; `test:ui` 21/21; `test:overview` 10/10; typecheck/build OK; runbook `docs/server-app/TLS_CA_RUNBOOK.md` | ver diário | Não publicado (gate) | `[!]` CA interna no host/validação contra Caddy real e build NSIS |
 | 8 — Backups/infra | Não iniciada | — | — | Restore exige gate | Destino de cópia/autorizações |
 | 9 — Homologação | Não iniciada | — | — | Deploy com gate | Depende das ondas anteriores |
 
@@ -81,10 +81,10 @@ Diagnóstico original preservado: [docs/ONDA-1-DIAGNOSTICO.md](./ONDA-1-DIAGNOST
 - [x] Testes de autorização, GPS ausente, OSRM, Icoaraci, E2E: backend `test_dispatch_geo.py` 8/8 (401, Haversine sem rota real, OSRM sem/com URL, depósito ausente/configurado/metadados inválidos); frontend `DispatchPage.test.tsx` + `CommercialSettingsPage.test.tsx` 23/23; viewport padrão Belém/Icoaraci (não é marcador); E2E visual em navegador não executado nesta sessão
 
 ### Onda 7 — GasFlow Server
-- [ ] TLS confiável via CA interna/hostname correto; sem bypass; Zrok preservado
-- [ ] Console operacional allowlisted/auditado, sem terminal; confirmação/lock/timeout/RBAC
-- [ ] Indicadores com URL, origem, timestamp, validade, latência, TLS
-- [ ] Testes de TLS, IPC allowlist, auth expirada, CSRF/replay, logs redigidos, endpoints públicos sem admin
+- [x] TLS confiável via CA interna/hostname correto; sem bypass; Zrok preservado: padrão `https://gasflow.home` (SAN do Caddy), CA interna opcional e aditiva via `GASFLOW_SERVER_CA_PATH` (`loadTrustedCa`/`buildStrictTlsOptions`), `rejectUnauthorized: true` sempre; `[!]` instalar/configurar CA no host e validar contra o Caddy real depende de autorização do proprietário; nenhum arquivo de deploy/Zrok foi alterado
+- [x] Console operacional allowlisted/auditado, sem terminal; confirmação/lock/timeout/RBAC: allowlist IPC fixa (inclui `server:audit:list`), confirmação de alteração de endereço na UI, `MutationGuard` (lock + cooldown), `withTimeout`, RBAC via login administrativo/`safeStorage` e refresh apenas em 401; trilha `audit-log.jsonl` append-only com redação defensiva
+- [x] Indicadores com URL, origem, timestamp, validade, latência, TLS: cartão “TLS e conexão” em Infraestrutura com URL/origem/timestamp/validade/dias restantes/subject/issuer/SAN/CA/protocolo/cifra/latência; trilha de auditoria visível em Logs
+- [x] Testes de TLS, IPC allowlist, auth expirada, CSRF/replay, logs redigidos, endpoints públicos sem admin: `npm test` 32/32 (inclui TLS confiável/autoassinado recusado/mismatch de hostname, auditoria redigida, guard/cooldown/timeout, política de refresh, allowlist IPC, `/health`/`/ready` sem admin); `npm run test:ui` 21/21; `npm run test:overview` 10/10; `npm run typecheck` e `npm run build` OK; runbook `docs/server-app/TLS_CA_RUNBOOK.md`
 
 ### Onda 8 — Backups, tarefas e Community Scripts
 - [ ] Auditoria de escopo/retenção/checksums/restore isolado e RPO/RTO
@@ -137,3 +137,11 @@ Diagnóstico original preservado: [docs/ONDA-1-DIAGNOSTICO.md](./ONDA-1-DIAGNOST
 - Frontend: `DriverMap` com viewport inicial Belém/Icoaraci (antes Porto Alegre), camada/marcador de depósito e atribuição OSM; `DispatchBoardTab` com estado real do roteamento (OSRM × Haversine/estimativa) e toggles de camadas; `CommercialSettingsPage` com metadados de confirmação do depósito; `tsc -b --noEmit` e `eslint` OK; Vitest `DispatchPage` + `CommercialSettingsPage` 23/23.
 - Sem dados fictícios: nenhuma coordenada de depósito, rota ou posição inventada; bloqueio `[!]` coordenada oficial do proprietário permanece; E2E visual em navegador não executado nesta sessão.
 - Produção: não alterada (sem deploy/restart).
+
+### 2026-12-25 · Onda 7 — GasFlow Server (America/Belém, UTC-3)
+- TLS: `DEFAULT_CONFIG.baseUrl` passou de `https://127.0.0.1` (fora do SAN do Caddy) para `https://gasflow.home`; `security.ts` ganhou `loadTrustedCa`/`buildStrictTlsOptions` (CA interna via `GASFLOW_SERVER_CA_PATH` somada às raízes, `rejectUnauthorized: true` sempre); `probe.ts` usa a política e mensagens seguras; novo `tls-info.ts` conecta em TLS estrito e expõe `subject`/`issuer`/SAN/validade/dias restantes/fingerprint/protocolo/cifra/URL-origem, sem bypass.
+- Console: `audit-log.ts` (append-only, redação de senha/token/Bearer/JWT/credencial em URL), `mutation-guard.ts` (lock por ação, cooldown, `withTimeout`), `auth-policy.ts` (refresh só em 401, sem token de ambiente, com refresh no cofre); `ipc.ts` audita `config.set`/`auth.login`/`auth.logout`, valida payloads, aplica guard/timeout e expõe `server:audit:list`; `index.ts` registra `app.ready`; `preload` só invoca canais literais da allowlist.
+- UI: `Settings` exige confirmação explícita para alterar o endereço e documenta CA/auditoria; `Infrastructure` mostra cartão “TLS e conexão” (URL, origem, timestamp, validade, latência, protocolo/cifra, subject/issuer/SAN, confiança); `Logs` mostra “Auditoria local”; `bridge.ts`/`diagnostics.ts` tipam e sanitizam o payload TLS (compatível com ponte antiga sem TLS).
+- Testes: `server-app` `npm run typecheck` OK; `npm test` 32/32; `npm run test:ui` 21/21; `npm run test:overview` 10/10; `npm run build` OK. Fixtures autoassinados de teste em `tests/fixtures/tls-fixture.cjs` (não são material de produção).
+- Runbook criado em `docs/server-app/TLS_CA_RUNBOOK.md`; README do server-app atualizado.
+- Sem alterações em `deploy/`, Zrok, Caddyfile ou produção; bloqueios `[!]`: configurar/instalar a CA no host e validar contra o Caddy real (exige autorização do proprietário), gerar instalador NSIS novo (Smart App Control sem Authenticode) e validar login/refresh contra o backend real com credencial do proprietário.

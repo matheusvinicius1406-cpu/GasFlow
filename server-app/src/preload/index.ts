@@ -15,6 +15,7 @@ const api = {
   login: (credentials: { username: string; password: string }) =>
     ipcRenderer.invoke('server:auth:login', credentials),
   logout: () => ipcRenderer.invoke('server:auth:logout'),
+  getAuditLog: (limit = 50) => ipcRenderer.invoke('server:audit:list', { limit }),
 }
 
 contextBridge.exposeInMainWorld('gasflowServer', api)

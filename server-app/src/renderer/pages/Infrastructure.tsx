@@ -4,12 +4,17 @@ import {
   type Column,
   DataTable,
   EmptyState,
+  KeyValue,
   ProgressBar,
   SectionHeader,
   StatusBadge,
 } from '../components/ui'
 import { ServiceStatusList, serviceRowsFromDiagnostics } from '../components/ServiceStatusList'
-import { formatUptime as formatUptimeValue, type DiagnosticsState } from '../lib/diagnostics'
+import {
+  formatUptime as formatUptimeValue,
+  type DiagnosticsState,
+  type TlsView,
+} from '../lib/diagnostics'
 import { failureLabel, failureSentence } from '../lib/dashboardState'
 import { readyOf, reasonOf } from '../lib/overview'
 import { resourceRows } from '../lib/overviewResult'
@@ -17,6 +22,123 @@ import type { OverviewState, ServiceStatus } from '../lib/types'
 
 function formatUptime(seconds: number | null | undefined): string {
   return formatUptimeValue(seconds) ?? '—'
+}
+
+function formatDateTime(value: Date | null | undefined): string {
+  if (!value) return '—'
+  return value.toLocaleString('pt-BR')
+}
+
+function tlsStatusBadge(tls: TlsView) {
+  if (tls.status === 'valid') return <StatusBadge state="healthy" label="Válido" />
+  if (tls.status === 'not_applicable') {
+    return <StatusBadge state="unknown" label="Não aplicável (HTTP loopback)" showDot={false} />
+  }
+  return <StatusBadge state="down" label="Inválido / não confiável" />
+}
+
+function caSourceLabel(source: TlsView['caSource']): string {
+  if (source === 'environment') return 'CA interna via GASFLOW_SERVER_CA_PATH (somada às raízes)'
+  if (source === 'none') return 'Raízes do sistema/Node (sem CA interna configurada)'
+  return 'Origem da CA não informada'
+}
+
+function validityLabel(tls: TlsView): string {
+  const cert = tls.certificate
+  if (!tls.applicable) return '—'
+  if (!cert || !cert.validTo) return '—'
+  const until = cert.validTo.toLocaleDateString('pt-BR')
+  if (cert.daysRemaining === null) return `até ${until}`
+  if (cert.daysRemaining < 0) return `expirado em ${until}`
+  return `até ${until} (${cert.daysRemaining} dias restantes)`
+}
+
+function TlsCard({
+  diagnostics,
+  latencyMs,
+}: {
+  diagnostics: DiagnosticsState
+  latencyMs: number | null
+}) {
+  const diag = diagnostics.kind === 'ready' ? diagnostics.data : null
+  const tls = diag?.tls ?? null
+  return (
+    <Card
+      title="TLS e conexão"
+      subtitle="Sondagem direta do processo principal: URL, origem, timestamp, validade, latência e validação do certificado."
+    >
+      {!tls ? (
+        <Banner tone="neutral" title="Diagnóstico TLS indisponível">
+          A ponte atual não retornou os metadados TLS desta conexão. A validação estrita continua ativa
+          no processo principal.
+        </Banner>
+      ) : (
+        <div className="stack">
+          <KeyValue
+            items={[
+              {
+                term: 'URL',
+                value: <span className="mono">{tls.url ?? '—'}</span>,
+              },
+              {
+                term: 'Origem',
+                value: 'Sondagem TLS direta do processo principal',
+              },
+              {
+                term: 'Medido em',
+                value: formatDateTime(tls.checkedAt ?? diag?.checkedAt),
+              },
+              {
+                term: 'Latência (readiness)',
+                value: latencyMs !== null ? `${latencyMs} ms` : 'Sem medição',
+              },
+              {
+                term: 'TLS',
+                value: (
+                  <span className="row">
+                    {tlsStatusBadge(tls)}
+                    {tls.protocol ? <span className="mono">{tls.protocol}</span> : null}
+                    {tls.cipher ? <span className="muted">{tls.cipher}</span> : null}
+                  </span>
+                ),
+              },
+              {
+                term: 'Validade do certificado',
+                value: validityLabel(tls),
+              },
+              {
+                term: 'Subject',
+                value: <span className="mono">{tls.certificate?.subject ?? '—'}</span>,
+              },
+              {
+                term: 'Issuer',
+                value: <span className="mono">{tls.certificate?.issuer ?? '—'}</span>,
+              },
+              {
+                term: 'SAN',
+                value: (
+                  <span className="mono">
+                    {tls.certificate && tls.certificate.san.length > 0
+                      ? tls.certificate.san.join(', ')
+                      : '—'}
+                  </span>
+                ),
+              },
+              {
+                term: 'Confiança da CA',
+                value: caSourceLabel(tls.caSource),
+              },
+            ]}
+          />
+          {tls.failure ? (
+            <Banner tone={tls.applicable ? 'danger' : 'neutral'} title="Resultado do TLS">
+              {tls.failure}
+            </Banner>
+          ) : null}
+        </div>
+      )}
+    </Card>
+  )
 }
 
 export function InfrastructurePage({
@@ -88,6 +210,8 @@ export function InfrastructurePage({
           </Banner>
         )}
       </Card>
+
+      <TlsCard diagnostics={diagnostics} latencyMs={diag?.latencyMs ?? null} />
 
       {ready ? (
         <>

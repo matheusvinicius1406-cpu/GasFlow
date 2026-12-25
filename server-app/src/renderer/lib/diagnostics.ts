@@ -41,6 +41,32 @@ export interface DiagnosticsFailure {
   reason: string
 }
 
+export interface TlsCertificateView {
+  subject: string | null
+  issuer: string | null
+  san: string[]
+  validFrom: Date | null
+  validTo: Date | null
+  daysRemaining: number | null
+  fingerprint256: string | null
+}
+
+export interface TlsView {
+  /** Origem http(s) consultada, sem caminho nem credenciais. */
+  url: string | null
+  host: string | null
+  port: number | null
+  applicable: boolean
+  authorized: boolean
+  status: 'valid' | 'invalid' | 'not_applicable' | 'unknown'
+  protocol: string | null
+  cipher: string | null
+  caSource: 'environment' | 'none' | 'unknown'
+  certificate: TlsCertificateView | null
+  failure: string | null
+  checkedAt: Date | null
+}
+
 export interface DiagnosticsView {
   /** Relógio do processo principal no momento da sondagem. */
   checkedAt: Date
@@ -63,6 +89,8 @@ export interface DiagnosticsView {
   uptimeSeconds: number | null
   /** Motivo curto da falha de /health, quando houver. */
   reason: string | null
+  /** Diagnóstico TLS estrito; null quando a ponte antiga não o enviou. */
+  tls: TlsView | null
 }
 
 export type DiagnosticsState =
@@ -155,6 +183,76 @@ function numberOrNull(value: unknown): number | null {
 
 function stringOrNull(value: unknown): string | null {
   return typeof value === 'string' && value.trim() !== '' ? value : null
+}
+
+function dateOrNull(value: unknown): Date | null {
+  const raw = stringOrNull(value)
+  if (!raw) return null
+  const parsed = new Date(raw)
+  return Number.isNaN(parsed.getTime()) ? null : parsed
+}
+
+/** Origem http(s) validada, sem caminho, query nem credenciais. */
+function safeOrigin(value: unknown): string | null {
+  const raw = stringOrNull(value)
+  if (!raw) return null
+  try {
+    const parsed = new URL(raw)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+    if (parsed.username || parsed.password) return null
+    return parsed.origin
+  } catch {
+    return null
+  }
+}
+
+function sanitizeText(value: unknown, max = 200): string | null {
+  const raw = stringOrNull(value)
+  if (!raw) return null
+  const clean = raw.replace(/[\r\n\t]+/g, ' ').trim()
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean
+}
+
+export function parseTls(raw: unknown): TlsView | null {
+  if (!isObject(raw) || Array.isArray(raw)) return null
+  const statusRaw = raw.status
+  const status: TlsView['status'] =
+    statusRaw === 'valid' || statusRaw === 'invalid' || statusRaw === 'not_applicable'
+      ? statusRaw
+      : 'unknown'
+  const caSource: TlsView['caSource'] =
+    raw.caSource === 'environment' || raw.caSource === 'none' ? raw.caSource : 'unknown'
+  const certRaw = isObject(raw.certificate) ? raw.certificate : null
+  const certificate: TlsCertificateView | null = certRaw
+    ? {
+        subject: sanitizeText(certRaw.subject),
+        issuer: sanitizeText(certRaw.issuer),
+        san: Array.isArray(certRaw.san)
+          ? certRaw.san
+              .filter((item): item is string => typeof item === 'string')
+              .slice(0, 32)
+              .map((item) => item.slice(0, 160))
+          : [],
+        validFrom: dateOrNull(certRaw.validFrom),
+        validTo: dateOrNull(certRaw.validTo),
+        daysRemaining: numberOrNull(certRaw.daysRemaining),
+        fingerprint256: sanitizeText(certRaw.fingerprint256, 200),
+      }
+    : null
+  return {
+    url: safeOrigin(raw.url),
+    host: sanitizeText(raw.host, 120),
+    port: numberOrNull(raw.port),
+    applicable: raw.applicable === true,
+    authorized: raw.authorized === true,
+    status,
+    protocol: sanitizeText(raw.protocol, 40),
+    cipher: sanitizeText(raw.cipher, 80),
+    caSource,
+    certificate,
+    failure: safeReason(raw.failure),
+    checkedAt: dateOrNull(raw.checkedAt),
+  }
 }
 
 /**
@@ -285,6 +383,7 @@ export function parseDiagnostics(payload: unknown): DiagnosticsState {
       checks,
       uptimeSeconds: readyUptime ?? healthUptime,
       reason: backendFailure?.reason ?? null,
+      tls: parseTls(payload.tls),
     },
   }
 }

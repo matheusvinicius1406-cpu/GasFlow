@@ -1,5 +1,8 @@
 import http from 'node:http'
 import https from 'node:https'
+import net from 'node:net'
+import tls from 'node:tls'
+import { shouldAttemptSessionRefresh } from './auth-policy'
 import { loadConfig } from './config'
 import {
   clearCredential,
@@ -8,7 +11,8 @@ import {
   saveCredential,
   type CredentialStatus,
 } from './credentials'
-import { STRICT_TLS_OPTIONS } from './security'
+import { buildStrictTlsOptions, loadTrustedCa } from './security'
+import { probeTls, type TlsProbeResult } from './tls-info'
 
 export interface ProbeResult {
   ok: boolean
@@ -54,6 +58,15 @@ function requestJson(
   const cfg = loadConfig()
   const target = new URL(`${cfg.baseUrl}${pathname}`)
   const transport = target.protocol === 'https:' ? https : http
+  const caState = loadTrustedCa()
+  if (caState.error) {
+    return Promise.resolve({
+      ok: false,
+      status: null,
+      data: null,
+      error: `CA interna configurada não pôde ser usada: ${caState.error}`,
+    })
+  }
   const body =
     options.body === undefined ? null : Buffer.from(JSON.stringify(options.body), 'utf8')
 
@@ -73,8 +86,9 @@ function requestJson(
           ...extraHeaders,
         },
         timeout: options.timeoutMs ?? TIMEOUT_MS,
-        // Política fixa: valida cadeia e hostname. Nunca desligar.
-        ...STRICT_TLS_OPTIONS,
+        // Política fixa: valida cadeia e hostname. CA interna, quando
+        // configurada pelo operador, é acrescentada às raízes — nunca desliga.
+        ...buildStrictTlsOptions(caState.pem),
       },
       (res) => {
         const chunks: Buffer[] = []
@@ -117,10 +131,12 @@ function requestJson(
               : err.code === 'SELF_SIGNED_CERT_IN_CHAIN' ||
                   err.code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' ||
                   err.code === 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY'
-                ? 'Falha de conexão segura: CA interna não confiável — use o endereço coberto pelo certificado'
+                ? 'Falha de conexão segura: CA interna não confiável — configure GASFLOW_SERVER_CA_PATH ou instale a CA'
                 : err.code === 'ERR_TLS_CERT_ALTNAME_INVALID'
-                  ? 'Falha de conexão segura: endereço fora do certificado — use o hostname/IP do certificado'
-                  : 'Falha de conexão'
+                  ? 'Falha de conexão segura: endereço fora do certificado — use o hostname coberto (ex.: gasflow.home)'
+                  : err.code === 'CERT_HAS_EXPIRED'
+                    ? 'Falha de conexão segura: certificado expirado'
+                    : 'Falha de conexão'
       resolve({ ok: false, status: null, data: null, error: message })
     })
     if (body) req.write(body)
@@ -266,13 +282,19 @@ export async function probeOverview(): Promise<ProbeResult> {
   })
   if (first.status !== 401) return first
 
-  // Com token de ambiente, não mistura com o cofre: o operador escolheu a fonte.
-  if (process.env.GASFLOW_SERVER_ADMIN_TOKEN?.trim()) return first
-
+  const envTokenPresent = Boolean(process.env.GASFLOW_SERVER_ADMIN_TOKEN?.trim())
   const stored = readCredential()
-  if (!stored?.refresh_token) return first
+  if (
+    !shouldAttemptSessionRefresh({
+      status: first.status,
+      envTokenPresent,
+      hasRefreshToken: Boolean(stored?.refresh_token),
+    })
+  ) {
+    return first
+  }
 
-  const refreshed = await refreshAccessToken(stored.refresh_token)
+  const refreshed = await refreshAccessToken(stored!.refresh_token as string)
   if (!refreshed) return first
 
   return requestJson(
@@ -314,16 +336,23 @@ export interface DiagnosticsPayload {
   latencyMs: number | null
   health: ProbeResult
   ready: ProbeResult
+  /** Diagnóstico TLS estrito (subject/issuer/SAN/validade) — nunca desliga a validação. */
+  tls: TlsProbeResult
 }
 
 export async function probeDiagnostics(): Promise<DiagnosticsPayload> {
   const startedAt = Date.now()
-  const [health, ready] = await Promise.all([probeStatus(), probeReady()])
+  const [health, ready, tls] = await Promise.all([
+    probeStatus(),
+    probeReady(),
+    probeTls(loadConfig().baseUrl),
+  ])
   const latencyMs = ready.ok || ready.status !== null ? Date.now() - startedAt : null
   return {
     checkedAt: new Date().toISOString(),
     latencyMs,
     health,
     ready,
+    tls,
   }
 }
