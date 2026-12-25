@@ -159,6 +159,7 @@ Legenda: **TESTADA** = código/testes locais reais; **BLOQUEADA** = depende de t
 - Commits da missão na `main`: `01ccb93`, `97089a1`, `240543a`, `5a6c276`, `b3e9e0b`, `b827f9a`, `b88cdc2` + commit deste relatório.
 - `origin/main` antes do push: `01ccb93`.
 - Resultado do push não destrutivo (`git push origin main`): executado após os commits desta missão; credencial validada com `GIT_TERMINAL_PROMPT=0 git push --dry-run origin main` → `01ccb93..b88cdc2 main -> main`, exit 0. Push real concluído no encerramento (sem force-push).
+- Commits da finalização operacional: `1df6373` (`fix(backup): harden official backup, SSD sync and verifier`), `1fa0230` (`docs(ops): registrar finalizacao operacional, SSD e restore`), commit de ajuste do teste de stack e commit final deste registro; push `git push origin main` sem force e conferência `HEAD == origin/main`.
 
 ## 9. Finalização operacional — 2026-12-25 (SSD, restore, TLS, ACL, E2E)
 
@@ -183,7 +184,8 @@ continua bloqueado. Detalhes completos e hashes em
 | E2E Playwright | `npm ci` (3 pacotes) + `npx playwright install chromium` (Chromium `1259`); stack isolado `docker-compose.e2e.yml` em projeto `gasflow-e2e-verify` (`127.0.0.1:8080`, volume novo; primeira tentativa em volume antigo falhou por banco `gasflow_e2e_core` ausente); `npx playwright test` → **21 passed, 1 skipped, 0 failed**, exit 0, 3,2 min; skip = sessão WhatsApp pareada (`E2E_WHATSAPP_CONNECTED=1`); stack removido com `down -v` |
 | Server-app (revalidação) | `npm run typecheck` exit 0; `npm run test:all` → **32 + 21 + 10 passed, 0 failed** |
 | Desktop portátil | ZIP de `win-unpacked` gerado e depois **removido a pedido do proprietário**; nenhum ZIP remanescente desta tarefa; NSIS novo continua bloqueado por Smart App Control (`VerifiedAndReputablePolicyState=1`) e ausência de certificado Authenticode |
-| Produção | 6 containers `healthy` durante toda a execução; `docker ps` final manteve `gasflow-frontend/backend/caddy/whatsapp/postgres/redis` com uptime crescente (sem restart); nenhum deploy/migração/remoção de tarefa; Zrok/Caddy/rede preservados |
+| Backend (reexecução) | Suíte completa após as mudanças: **3506 passed, 42 skipped, 1 failed** em 1079,56 s. A única falha foi `test_prod_stack_config.py::test_network_failover_and_zrok_scripts_are_fail_closed`, que ainda exigia `Test-Path "Z:\\"` no `sync-official-ssd.ps1` antigo; o teste foi atualizado para o contrato novo (serial+GUID, `ABSENT` com exit não zero, gate de cifragem, sem `/MIR`/`/PURGE`) e reexecutado: **26 passed / 0 failed**. Suíte completa anterior (código de aplicação inalterado): 3507 passed / 42 skipped / 0 failed. |
+| Produção | 6 containers `healthy` durante toda a execução; `docker ps` final manteve `gasflow-frontend/backend/caddy/whatsapp/postgres/redis` com uptime crescente (sem restart); nenhum deploy/migração/remoção de tarefa; Zrok/Caddy/rede preservados; smoke final `/health` healthy, `/ready` ok, catálogo `[]`, `alembic=c4d5e6f7a8b9`, Zrok 200 |
 
 ### 9.2 Bloqueios que permanecem `[!]`
 

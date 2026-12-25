@@ -249,8 +249,19 @@ def test_network_failover_and_zrok_scripts_are_fail_closed() -> None:
     assert "LOCAL_ONLY" in network
     assert "ZROK_STATUS=DISABLED_OR_NOT_CONFIGURED" in zrok
     assert "ValidateSet(\"enable\", \"status\")" in zrok
-    assert 'Test-Path "Z:\\"' in sync_ssd
-    assert "SSD_STATE=ABSENT_OR_UNIDENTIFIED" in sync_ssd
+    # Contrato atual: identidade por GUID/serial + marcador, ausencia vira exit
+    # nao zero e dados sensiveis nunca sao copiados sem cifragem.
+    assert "volume_guid" in sync_ssd
+    assert "Get-SsdTarget" in sync_ssd
+    assert "State = 'ABSENT'" in sync_ssd
+    assert "Write-State $target.State" in sync_ssd
+    assert "$exitCode = 4" in sync_ssd
+    assert "ENCRYPTION_REQUIRED" in sync_ssd
+    assert "DEST_CONFLICT" in sync_ssd
+    assert "Test-BundleIntegrity" in sync_ssd
+    assert "Move-Item" in sync_ssd
+    assert "Remove-Item -LiteralPath $destDir" not in sync_ssd
+    assert "/MIR" not in sync_ssd and "/PURGE" not in sync_ssd
 
 
 def test_zrok_supervisor_is_single_instance_foreground_and_never_deletes_share() -> None:
