@@ -304,3 +304,25 @@ existir em `whatsapp_message_archive`.
 - `/mnt/d` da documentação antiga diverge do SSD `Z:`/`/mnt/z` citado na
   missão: o código não presume nenhum dos dois; a identidade decide.
 - Gestão de chave GPG (quando habilitada) continua manual.
+
+## 14. Atualização 2026-12-25 — fluxo oficial Windows (stack `gasflow-home-server`)
+
+- O fluxo oficial em uso é o PowerShell: `deploy/home-server/backup-official.ps1`
+  (bundle v2 em `C:\GasFlowBackups\official\<timestamp>`, com `manifest.json`,
+  `SHA256SUMS`, `MANIFEST.sha256`, `STATUS` e histórico
+  `C:\ProgramData\GasFlow\backup-status.jsonl`), `sync-official-ssd.ps1` e
+  `verify-official-backup.ps1`. O fluxo Bash/P0.9 (`backup-ssd.sh`) continua
+  restrito a containers `-lab-` e não é apontado para produção.
+- `sync-official-ssd.ps1` identifica o SSD por serial físico + GUID do volume +
+  rótulo + filesystem + marcador (identidade host-only em
+  `C:\ProgramData\GasFlow\backup-ssd.identity.json`), retorna exit não zero
+  quando SSD ausente/identidade incompatível/espaço insuficiente e **recusa**
+  copiar dados sensíveis em texto claro quando o SSD não tem BitLocker e o bundle
+  não é cifrado (`SSD_STATE=ENCRYPTION_REQUIRED`, exit 6).
+- Em 25/12: SSD `Z:` presente (serial `116AC2101219`, GUID
+  `27b24345-6346-4af5-99c2-1a60916597ea`), sem BitLocker; sem chave pública GPG;
+  novo bundle local `20261225-130211` `COMPLETO`; réplica no SSD bloqueada pelo
+  gate de cifragem; restore do bundle legado no SSD aprovado. Detalhes:
+  `docs/home-server/FINALIZACAO-SSD-RESTORE-2026-12.md`.
+- Testes dos scripts: `deploy/home-server/tests/test-official-backup-ps.ps1`
+  (12 passed).

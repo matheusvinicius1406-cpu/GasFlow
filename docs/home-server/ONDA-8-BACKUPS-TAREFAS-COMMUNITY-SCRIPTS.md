@@ -180,10 +180,35 @@ definido.
 
 ## 6. Pendências `[!]`
 
-- `[!]` Aplicar a consolidação das tarefas legadas (`consolidate-backup-tasks.ps1 -Apply`) — exige autorização do proprietário.
-- `[!]` Instalar watchdog do backup oficial e alertar quando `Z:`/segunda cópia estiver ausente — exige decisão/autorização.
-- `[!]` Segunda cópia física/off-host (`Z:` ausente) — depende de volume externo autorizado; DR segue indisponível.
-- `[!]` Backup oficial de hoje (25/12) falhou com `0xC000013A`; próximo ciclo diário ou execução manual autorizada precisa confirmar novo bundle.
+> Atualização de 2026-12-25 (finalização operacional) — detalhes e hashes em
+> `docs/home-server/FINALIZACAO-SSD-RESTORE-2026-12.md` e
+> `docs/RELATORIO-FINAL-HOMOLOGACAO.md`.
+
+- **SSD externo identificado de novo:** `Z:` `GASFLOW-BACKUP`, disco USB, serial
+  `116AC2101219`, GUID atual `27b24345-6346-4af5-99c2-1a60916597ea` (substitui o
+  GUID histórico `0a2a0bd7-...`); identidade gravada em
+  `C:\ProgramData\GasFlow\backup-ssd.identity.json`.
+- **Backup oficial local novo:** `20261225-130211` `COMPLETO` (manifesto,
+  `SHA256SUMS`, `MANIFEST.sha256`, `STATUS`), `verify-official-backup.ps1` exit 0;
+  restore isolado do bundle novo exit 0 (86 tabelas, head `c4d5e6f7a8b9`).
+- **Restore a partir do SSD:** bundle legado `Z:\...\20261224-132146` restaurado em
+  PostgreSQL temporário (`--network none`, `--tmpfs`) exit 0, 86 tabelas,
+  `alembic=c4d5e6f7a8b9`, contagens iguais à produção; `whatsapp.tgz`
+  `quick_check=ok`. Container temporário removido.
+- **Gate de cifragem:** `C:` e `Z:` sem BitLocker e sem chave pública GPG;
+  `sync-official-ssd.ps1` retorna `SSD_STATE=ENCRYPTION_REQUIRED` (exit 6) e
+  **não** copia o bundle novo em texto claro. Cópia externa do backup atual: `[!]`
+  pendente do proprietário (habilitar BitLocker com recovery key guardada fora do
+  SSD ou fornecer chave pública GPG de backup).
+- **Tarefas:** `consolidate-backup-tasks.ps1` continua só em dry-run (nenhuma
+  tarefa alterada); aplicar `-Apply` somente após a réplica externa ficar
+  comprovada. `GasFlow Official SSD Sync` agora sai com exit não zero quando o
+  SSD falta/identidade divergente/sem cifragem (25/12: exit 6).
+- **ACL do `.env.production`:** restringida a `SYSTEM`, `Administradores` e
+  `marcos-gas\marcos gas`; ACL anterior salva em
+  `C:\ProgramData\GasFlow\acl-backups\`. Conteúdo continua em texto claro `[!]`.
+- `[!]` Watchdog do backup oficial ainda não instalado.
 - `[!]` Retenção automática e limpeza dos diretórios vazios/sem hash não aplicadas.
-- `[!]` `.env.production` em texto claro em `env-backups` requer proteção/revisão do proprietário.
-- `[!]` Ensaio de restore ponta a ponta com backend/frontend/Caddy (não só banco/WhatsApp) não executado nesta onda.
+- `[!]` RTO de desastre completo não homologado (só ensaios isolados).
+- `[!]` Ensaio de restore ponta a ponta com backend/frontend/Caddy (não só banco/WhatsApp) não executado.
+- `[!]` Exclusão de tarefas/limpeza/criptografia exigem autorização do proprietário.

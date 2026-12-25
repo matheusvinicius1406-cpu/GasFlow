@@ -12,11 +12,19 @@
   (`local_certs`) e cobre os nomes `gasflow.home` e `$GASFLOW_LAN_IP` no SAN.
   `127.0.0.1` **não** está no SAN — por isso o endereço padrão do app passou a
   ser `https://gasflow.home`.
-- A CA raiz fica no volume `gasflow-hs-lab_caddy_data` (fora do Git). Exportar
-  e instalar essa CA no Windows/host é uma ação de infraestrutura que **não**
-  foi executada nesta onda: depende de autorização explícita do proprietário.
+- A CA raiz fica no volume `gasflow-home-server_caddy_data` (fora do Git).
+- **Atualização 2026-12-25 (finalização operacional):** CA pública exportada
+  do Caddy em execução (`gasflow-caddy`) para
+  `C:\Users\mathe\AppData\Local\GasFlow\caddy-root-ca.crt`;
+  `GASFLOW_SERVER_CA_PATH` definido em `HKCU:\Environment`; CA já estava em
+  `Cert:\CurrentUser\Root` (thumbprint `FED7EBC1EEA8F372665EFEFFC28A6BBBE22F9B0C`,
+  `STORE_ACTION=NONE`). Validação real: `Invoke-WebRequest` e o probe do
+  `server-app` retornaram HTTP 200 em `https://gasflow.home/health` e `/ready`,
+  com TLS estrito (`rejectUnauthorized:true`). Rollback registrado em
+  `C:\ProgramData\GasFlow\tls-ca-install.json`.
 - O túnel público (Zrok) foi preservado intacto; nenhum arquivo de deploy,
   compose, Caddyfile ou tarefa agendada foi alterado.
+  Detalhes: `docs/home-server/FINALIZACAO-SSD-RESTORE-2026-12.md` §7.
 
 ## 2. Como confiar na CA interna (sem bypass)
 
@@ -98,9 +106,15 @@ teste estático garantindo que nenhuma chamada a `authHeader()` existe fora de
 
 ## 7. Pendências `[!]`
 
-- `[!]` Validar o app contra o Caddy real e instalar/configurar a CA no host
-  exige ação no host e autorização do proprietário (não executado).
+- **Resolvido em 2026-12-25:** CA pública exportada, path do processo
+  configurado e `/health` + `/ready` validados contra o Caddy real com
+  verificação de certificado e hostname (ver §1 e
+  `docs/home-server/FINALIZACAO-SSD-RESTORE-2026-12.md` §7).
 - `[!]` Build/instalador novo do GasFlow Server não foi gerado nesta onda
   (Smart App Control bloqueia NSIS sem Authenticode neste host); os testes
   usam o build TypeScript do processo principal/renderer em `dist/`.
-- `[!]` Deploy/restart de produção e push não realizados.
+- `[!]` O certificado do servidor para `gasflow.home` tem validade curta de
+  12 h (renovado pelo Caddy); `curl.exe`/schannel exige `--ssl-no-revoke` por
+  a CA interna não publicar CRL/OCSP. A verificação de cadeia/hostname não foi
+  desligada.
+- `[!]` Deploy/restart de produção não realizados.

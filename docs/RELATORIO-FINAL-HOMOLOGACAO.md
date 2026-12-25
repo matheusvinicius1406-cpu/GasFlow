@@ -42,7 +42,7 @@
 | Server-app `typecheck` + `test:all` + `build` | typecheck exit 0; **32 + 21 + 10 = 63 passed / 0 failed**; build exit 0 |
 | Mobile `typecheck` + `test` | typecheck exit 0; `node --test` **375 passed / 0 failed** + Jest **7 suítes / 28 passed** = 403 testes |
 | Agent `typecheck` + `test` + `build` | typecheck exit 0; **31 passed / 0 failed**; build exit 0 |
-| E2E Playwright (`e2e/`) | **não executado**: `e2e/node_modules` ausente (não instalado nesta sessão; instalação de browsers/dependências não autorizada) |
+| E2E Playwright (`e2e/`) | **21 passed, 1 skipped, 0 failed**, exit 0, 3,2 min (25/12 finalização; stack isolado `docker-compose.e2e.yml` em `127.0.0.1:8080`, projeto `gasflow-e2e-verify`, Chromium 1259; 1 skipped = sessão WhatsApp pareada ausente; stack removido com `down -v`) |
 
 Observação: `desktop` reportou 172 testes nesta execução (o número 188 aparece no plano na Onda 2;
 o valor desta Onda 9 é o observado no comando atual). O aviso `Not implemented: navigation to
@@ -116,43 +116,89 @@ Legenda: **TESTADA** = código/testes locais reais; **BLOQUEADA** = depende de t
 | 14 | Mapas: mapa canônico na Central de Despacho, OSM real com atribuição | TESTADA | `DriverMap.tsx`, `DispatchBoardTab.tsx`, ADR-0003; Vitest `DispatchPage.test.tsx`/`CommercialSettingsPage.test.tsx` 23/23 (25/12); `5a6c276` |
 | 15 | Mapas: roteamento real só se configurado; OSRM vazio = declarar indisponível, não fingir rota | TESTADA | `GET /api/v1/dispatch/routing-status`; `test_dispatch_geo.py` 8/8 (401, Haversine sem URL, OSRM sem/com URL); `5a6c276`; `OSRM_BASE_URL` não configurado → estado declarado indisponível |
 | 16 | Mapas: depósito sem coordenada inventada; metadados de origem/verificação | TESTADA / BLOQUEADA `[!]` | Estrutura validada em `commercial_settings`/`test_dispatch_geo.py` (25/12); `[!]` coordenada oficial do depósito ausente — marcador permanece oculto; aguarda proprietário; `5a6c276` |
-| 17 | GasFlow Server: TLS confiável via hostname/CA interna, sem `rejectUnauthorized:false`; Zrok preservado | TESTADA / BLOQUEADA `[!]` | `server-app` 32/32 + 21/21 + 10/10 (25/12), `loadTrustedCa`/`buildStrictTlsOptions`; `docs/server-app/TLS_CA_RUNBOOK.md`; Zrok público 200 (25/12, smoke); `[!]` instalar CA no host/validar contra Caddy real exige ação/autorização; `b3e9e0b` |
+| 17 | GasFlow Server: TLS confiável via hostname/CA interna, sem `rejectUnauthorized:false`; Zrok preservado | TESTADA / VALIDADA NO HOST | `server-app` 32/32 + 21/21 + 10/10 (reexecutado 25/12), `loadTrustedCa`/`buildStrictTlsOptions`; CA pública exportada para `%LOCALAPPDATA%\GasFlow\caddy-root-ca.crt`; já presente em `Cert:\CurrentUser\Root` (thumbprint `FED7EBC1EEA8F372665EFEFFC28A6BBBE22F9B0C`); `GASFLOW_SERVER_CA_PATH` em `HKCU:\Environment`; `Invoke-WebRequest` e `probeStatus`/`probeReady` reais = 200 em `/health` e `/ready`; Zrok público 200; `docs/server-app/TLS_CA_RUNBOOK.md`; `b3e9e0b`; detalhes em `docs/home-server/FINALIZACAO-SSD-RESTORE-2026-12.md` §7 |
 | 18 | GasFlow Server: console allowlisted/auditado, sem terminal/shell/Docker socket; mutações com RBAC/confirmação/lock/cooldown/auditoria | TESTADA | `ipc.ts` allowlist fixa + `audit-log.ts` + `mutation-guard.ts` + `auth-policy.ts`; testes `onda7.test.cjs`/`security.test.cjs` na suíte 63/63 (25/12); `b3e9e0b` |
 | 19 | GasFlow Server: indicadores com URL, origem, timestamp, validade, latência e TLS | TESTADA | `tls-info.ts`, cartão “TLS e conexão” em `Infrastructure.tsx`, auditoria em `Logs.tsx`; testes `onda7-ui.test.cjs` (21/21) e `onda7.test.cjs` (25/12); `b3e9e0b` |
-| 20 | Backups: auditoria, checksums, restore isolado, RPO/RTO, retenção; sem perda de dados | TESTADA / BLOQUEADA `[!]` | Auditoria 25/12 em `docs/home-server/ONDA-8-BACKUPS-TAREFAS-COMMUNITY-SCRIPTS.md`; `verify-official-backup.ps1` exit 0 (bundle `20261224-132146`, 21,82 h, 13/20 válidos); restore isolado exit 0 em 1,10 s, 86 tabelas, head `c4d5e6f7a8b9`; `whatsapp.tgz` quick_check `ok`; `b827f9a`; `[!]` `Z:` ausente (sem 2ª cópia/DR), backup de 25/12 falhou `0xC000013A`, `.env.production` em texto claro em `env-backups`, retenção não aplicada |
-| 21 | Backups: inventário e consolidação de tarefas duplicadas (lock/stale recovery) | TESTADA / BLOQUEADA `[!]` | Inventário em `ONDA-8-...md`; `GasFlow Backup Internal`/`Watchdog` legadas Ready (`0x8007010B`) colidindo às 03:15; `consolidate-backup-tasks.ps1` dry-run `NO_CHANGES` exit 0 (25/12); `backup-official.ps1` tem lock PID/stale recovery; `b827f9a`; `[!]` `-Apply` exige autorização do proprietário |
+| 20 | Backups: auditoria, checksums, restore isolado, RPO/RTO, retenção; sem perda de dados | TESTADA / APROVADO COM LIMITAÇÃO | Scripts oficiais reescritos (`backup-official.ps1` v2 com manifesto/checksums/SQLite `VACUUM INTO`/lock `try/finally`; `sync-official-ssd.ps1` com serial+GUID e gate de cifragem; `verify-official-backup.ps1` v2+legado): testes PS 12/12; novo bundle local `20261225-130211` `COMPLETO` (hashes OK, `verify` exit 0); restore isolado do bundle novo exit 0 (1 s, 86 tabelas, `alembic=c4d5e6f7a8b9`); restore a partir do SSD (bundle legado `20261224-132146`) exit 0 (2 s, 86 tabelas, contagens iguais à produção), `whatsapp` `quick_check=ok`; `[!]` SSD `Z:` presente mas sem BitLocker/GPG → `sync-official-ssd.ps1` recusa cópia (`ENCRYPTION_REQUIRED`, exit 6: sem 2ª cópia do backup novo); ACL de `env-backups` restrita (SYSTEM/Administradores/usuário), conteúdo ainda em texto claro; retenção não aplicada; RTO de desastre não homologado. Detalhes em `docs/home-server/FINALIZACAO-SSD-RESTORE-2026-12.md`; `b827f9a` + finalização |
+| 21 | Backups: inventário e consolidação de tarefas duplicadas (lock/stale recovery) | TESTADA / PENDENTE DO PROPRIETÁRIO `[!]` | Inventário em `ONDA-8-...md`; `GasFlow Backup Internal`/`Watchdog` legadas seguem Ready; `consolidate-backup-tasks.ps1` reexecutado em dry-run: `DRY_RUN=NO_CHANGES tasks_to_disable=2` (25/12 finalização); `backup-official.ps1` com lock PID/stale recovery e liberação em `try/finally` (testado); `sync-official-ssd.ps1` agora retorna exit não zero (6/4/3/5) em vez de sucesso silencioso; `[!]` `-Apply` só após réplica externa comprovada e autorização do proprietário |
 | 22 | Community Scripts avaliados (Proxmox/Linux), sem instalar no host Windows+WSL2 sem auditoria | TESTADA | Parecer em `docs/ONDA-1-DIAGNOSTICO.md` §3.9 e `ONDA-8-...md` §5 (Proxmox VE/Incus; não se aplica a Windows 11 + Docker Desktop + WSL2); nada baixado/instalado; rede/firewall/DNS/Zrok intocados |
-| 23 | Matriz integrada de testes (backend, frontend, WhatsApp, Desktop, IA, Site, Mapas, Server, Infra) | TESTADA | Ver seção 2: backend foco 114 passed + suíte completa `BACKEND_FULL_RESULT`; frontend 594/594; WhatsApp 198/198; Desktop 172/172; Server-app 63/63; Mobile 403; Agent 31 (25/12) |
+| 23 | Matriz integrada de testes (backend, frontend, WhatsApp, Desktop, IA, Site, Mapas, Server, Infra) | TESTADA | Ver seção 2: backend foco 114 passed + suíte completa 3507 passed/42 skipped/0 failed (814,04 s, 25/12); frontend 594/594; WhatsApp 198/198; Desktop 172/172; Server-app 63/63 (reexecutado 25/12 finalização: 32+21+10, typecheck exit 0); Mobile 403; Agent 31; E2E 21 passed/1 skipped (25/12 finalização); scripts de backup PS 12/12 |
 | 24 | Documentação: plano de ondas vivo, ADRs, runbooks, relatórios e evidências | TESTADA | `docs/PLANO-EXECUCAO-ONDAS.md` (atualizado até Onda 9), `docs/ONDA-1-DIAGNOSTICO.md`, `docs/architecture/adr/ADR-0002-site-e-vendas-online.md`, `ADR-0003-mapa-canonico-despacho.md`, `docs/server-app/TLS_CA_RUNBOOK.md`, `docs/home-server/ONDA-8-BACKUPS-TAREFAS-COMMUNITY-SCRIPTS.md`, este relatório |
-| 25 | Git e produção: commits pequenos, sem reset --hard/force-push; deploy/restart/migração só com backup+rollback+autorização; bloqueios `[!]` registrados | TESTADA (local) / NÃO PUBLICADA | Commits incrementais `01ccb93`, `97089a1`, `240543a`, `5a6c276`, `b3e9e0b`, `b827f9a` + commit final deste relatório; `git status` limpo; nenhum deploy/restart/migração/remoção de tarefa executado; push para `origin/main` tentado ao final (resultado na seção 8) |
+| 25 | Git e produção: commits pequenos, sem reset --hard/force-push; deploy/restart/migração só com backup+rollback+autorização; bloqueios `[!]` registrados | TESTADA (local) / NÃO PUBLICADA | Commits incrementais `01ccb93`, `97089a1`, `240543a`, `5a6c276`, `b3e9e0b`, `b827f9a`, `b88cdc2`, `40ad97b` + commits da finalização; nenhum deploy/restart/migração/remoção de tarefa executado; bloqueios `[!]` atualizados na seção 9 |
 
-## 6. Bloqueios externos `[!]` (não homologados/publicados)
+## 6. Bloqueios externos `[!]` (estado em 2026-12-25 após a finalização)
 
-1. `[!]` **WhatsApp `secondary`**: credencial real de conta ausente (`service-credentials.missing`); aguarda proprietário. `baileys_auth/` sem sessão no container em 25/12.
+> A lista abaixo foi reconciliada com a execução de finalização das 13:00–13:50 UTC-3.
+> Evidências completas: `docs/home-server/FINALIZACAO-SSD-RESTORE-2026-12.md`.
+
+1. `[!]` **WhatsApp `secondary`**: credencial real de conta ausente (`service-credentials.missing`); aguarda proprietário. `baileys_auth/` continua vazio no container (25/12).
 2. `[!]` **Coordenada oficial do depósito**: não informada; marcador do mapa permanece oculto e roteamento real não configurado (`OSRM_BASE_URL` vazio).
-3. `[!]` **Catálogo/dados comerciais reais**: tenant `default` sem produtos; catálogo público vazio; nada inventado.
-4. `[!]` **CA interna no host + validação TLS contra Caddy real**: exige ação/autorização no Windows; por ora só `GASFLOW_SERVER_CA_PATH` documentado; `TLS_CA_RUNBOOK.md`.
-5. `[!]` **Instalador Windows NSIS novo**: Smart App Control/Code Integrity bloqueia NSIS não assinado (`spawn UNKNOWN`); sem certificado Authenticode.
-6. `[!]` **Tarefas de backup legadas**: `GasFlow Backup Internal` e `GasFlow Backup Internal Watchdog` ainda habilitadas; `consolidate-backup-tasks.ps1 -Apply` exige autorização.
-7. `[!]` **Backup oficial**: execução de 25/12 falhou (`0xC000013A`); último bundle válido é `20261224-132146`; não há watchdog do backup oficial.
-8. `[!]` **Segunda cópia/off-host (DR)**: `Z:` ausente; `sync-official-ssd.ps1` retorna exit 0 silencioso; sem cópia física externa.
-9. `[!]` **Retenção automática/limpeza**: `official/` acumula 20 diretórios (6 vazios, 1 sem `SHA256SUMS`); limpeza não aplicada.
-10. `[!]` **`.env.production` em texto claro** em `C:\GasFlowBackups\env-backups`; não lido/copiado; requer proteção/revisão do proprietário.
-11. `[!]` **RTO de desastre**: apenas tempo de `pg_restore` medido (1,10 s; ciclo de 27,6 s em ensaio anterior); RTO de recuperação completa não homologado.
-12. `[!]` **E2E Playwright**: `e2e/node_modules` ausente; suíte E2E não executada nesta Onda 9.
-13. `[!]` **Deploy/publicação em produção**: não executado (gate obrigatório de backup validado + rollback + autorização).
-14. `[!]` **Push `origin/main`**: ver seção 8 (resultado real da tentativa).
+3. `[!]` **Catálogo/dados comerciais reais**: tenant `default` sem produtos; catálogo público `[]` e `ordering_enabled:false`; nada inventado.
+4. **RESOLVIDO** — **CA interna no host + TLS contra Caddy real**: CA pública exportada para `%LOCALAPPDATA%\GasFlow\caddy-root-ca.crt`; já presente em `Cert:\CurrentUser\Root` (thumbprint `FED7EBC1EEA8F372665EFEFFC28A6BBBE22F9B0C`); `GASFLOW_SERVER_CA_PATH` definido em `HKCU:\Environment`; `/health` e `/ready` reais retornam 200 com validação estrita (`Invoke-WebRequest`, Node `https` e `probeStatus`/`probeReady` do `server-app`). `curl.exe` schannel exige `--ssl-no-revoke` (CA interna sem CRL/OCSP).
+5. `[!]` **Instalador Windows NSIS novo**: Smart App Control ativo (`VerifiedAndReputablePolicyState=1`) e nenhum certificado Authenticode neste host; NSIS novo continua bloqueado. Não foi gerado ZIP portátil em definitivo (o ZIP de teste foi removido a pedido do proprietário).
+6. `[!]` **Tarefas de backup legadas**: `GasFlow Backup Internal` e `GasFlow Backup Internal Watchdog` seguem Ready; `consolidate-backup-tasks.ps1` apenas em dry-run (`NO_CHANGES`, `tasks_to_disable=2`); `-Apply` exige réplica externa comprovada + autorização.
+7. **RESOLVIDO** — **Backup oficial local**: `backup-official.ps1` v2 executado manualmente em 25/12 13:02 UTC-3 → bundle `20261225-130211` `COMPLETO` (manifesto, `SHA256SUMS`, `MANIFEST.sha256`, `STATUS`), `verify-official-backup.ps1` exit 0; restore isolado do bundle novo exit 0. `[!]` **Watchdog do backup oficial ainda não instalado**.
+8. `[!]` **Segunda cópia/off-host (DR)**: SSD `Z:` reconectado e identificado (serial `116AC2101219`, GUID atual `27b24345-6346-4af5-99c2-1a60916597ea`), mas `C:` e `Z:` estão sem BitLocker e não há chave pública GPG; `sync-official-ssd.ps1` recusa copiar o bundle novo em texto claro (`SSD_STATE=ENCRYPTION_REQUIRED`, exit 6). O bundle legado no SSD (`20261224-132146`) foi restaurado com sucesso em teste isolado. Cópia externa do backup atual: pendente de credencial de cifragem.
+9. `[!]` **Retenção automática/limpeza**: `official/` acumula diretórios antigos e parciais; nenhuma limpeza aplicada.
+10. `[!]` **`.env.production` em texto claro** em `C:\GasFlowBackups\env-backups`: ACL restringida a `SYSTEM`, `Administradores` e `marcos-gas\marcos gas` (rollback em `C:\ProgramData\GasFlow\acl-backups\env-backups-acl-20261225-131655.txt`); conteúdo não foi lido nem apagado e continua sem cifragem em repouso.
+11. `[!]` **RTO de desastre**: ensaios isolados medidos (`pg_restore` 1–2 s; ciclo 17 s incluindo subida de Postgres e cópia); RTO completo de desastre não homologado.
+12. **RESOLVIDO** — **E2E Playwright**: `npm ci` + Chromium 1259 instalados; stack isolado `docker-compose.e2e.yml` (`127.0.0.1:8080`, projeto `gasflow-e2e-verify`, volume novo) → **21 passed, 1 skipped, 0 failed**, exit 0, 3,2 min; 1 skipped = sessão WhatsApp pareada (`E2E_WHATSAPP_CONNECTED=1`); stack removido com `down -v`.
+13. `[!]` **Deploy/publicação em produção**: não executado (gate obrigatório de backup externo cifrado + rollback + autorização).
+14. **RESOLVIDO** — **Push `origin/main`**: ver seção 8 (push não destrutivo concluído até `40ad97b`; novos commits da finalização listados na seção 9).
 
-## 7. Riscos e recomendações (sem alteração nesta sessão)
+## 7. Riscos e recomendações (atualizado em 2026-12-25)
 
-- Corrigir `backup-official.ps1` para gravar `manifest.json`/`status.json`, remover lock em `finally` e excluir `wwebjs_auth` legado.
-- Instalar watchdog baseado em `verify-official-backup.ps1` (RPO 26 h) e transformar ausência de `Z:` em alerta.
-- Aplicar retenção 7 diários / 4 semanais / 6 mensais somente após validar hashes e com autorização.
-- Restringir ACL/criptografar `C:\GasFlowBackups\env-backups` e revisar tarefas legadas.
-- Homologar CA/NSIS/credenciais e executar deploy somente com o gate completo.
+- `[!]` Definir a credencial de cifragem do backup (BitLocker no SSD com recovery key guardada fora do SSD, ou chave pública GPG) para liberar `sync-official-ssd.ps1` e replicar o bundle novo.
+- `[!]` Após a réplica externa ficar comprovada, desabilitar as tarefas legadas com `consolidate-backup-tasks.ps1 -Apply` (exporta XML antes) e instalar watchdog baseado em `verify-official-backup.ps1` (RPO 26 h).
+- `[!]` Aplicar retenção 7 diários / 4 semanais / 6 mensais somente após validar hashes e com autorização; preservar bundles parciais para diagnóstico.
+- `[!]` Cifrar/proteger o `.env.production` em `env-backups` (ACL já restrita); a CA TLS já foi validada e está documentada no runbook.
+- `[!]` Homologar credenciais/coordenadas/catálogo/NSIS e executar deploy somente com o gate completo.
 
 ## 8. Estado final do Git
 
 - Commits da missão na `main`: `01ccb93`, `97089a1`, `240543a`, `5a6c276`, `b3e9e0b`, `b827f9a`, `b88cdc2` + commit deste relatório.
 - `origin/main` antes do push: `01ccb93`.
 - Resultado do push não destrutivo (`git push origin main`): executado após os commits desta missão; credencial validada com `GIT_TERMINAL_PROMPT=0 git push --dry-run origin main` → `01ccb93..b88cdc2 main -> main`, exit 0. Push real concluído no encerramento (sem force-push).
+
+## 9. Finalização operacional — 2026-12-25 (SSD, restore, TLS, ACL, E2E)
+
+Esta seção separa o que foi validado antes, o que foi reexecutado agora e o que
+continua bloqueado. Detalhes completos e hashes em
+`docs/home-server/FINALIZACAO-SSD-RESTORE-2026-12.md`.
+
+### 9.1 O que mudou neste ciclo
+
+| Item | Resultado real (25/12, ~13:00–13:50 UTC-3) |
+|---|---|
+| SSD externo | `Disk 1` USB `Mass Storage Device`, serial `116AC2101219`, saúde `Healthy`, não é disco de sistema/boot; volume `Z:` `GASFLOW-BACKUP` NTFS, GUID atual `27b24345-6346-4af5-99c2-1a60916597ea` (substitui o GUID histórico `0a2a0bd7-...`); identidade host-only em `C:\ProgramData\GasFlow\backup-ssd.identity.json` |
+| Backup oficial local | Script reescrito; execução manual 13:02 UTC-3 → `C:\GasFlowBackups\official\20261225-130211` `STATUS=COMPLETO`, `LOCAL=OK`, exit 0; `manifest.json` SHA-256 `e0a2c279...c02970b05e`; `postgres/postgres.dump` SHA-256 `5222d543...ac67ca72`; `whatsapp/app.db` SHA-256 `72ad0a89...b5ee025` (`VACUUM INTO`, `quick_check=ok`); `sha256sum -c SHA256SUMS` 11 OK |
+| Verificação | `verify-official-backup.ps1` v2: `LATEST_VALID_BUNDLE=...\20261225-130211`, `SHA256_VERIFIED=OK`, `STATUS=OK`, exit 0 |
+| Testes dos scripts | `deploy/home-server/tests/test-official-backup-ps.ps1`: **12 passed / 0 failed** (verify v2/legado/stale/incomplete/hash; sync identidade ausente/volume ausente/serial divergente/gate cifragem/UP_TO_DATE; backup lock ativo/lock órfão/falha/histórico) |
+| Réplica no SSD | **Bloqueada pelo gate de cifragem**: `C:` e `Z:` sem BitLocker (`FullyDecrypted`, proteção Off) e sem chave pública GPG; `sync-official-ssd.ps1` retorna `SSD_IDENTITY=OK` e `SSD_STATE=ENCRYPTION_REQUIRED`, exit 6, sem gravar dados sensíveis em texto claro |
+| Restore a partir do SSD | Bundle legado `Z:\GasFlowBackups\official\20261224-132146`: hashes conferidos; `postgres:16-alpine` temporário (`--network none`, `--tmpfs`, sem porta/volume de produção) com `pg_restore --no-owner --no-privileges --exit-on-error` a partir do dump lido do SSD → exit 0, 2 s, 86 tabelas, 381 índices, 671 constraints, `alembic_version=c4d5e6f7a8b9`, contagens `tenants=4,users=6,products=6,orders=5,order_items=5,inventory=4` iguais à produção; `whatsapp.tgz` extraído em temp → `quick_check=ok`, 13 tabelas, `lists=10`; ciclo total 17 s; container temporário removido |
+| Restore do bundle novo (local) | Exit 0, 1 s, 86 tabelas, head `c4d5e6f7a8b9`, mesmas contagens; `whatsapp/app.db` do snapshot `quick_check=ok`; `docker compose config --quiet` com `--env-file .env.production` → exit 0 |
+| `.env.production` em `env-backups` | ACL restringida a `SYSTEM`, `Administradores` e `marcos-gas\marcos gas`; `Usuários`/`Usuários autenticados` removidos; ACL anterior salva em `C:\ProgramData\GasFlow\acl-backups\env-backups-acl-20261225-131655.txt`; arquivo 6.074 B, SHA-256 `F34D1BEC...8C2710A`, não lido/imprimido; conteúdo continua em texto claro |
+| TLS Windows | CA raiz `CN=Caddy Local Authority - 2026 ECC Root` (fingerprint SHA-256 `09:D2:E6:...FF:A4:98`, válida até 2036-10-27); CA pública em `%LOCALAPPDATA%\GasFlow\caddy-root-ca.crt`; já presente em `Cert:\CurrentUser\Root` (thumbprint `FED7EBC1EEA8F372665EFEFFC28A6BBBE22F9B0C`, `STORE_ACTION=NONE`); `GASFLOW_SERVER_CA_PATH` em `HKCU:\Environment`; registro/rollback em `C:\ProgramData\GasFlow\tls-ca-install.json`; `Invoke-WebRequest` `/health` e `/ready` = 200; Node `https` estrito com CA = 200/200; `probeStatus`/`probeReady` do `server-app` = `ok:true,status:200`; `curl.exe` schannel 200 com `--ssl-no-revoke` (`VERIFY=0`; sem a opção falha em `CRYPT_E_NO_REVOCATION_CHECK`); certificado do servidor tem SAN `DNS:gasflow.home` e validade de 12 h renovada pelo Caddy |
+| Tarefas | Nenhuma alterada; `GasFlow Official Backup` Ready (próxima 26/12 03:15); `GasFlow Official SSD Sync` Ready (próxima 25/12 13:34; passará a reports exit 6 enquanto não houver cifragem); `GasFlow Backup Internal`/`Watchdog` seguem Ready; `consolidate-backup-tasks.ps1` dry-run `DRY_RUN=NO_CHANGES tasks_to_disable=2` |
+| E2E Playwright | `npm ci` (3 pacotes) + `npx playwright install chromium` (Chromium `1259`); stack isolado `docker-compose.e2e.yml` em projeto `gasflow-e2e-verify` (`127.0.0.1:8080`, volume novo; primeira tentativa em volume antigo falhou por banco `gasflow_e2e_core` ausente); `npx playwright test` → **21 passed, 1 skipped, 0 failed**, exit 0, 3,2 min; skip = sessão WhatsApp pareada (`E2E_WHATSAPP_CONNECTED=1`); stack removido com `down -v` |
+| Server-app (revalidação) | `npm run typecheck` exit 0; `npm run test:all` → **32 + 21 + 10 passed, 0 failed** |
+| Desktop portátil | ZIP de `win-unpacked` gerado e depois **removido a pedido do proprietário**; nenhum ZIP remanescente desta tarefa; NSIS novo continua bloqueado por Smart App Control (`VerifiedAndReputablePolicyState=1`) e ausência de certificado Authenticode |
+| Produção | 6 containers `healthy` durante toda a execução; `docker ps` final manteve `gasflow-frontend/backend/caddy/whatsapp/postgres/redis` com uptime crescente (sem restart); nenhum deploy/migração/remoção de tarefa; Zrok/Caddy/rede preservados |
+
+### 9.2 Bloqueios que permanecem `[!]`
+
+- `[!]` Réplica externa do backup novo no SSD: exige BitLocker com recovery key guardada fora do SSD ou chave pública GPG de backup.
+- `[!]` `.env.production` em texto claro (ACL já restrita; cifragem depende da mesma credencial).
+- `[!]` Tarefas legadas de backup (`-Apply` só após réplica externa comprovada) e watchdog oficial (`verify-official-backup.ps1` a cada ciclo/RPO 26 h).
+- `[!]` Retenção automática, limpeza de bundles antigos/parciais e RTO completo de desastre.
+- `[!]` Credencial WhatsApp `secondary` + pareamento/QR presencial (`baileys_auth` vazio).
+- `[!]` Coordenada oficial do depósito e catálogo/dados comerciais reais (tenant `default` vazio; `ordering_enabled=false`; P45 bloqueado).
+- `[!]` Instalador NSIS assinado (SAC ativo, sem Authenticode).
+- `[!]` Deploy/restart/migração em produção (gate formal: cópia externa cifrada + restore a partir dela + rollback + autorização).
+
+### 9.3 Declaração de estado
+
+GasFlow está **pronto para operação com limitações**: stack atual saudável, código/testes
+aprovados, TLS validado no host e há backup local verificado + restore a partir do SSD
+comprovado. **Não está pronto para deploy/publicação** até o backup atual ser replicado
+cifrado ao SSD, o restore a partir dessa cópia ser aprovado e o proprietário autorizar.

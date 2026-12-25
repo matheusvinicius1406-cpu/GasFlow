@@ -936,3 +936,28 @@ docker exec gasflow-restore pg_restore -U gasflow_lab -d gasflow_restore \
 4. Rodar `backup-ssd.sh --self-check` e depois uma execução completa.
 
 `backup-ssd.sh` aceita qualquer identidade; nada do código precisa ser revertido.
+
+---
+
+## 18. Atualização 2026-12-25 — SSD reconectado (identidade atual)
+
+- SSD externo reconectado em `Z:` (`GASFLOW-BACKUP`, NTFS, disco USB
+  `Mass Storage Device`, serial `116AC2101219`, `Disk 1`, não é disco de
+  sistema/boot, saúde `Healthy`).
+- **O GUID do volume mudou**: atual `27b24345-6346-4af5-99c2-1a60916597ea`
+  (o valor histórico `0a2a0bd7-a43f-4010-8908-4bfb0cafc5b5` não corresponde mais
+  ao volume montado). A identidade atual foi gravada em
+  `C:\ProgramData\GasFlow\backup-ssd.identity.json`; o marcador `.gasflow-ssd-id`
+  na raiz do SSD confere com `C:\ProgramData\GasFlow\ssd-id`.
+- Nada foi formatado, particionado ou apagado; bundles históricos em
+  `Z:\GasFlowBackups\official` (até `20261224-132146`) foram preservados.
+- `C:` e `Z:` estão sem BitLocker (`FullyDecrypted`, proteção Off) e não há
+  chave pública GPG de backup. Por isso `sync-official-ssd.ps1` recusa copiar o
+  bundle novo em texto claro (`SSD_STATE=ENCRYPTION_REQUIRED`, exit 6). É
+  necessário o proprietário definir a cifragem (BitLocker com recovery key
+  guardada fora do SSD, ou chave pública GPG).
+- O bundle legado do SSD foi testado: hashes conferidos, `pg_restore` isolado
+  exit 0 (86 tabelas, `alembic=c4d5e6f7a8b9`), `whatsapp.tgz` `quick_check=ok`.
+- Fluxo oficial Windows atualizado (`backup-official.ps1` v2, `sync-official-ssd.ps1`,
+  `verify-official-backup.ps1`) — ver
+  `docs/home-server/FINALIZACAO-SSD-RESTORE-2026-12.md`.
