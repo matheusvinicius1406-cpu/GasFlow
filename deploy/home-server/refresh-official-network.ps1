@@ -24,6 +24,12 @@ foreach ($key in $map.Keys) {
 }
 Set-Content -Encoding ascii $envFile $lines
 
+# Mantem o arquivo de segredos restrito em repouso (o diretorio pai tem ACL ampla).
+try {
+    $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    & icacls $envFile /inheritance:r /grant:r "*${sid}:(F)" '*S-1-5-32-544:(F)' '*S-1-5-18:(F)' | Out-Null
+} catch { }
+
 foreach ($port in @(80, 443)) {
     netsh interface portproxy delete v4tov4 listenaddress="$ipv4" listenport="$port" 2>$null | Out-Null
     netsh interface portproxy add v4tov4 listenaddress="$ipv4" listenport="$port" connectaddress="127.0.0.1" connectport="$port" | Out-Null

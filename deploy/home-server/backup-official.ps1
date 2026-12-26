@@ -3,7 +3,8 @@ param(
     [string]$StateDir = 'C:\ProgramData\GasFlow',
     [string]$ComposeProject = 'gasflow-home-server',
     [int]$PgTimeoutSeconds = 180,
-    [int]$WaTimeoutSeconds = 120
+    [int]$WaTimeoutSeconds = 120,
+    [int]$DockerWaitSeconds = 180
 )
 
 # GasFlow — backup oficial da stack do Home Server.
@@ -17,6 +18,8 @@ param(
 # - Publica manifest.json, SHA256SUMS, MANIFEST.sha256, STATUS e historico
 #   append-only (status.jsonl) em StateDir.
 # - Lock atomico, timeout e liberacao do lock em try/finally.
+# - -DockerWaitSeconds (default 180): espera limitada por daemon/container
+#   saudavel antes de falhar (evita falha transitoria de pos-boot).
 #
 # Exit: 0 = COMPLETO ou ALREADY_RUNNING; 1 = FALHOU; 2 = preflight invalido.
 
@@ -100,6 +103,22 @@ function Get-DockerContainer([string]$service) {
     }
 }
 
+function Wait-DockerContainer([string]$service, [int]$TimeoutSeconds) {
+    # Aguarda o daemon/containers ficarem prontos (ex.: inicio de sessao/pos-boot).
+    # Com TimeoutSeconds=0 faz uma unica tentativa. Falha real continua com exit 1.
+    $deadline = (Get-Date).AddSeconds([Math]::Max(0, $TimeoutSeconds))
+    while ($true) {
+        try {
+            return Get-DockerContainer $service
+        }
+        catch {
+            $lastError = $_.Exception.Message
+            if ((Get-Date) -ge $deadline) { throw $lastError }
+            Start-Sleep -Seconds 5
+        }
+    }
+}
+
 function Get-ContainerEnv([string]$name) {
     $r = Invoke-Docker @('inspect', '--format', '{{range .Config.Env}}{{println .}}{{end}}', $name) 30
     if ($r.ExitCode -ne 0) { throw "nao foi possivel ler as variaveis do container $name" }
@@ -170,9 +189,9 @@ try {
         New-Item -ItemType Directory -Force -Path (Join-Path $target $sub) | Out-Null
     }
 
-    # Preflight: docker + containers saudaveis.
-    $pg = Get-DockerContainer 'postgres'
-    $wa = Get-DockerContainer 'whatsapp'
+    # Preflight: docker + containers saudaveis (com espera limitada).
+    $pg = Wait-DockerContainer 'postgres' $DockerWaitSeconds
+    $wa = Wait-DockerContainer 'whatsapp' $DockerWaitSeconds
     $containers = @($pg, $wa)
 
     $pgEnv = Get-ContainerEnv $pg.Name

@@ -90,7 +90,15 @@ try {
     Assert-True ($r.Exit -eq 4 -and $r.Text -match 'SSD_STATE=ABSENT') 'sync: volume ausente => exit 4/ABSENT'
 
     $hasReal = Test-Path -LiteralPath $RealIdentityPath
+    $realSsdPresent = $false
     if ($hasReal) {
+        $real = Get-Content -Raw -LiteralPath $RealIdentityPath | ConvertFrom-Json
+        # Testes que dependem do SSD fisico so rodam quando o volume real esta montado.
+        $realSsdPresent = @(Get-Volume -ErrorAction SilentlyContinue | Where-Object {
+            $_.DriveLetter -and $_.UniqueId -and ($_.UniqueId -match [regex]::Escape($real.volume_guid))
+        }).Count -gt 0
+    }
+    if ($hasReal -and $realSsdPresent) {
         $real = Get-Content -Raw -LiteralPath $RealIdentityPath | ConvertFrom-Json
         $wrongSerial = Join-Path $tmpRoot 'wrong-serial.json'
         $obj = [ordered]@{
@@ -109,6 +117,9 @@ try {
         $r = Invoke-Script $sync @('-IdentityPath', $RealIdentityPath, '-SourceRoot', $emptySource, '-StateDir', $state)
         Assert-True ($r.Exit -eq 0 -and $r.Text -match 'SSD_STATE=UP_TO_DATE') 'sync: nada novo => UP_TO_DATE exit 0'
     }
+    elseif ($hasReal) {
+        Write-Output 'SKIP sync: SSD real (identidade valida) nao esta montado neste momento'
+    }
     else {
         Write-Output 'SKIP sync: identidade real ausente neste host'
     }
@@ -125,7 +136,7 @@ try {
     New-Item -ItemType Directory -Force -Path $deadState | Out-Null
     Write-File (Join-Path $deadState 'backup-official.lock') '999999'
     $failRoot = Join-Path $tmpRoot 'fail-root'
-    $r = Invoke-Script $backup @('-BackupRoot', $failRoot, '-StateDir', $deadState, '-ComposeProject', 'projeto-inexistente-teste')
+    $r = Invoke-Script $backup @('-BackupRoot', $failRoot, '-StateDir', $deadState, '-ComposeProject', 'projeto-inexistente-teste', '-DockerWaitSeconds', '0')
     $statusFile = Get-ChildItem -LiteralPath $failRoot -Directory -ErrorAction SilentlyContinue | Select-Object -First 1
     $statusText = if ($statusFile) { (Get-Content -Raw -LiteralPath (Join-Path $statusFile.FullName 'STATUS') -ErrorAction SilentlyContinue) } else { '' }
     $lockGone = -not (Test-Path -LiteralPath (Join-Path $deadState 'backup-official.lock'))
