@@ -26,10 +26,10 @@ services:
       test: ["CMD-SHELL", "pg_isready -U gasflow -d gasflow_e2e_core"]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 30
       # initdb num container frio (runner compartilhado) pode passar dos 50s
       # do retries × interval.
-      start_period: 30s
+      start_period: 180s
     restart: unless-stopped
     networks:
       - internal
