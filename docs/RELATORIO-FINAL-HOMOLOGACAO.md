@@ -335,3 +335,45 @@ Detalhes completos em `docs/home-server/FINALIZACAO-SSD-RESTORE-2026-12.md` §11
   `AUTORIZO CRIPTOGRAFAR Z:` e Fases 3–7. Logs `phase0-*.log` em
   `C:\ProgramData\GasFlow\logs\finalizacao-20261226\`; detalhes em
   `docs/home-server/FINALIZACAO-SSD-RESTORE-2026-12.md` §13.
+
+## 13. Homologação visual do Desktop — 2026-12-26 (tarde, UTC-3)
+
+- **Ambiente:** Electron de desenvolvimento do repositório
+  (`desktop/node_modules/electron/dist/electron.exe --remote-debugging-port=9222`)
+  com backend local em `127.0.0.1:8000` e o mesmo `userData`
+  (`%APPDATA%\gasflow-desktop`). Evidências, logs e screenshots em
+  `C:\ProgramData\GasFlow\logs\desktop-validation-20261226\`. Nenhum pedido,
+  cliente, produto, sessão WhatsApp ou dado local foi criado/alterado.
+- **Problemas corrigidos:**
+  1. **Erro JavaScript `EPIPE` no main process:** `logger.ts` ganhou guarda para
+     streams fechados (`stdout`/`stderr`) e desativa o transporte de console do
+     `electron-log` sem TTY; o log em arquivo continua funcionando. `desktop build`
+     regenerou `dist/main/logger.js`.
+  2. **Fontes bloqueadas por CSP:** `style-src` permite
+     `https://fonts.googleapis.com` e `font-src` permite
+     `https://fonts.gstatic.com`; teste adicionado em `test_spa_serving.py`.
+     `document.fonts.check` confirmou Sora e Inter carregadas.
+  3. **404 em Conferências & Devoluções:** `stock_control_router` passou a ser
+     registrado antes de `inventory_router`, evitando que
+     `GET /inventory/{product_codigo}` capture `/inventory/conferences` e
+     `/inventory/returns`; teste de regressão em
+     `test_stock_conference_returns.py`.
+  4. **Logout inesperado após 60 min:** a rotação em `/auth/refresh` agora desliza
+     `auth_sessions.expires_at` pelo TTL da sessão, mantendo o contrato de que
+     sessão já expirada não renova e preservando o refresh de 7 dias; teste de
+     regressão em `test_operator_jwt.py`.
+- **Telas inspecionadas sem erros de console/rede:** Dashboard, WhatsApp
+  (Conversas, Contas & Conexão, Contatos, Organizador, Renomeador, Listas, Base
+  WhatsApp, Campanhas, Automações), Pedidos, Central de Despacho, Entregas,
+  Motoristas, Clientes (Lista, Segmentos, Recompra, Cupons), Produtos, Estoque,
+  Conferências & Devoluções, Notas de Compra, Financeiro (Visão Geral e todas as
+  abas), Site e Vendas Online e Configurações (Geral, Comerciais, Integrações,
+  Usuários, Auditoria, Backup, Automações, IA).
+- **Revalidação:** Desktop `npm test` 172/172, `typecheck` e `build` OK;
+  frontend 594/594; server-app 32/32; backend foco auth/estoque/SPA 136/136 +
+  93/93 (middleware, matriz negativa, persistência, inventário e atomicidade de
+  produto).
+- **Observação (sem alteração de dados):** a tela Estoque mostra `0 produtos no
+  inventário` porque a tabela `inventory` local não tem linhas para os 2 produtos
+  legados com estoque 0 (seed anterior à Fase 7); não foi feito backfill para
+  preservar os dados locais. O Desktop permaneceu aberto e funcional ao final.

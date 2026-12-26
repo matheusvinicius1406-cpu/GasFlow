@@ -19,6 +19,8 @@ def test_html_response_allows_inline_boot_splash():
     assert "'unsafe-inline'" in response.headers["Content-Security-Policy"]
     assert response.headers["X-Frame-Options"] == "DENY"
     assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert "https://fonts.googleapis.com" in response.headers["Content-Security-Policy"]
+    assert "https://fonts.gstatic.com" in response.headers["Content-Security-Policy"]
 
 
 def test_api_response_keeps_strict_policy():

@@ -328,3 +328,17 @@ def test_return_pending_inspection_never_sellable_then_approved_or_rejected(clie
         json={"decision": "REJECTED", "reason": "mudou de ideia"},
     )
     assert conflict.status_code == 409
+
+
+def test_stock_control_list_routes_are_not_shadowed_by_inventory_product_route(
+    client, admin_headers
+):
+    """Regressão: GET /inventory/{product_codigo} não pode capturar as rotas
+    estáticas /inventory/conferences e /inventory/returns (era 404 na UI)."""
+    conferences = client.get("/inventory/conferences", headers=admin_headers)
+    assert conferences.status_code == 200, conferences.text
+    assert isinstance(conferences.json().get("items"), list)
+
+    returns = client.get("/inventory/returns", headers=admin_headers)
+    assert returns.status_code == 200, returns.text
+    assert isinstance(returns.json().get("items"), list)

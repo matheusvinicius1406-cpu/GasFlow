@@ -381,8 +381,11 @@ _root_api_routers = [
     products_router,
     delivery_router,
     whatsapp_router,
-    inventory_router,
+    # stock_control_router antes de inventory_router: as rotas estáticas
+    # /inventory/conferences e /inventory/returns não podem ser capturadas por
+    # GET /inventory/{product_codigo} (declarado no inventory_router).
     stock_control_router,
+    inventory_router,
     finance_router,
     ai_router,
     whatsapp_gateway_router,

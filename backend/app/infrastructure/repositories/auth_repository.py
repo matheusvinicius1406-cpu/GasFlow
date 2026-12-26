@@ -288,10 +288,13 @@ class SQLAlchemySessionRepository:
         prev_hash: str,
         new_hash: str,
         new_expires_at: datetime,
+        session_expires_at: Optional[datetime] = None,
     ) -> bool:
         """Troca o refresh mantendo o anterior em ``refresh_prev_hash``.
 
         Guardar o anterior é o que permite detectar reuso depois da rotação.
+        ``session_expires_at`` desliza a validade da sessão a cada renovação:
+        sem isso a sessão morria no TTL fixo do login mesmo com refresh válido.
         """
         model = self.get_by_id(session_id)
         if not model:
@@ -299,6 +302,8 @@ class SQLAlchemySessionRepository:
         model.refresh_prev_hash = prev_hash
         model.refresh_token_hash = new_hash
         model.refresh_expires_at = new_expires_at
+        if session_expires_at is not None:
+            model.expires_at = session_expires_at
         model.refresh_rotated_at = datetime.utcnow()
         self.db.commit()
         return True

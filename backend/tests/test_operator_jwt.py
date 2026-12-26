@@ -220,6 +220,32 @@ class TestRefresh:
         db.commit()
         assert auth_service.refresh_session(result["refresh_token"]) is None
 
+    def test_refresh_slides_session_expiry(self, db, auth_service):
+        """Regressão: rotação precisa estender ``expires_at`` da sessão.
+
+        Antes a sessão morria no TTL fixo do login (60 min) mesmo com refresh
+        válido por 7 dias: o console levava 401 no refresh e caía no login.
+        """
+        result = _login(auth_service)
+        repo = SQLAlchemySessionRepository(db)
+        model, _ = repo.find_by_refresh_hash(
+            operator_token.hash_refresh_token(result["refresh_token"])
+        )
+        model.expires_at = datetime.utcnow() + timedelta(seconds=5)
+        db.commit()
+
+        second = auth_service.refresh_session(result["refresh_token"])
+        assert second is not None
+
+        db.expire_all()
+        refreshed_model, _ = repo.find_by_refresh_hash(
+            operator_token.hash_refresh_token(second["refresh_token"])
+        )
+        assert refreshed_model.expires_at > datetime.utcnow() + timedelta(
+            minutes=auth_service.SESSION_TTL_MINUTES - 1
+        )
+        assert auth_service.validate_token(second["access_token"]) is not None
+
     def test_refresh_reissues_tenant_and_role(self, auth_service):
         result = _login(auth_service)
         refreshed = auth_service.refresh_session(result["refresh_token"])

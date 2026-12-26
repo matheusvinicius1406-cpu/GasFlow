@@ -979,11 +979,13 @@ class AuthService:
             return None
 
         new_refresh = operator_token.generate_refresh_token()
+        now = datetime.utcnow()
         repo.rotate_refresh(
             session_model.id,
             presented_hash,
             operator_token.hash_refresh_token(new_refresh),
             operator_token.refresh_expiry(),
+            session_expires_at=now + timedelta(minutes=self.SESSION_TTL_MINUTES),
         )
         access_token = operator_token.issue_access_token(
             user_id=user.id,
