@@ -1002,3 +1002,55 @@ docker exec gasflow-restore pg_restore -U gasflow_lab -d gasflow_restore \
   `C:\ProgramData\GasFlow\logs\backup-watchdog.log`; tarefa não instalada.
 - **Logs:** `C:\ProgramData\GasFlow\logs\finalizacao-20261226\`
   (`verify-official-backup`, `prune-dryrun`, `sync-ssd`, testes PS).
+
+## 21. Quarto ciclo — 2026-12-26 (auditoria para criptografia; bloqueado)
+
+- **Veredito:** `BLOQUEADO / PENDENTE DO PROPRIETÁRIO`. Fase 0 concluída;
+  criptografia **não iniciada**; nenhuma recovery key gerada ou armazenada;
+  `AUTORIZO CRIPTOGRAFAR Z:` não solicitado; `C:` e `Z:` intactos.
+- **Identidade:** `Disk 1` `Mass Storage Device`, serial `116AC2101219`, USB,
+  GPT, Healthy/Online; `Z:` `GASFLOW-BACKUP` NTFS Healthy, GUID
+  `27b24345-6346-4af5-99c2-1a60916597ea`, 120.016.859.136 bytes (111,77 GiB),
+  118.810.701.824 livres; marcador `.gasflow-ssd-id` confere; host
+  `MARCOS-GAS` (`marcos gas`, admin), Windows 11 Home Single Language build
+  26300 (`CoreSingleLanguage`).
+- **BitLocker:** `C:` e `Z:` `FullyDecrypted`, `ProtectionStatus=Off`,
+  `EncryptionMethod=None`, sem protetores, auto-unlock desabilitado
+  (`Get-BitLockerVolume`/`manage-bde -status Z:`); WMI `Z:` `VolumeType=2`.
+  Feature opcional `BitLocker` `Enabled`, mas edição Home não suporta
+  habilitar BitLocker To Go (documentação Microsoft: Pro/Enterprise/Pro
+  Education/SE/Education); nenhuma ativação tentada. Método planejado (não
+  executado): XTS-AES 256, volume inteiro, senha + recovery password 48
+  dígitos, sem auto-unlock; `gpg --list-keys` vazio. Método efetivo: `Nenhum`.
+- **Saúde:** `Get-PhysicalDisk` Healthy/OK, contadores 0 erros, 31 °C,
+  `PowerOnHours=3491`; `chkdsk Z:` somente leitura exit 0, sem problemas,
+  0 KB defeituosos, volume não sujo. **Instabilidade USB:** 123 eventos
+  disco/NTFS em 7 dias (20, 22, 24 e 25/12; último 25/12 12:39:34 gravação
+  interrompida no GUID atual) e desconexão em 26/12 ~09:15–09:50 → gate de
+  Fase 0 reprovado.
+- **Cópia independente:** `C:\GasFlowBackups\ssd-pre-encryption-20261226`
+  (robocopy exit 1 = OK, 11.368 arquivos, 1.022,75 MiB, 0 falhas;
+  `COPY_VERIFY match=11368 diff=0 missing=0`; `SHA256SUMS-ssd.txt` + manifesto
+  `phase0-ssd-source-sha256.txt` SHA-256
+  `d737260dbc64f23b688edc10ef67cb611b2ded23ae51b70744a71c9d79ac3318`; ACL
+  restrita a `SYSTEM`, `Administradores`, `marcos-gas\marcos gas`). Cópia
+  local prévia: 11.356 iguais, 0 divergentes, 8 ausentes (6 `lab\daily` GPG +
+  2 de `official\gasflow-pre-migration-20261224T153621Z-715484e7`).
+- **Backup/sync/restore:** `verify-official-backup.ps1` `STATUS=OK`,
+  `LATEST_VALID_BUNDLE=20261226-095324`, `AGE_HOURS=2.63` (exit 0);
+  `sync-official-ssd.ps1` `SSD_IDENTITY=OK`, `SSD_STATE=ENCRYPTION_REQUIRED`,
+  exit 6, sem cópia nova; SSD preserva 24 diretórios históricos/legados +
+  `20261225-130211`; restore da cópia cifrada não executado (Fases 3–6 não
+  iniciadas).
+- **Tarefas/proposta:** nenhuma alterada; `GasFlow Official SSD Sync` Ready,
+  última 12:04:15 result 6, próxima 12:34:14, gatilho `PT30M`, `marcos gas`,
+  Highest, Interactive; `GasFlow Official Backup` próxima 27/12 03:15; sem
+  lock de backup/sync. Modalidade A (manual) quebra o sync após reboot até o
+  desbloqueio; B (auto-unlock) desabilitado. Proposta: corrigir conexão física
+  + edição suportada (ex.: Windows Pro) **ou** GPG por arquivo com chave
+  privada offline; não implementado.
+- **Próximo passo:** corrigir/reavaliar a conexão física (cabo/porta/hub/
+  alimentação), decidir edição/alternativa e agendar a cerimônia interativa de
+  recovery password; só então `AUTORIZO CRIPTOGRAFAR Z:` e Fases 3–7. Logs
+  `phase0-*.log` em `C:\ProgramData\GasFlow\logs\finalizacao-20261226\`;
+  detalhes em `docs/home-server/FINALIZACAO-SSD-RESTORE-2026-12.md` §13.

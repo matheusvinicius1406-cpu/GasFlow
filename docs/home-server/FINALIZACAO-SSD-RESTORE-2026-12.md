@@ -435,3 +435,91 @@ portável via `sha256sum -c`; o verificador foi ajustado para basear pelo
   consolidação de tarefas, watchdog instalado, WhatsApp secundário, coordenada
   do depósito, catálogo/P45, certificado Authenticode, metas RPO/RTO, gate de
   deploy).
+
+## 13. Quarto ciclo — 2026-12-26 (auditoria de criptografia do SSD; bloqueado)
+
+- **Veredito:** `BLOQUEADO / PENDENTE DO PROPRIETÁRIO`. A Fase 0 foi concluída,
+  mas a criptografia **não foi iniciada**: os gates de Fase 0 falharam por
+  (1) edição do Windows sem suporte a BitLocker To Go e (2) instabilidade USB
+  documentada. `AUTORIZO CRIPTOGRAFAR Z:` não foi solicitado; nenhuma
+  recovery key foi gerada ou armazenada; `C:` e `Z:` não foram alterados.
+- **Host:** `MARCOS-GAS`, usuário `marcos gas`, administrador; Windows 11 Home
+  Single Language, `10.0.26300` build 26300, edição `CoreSingleLanguage`.
+- **Identidade e saúde do SSD:** `Disk 1` `Mass Storage Device`, serial
+  `116AC2101219`, USB, GPT, Healthy/Online, não é sistema/boot; `Z:`
+  `GASFLOW-BACKUP` NTFS Healthy, GUID
+  `27b24345-6346-4af5-99c2-1a60916597ea`, 120.016.859.136 bytes (111,77 GiB),
+  118.810.701.824 livres (110,65 GiB); marcador `.gasflow-ssd-id` confere com
+  `C:\ProgramData\GasFlow\ssd-id`. `Get-PhysicalDisk`: Healthy/OK,
+  `Wear=0`, `ReadErrorsTotal=0`, `WriteErrorsTotal=0`, `PowerOnHours=3491`,
+  31 °C. `chkdsk Z:` somente leitura exit 0, sem problemas, 0 KB em setores
+  defeituosos, volume não sujo.
+- **BitLocker:** `Get-BitLockerVolume` e `manage-bde -status Z:` → `C:` e `Z:`
+  `FullyDecrypted`, `ProtectionStatus=Off`, `EncryptionMethod=None`, sem
+  protetores, auto-unlock desabilitado; WMI `Win32_EncryptableVolume` `Z:`
+  `VolumeType=2`, status 0. A feature opcional `BitLocker` consta `Enabled` e
+  os cmdlets/`manage-bde` respondem a consultas, mas a edição Home Single
+  Language não é suportada pela Microsoft para habilitar BitLocker To Go
+  (habilitação documentada apenas em Pro/Enterprise/Pro Education/SE/Education);
+  nenhuma tentativa de ativação foi feita. `gpg --list-keys` vazio.
+- **Plano preparado (não executado):** BitLocker To Go, criptografia do volume
+  inteiro (não só espaço usado), XTS-AES 256 se compatível, protetor de senha +
+  recovery password de 48 dígitos, sem auto-unlock; recuperação a apresentar
+  somente em sessão interativa do proprietário, guardada fora do SSD, sem
+  logs/arquivos. Método de criptografia efetivo: `Nenhum` (não iniciado).
+- **Cópia independente (gate atendido):** `C:\GasFlowBackups\ssd-pre-encryption-20261226`
+  criada em `C:` (676.975.280.128 bytes livres; conteúdo do SSD: 11.368
+  arquivos, 1.072.433.063 bytes). `robocopy` exit 1 = cópia OK, 0 falhas,
+  1.022,75 MiB; total no destino 11.369 arquivos com `SHA256SUMS-ssd.txt`.
+  Verificação por hash: `COPY_VERIFY match=11368 diff=0 missing=0`; manifesto
+  `phase0-ssd-source-sha256.txt` SHA-256
+  `d737260dbc64f23b688edc10ef67cb611b2ded23ae51b70744a71c9d79ac3318`; ACL
+  da cópia restrita a `SYSTEM`, `Administradores` e `marcos-gas\marcos gas`.
+  Cópia local prévia: 11.356 arquivos iguais, 0 divergentes, 8 ausentes
+  (6 `lab\daily` GPG + 2 de `official\gasflow-pre-migration-20261224T153621Z-715484e7`).
+- **Integridade e sync:** `verify-official-backup.ps1` 12:31 →
+  `TOTAL_DIRS=26 COMPLETE=16 INCOMPLETE=10`,
+  `LATEST_VALID_BUNDLE=C:\GasFlowBackups\official\20261226-095324`,
+  `AGE_HOURS=2.63`, `SHA256_VERIFIED=OK`, `STATUS=OK`, exit 0.
+  `sync-official-ssd.ps1` → `SSD_IDENTITY=OK serial=116AC2101219
+  volume=27b24345-6346-4af5-99c2-1a60916597ea drive=Z:`,
+  `SSD_STATE=ENCRYPTION_REQUIRED`, exit 6; nenhuma cópia nova. O SSD preserva
+  24 diretórios (históricos/legados + `20261225-130211 COMPLETO`); nenhum
+  arquivo do SSD foi alterado ou apagado. O bundle `20261226-095324` continua
+  apenas em `C:`.
+- **Instabilidade USB (gate reprovado):** 123 eventos de disco/NTFS em 7 dias
+  (90 `disk 51`, 15 `Ntfs 50`, 16 `Ntfs 140`, 1 `disk 153`, 1 `Ntfs 7`):
+  20/12 07:23 `Harddisk1` + `Z:`; 22/12 08:50–08:51 `Disco 1` + `Z:`/`$Mft`;
+  24/12 17:25 `Z:` com dispositivo inexistente, serial `116AC2101219` USB;
+  25/12 12:39:34 gravação interrompida no GUID atual `27b24345-...`
+  (`$LogFile`); 26/12 ~09:15–09:50 desconexão observada no ciclo anterior,
+  retorno com a mesma identidade. Último erro de disco no System: 25/12
+  12:39:34. `chkdsk` não achou danos, mas a causa física não foi corrigida.
+- **Tarefas e automação (Fase 2 e 7):** nenhuma tarefa alterada.
+  `GasFlow Official Backup` Ready, última 07:50:09 result 1, próxima 27/12
+  03:15; `GasFlow Official SSD Sync` Ready, última 12:04:15 result 6, próxima
+  12:34:14, gatilho a cada `PT30M`, usuário `marcos gas`, Highest,
+  Interactive; `GasFlow Backup Internal`/`Watchdog` Ready com
+  `2147942667`; único lock `zrok-share.lock`, nenhum lock de backup/sync/prune.
+  Impacto na modalidade A (desbloqueio manual): após reboot/reconexão o volume
+  fica bloqueado e `sync-official-ssd.ps1` tende a `SSD_STATE=ABSENT` (exit 4)
+  até o desbloqueio; `backup-official.ps1` (grava só em `C:`), `verify` e
+  `prune` locais não dependem do SSD; o watchdog (não instalado) alertaria.
+  Auto-unlock (modalidade B) não habilitado. Proposta separada, não
+  implementada: desbloqueio manual em janela operacional autorizada **ou**
+  cifragem por arquivo com GPG (chave pública no host, privada offline) para
+  manter a automação não assistida.
+- **Fases 3–6:** não executadas (BitLocker, validação pós-criptografia, sync e
+  restore da cópia cifrada). O restore isolado continua sendo o último
+  comprovado nos ciclos anteriores; a cópia cifrada ainda não existe.
+- **Logs:** `C:\ProgramData\GasFlow\logs\finalizacao-20261226\`
+  (`phase0-host-audit-20261226.log`, `phase0-ssd-source-sha256.txt`,
+  `phase0-ssd-audit-20261226.log`, `phase0-ssd-copy-robocopy.log`,
+  `phase0-ssd-copy-verify-20261226.log`,
+  `phase0-verify-official-backup-20261226.log`,
+  `phase0-sync-ssd-20261226.log`).
+- **Próximo passo:** corrigir/reavaliar a conexão física do SSD
+  (cabo/porta/hub/alimentação), decidir edição suportada (ex.: Windows Pro)
+  **ou** a alternativa GPG, e agendar a cerimônia interativa de recovery
+  password; somente depois emitir `AUTORIZO CRIPTOGRAFAR Z:` e executar as
+  Fases 3–7.
