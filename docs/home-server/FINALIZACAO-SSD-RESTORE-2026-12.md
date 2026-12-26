@@ -233,3 +233,141 @@ portável via `sha256sum -c`; o verificador foi ajustado para basear pelo
 - Backup: os scripts antigos estão versionados em `40ad97b`; bundles novos não
   sobrescrevem históricos. Nenhuma tarefa foi alterada. Nenhum container de produção
   foi reiniciado.
+
+## 11. Segundo ciclo — atualização 2026-12-26 (09:04–09:56 UTC-3)
+
+- **Host:** `MARCOS-GAS`, Windows 11, usuário `marcos gas`.
+- **Git inicial:** `HEAD = origin/main = 23ab2a4112560f8de6eb62b5dd825ba88269183c`,
+  árvore limpa, sem stash. Commit de código deste ciclo: `6a8c1b2`.
+- **Produção:** nenhum deploy, restart, recriação, migração de banco ou mudança
+  de Caddy/Zrok/rede foi executado por esta missão. Os 6 containers
+  `gasflow-home-server` já estavam `healthy` (iniciados às 07:56 UTC-3 pelo
+  auto-start do host) e permaneceram assim.
+
+### 11.1 Falha de backup agendado na manhã de 26/12 e correção
+
+- Às 07:50/07:59 UTC-3 a tarefa `GasFlow Official Backup` falhou com exit 1
+  (`STATUS=FALHOU`, motivo `docker ps falhou para o servico postgres`, bundle
+  parcial `20261226-075907` preservado). O daemon Docker subiu às 07:50 e os
+  containers às 07:56; a execução de recuperação pós-boot ocorreu antes de a
+  stack ficar pronta.
+- `deploy/home-server/backup-official.ps1` agora aceita `-DockerWaitSeconds`
+  (default 180) e repete a descoberta do container saudável a cada 5 s até o
+  limite; falha real continua com exit 1. Testes ajustados para `-DockerWaitSeconds 0`
+  no cenário de falha.
+- Execuções manuais após a correção: `20261226-090734` (`COMPLETO`, exit 0) e
+  `20261226-095324` (`COMPLETO`, exit 0, `git_commit=6a8c1b2`,
+  `manifest.json` SHA-256 `41c51760456ceed391646059e7cc868064f2d10eddb5e84cc846b2fa8b15535a`,
+  `postgres.dump` `6e34a91ed78e03be3f344f4611d376d6a2d5b1d1902c99bd2a387db4c4df6981`,
+  `app.db` `72ad0a8960c1e04ddb22b486b5b423942b83b64736564e8356d783592b5ee025`,
+  `quick_check=ok`, 11 hashes OK em `sha256sum -c`).
+- `verify-official-backup.ps1` (09:53): `TOTAL_DIRS=26 COMPLETE=16 INCOMPLETE=10`,
+  `LATEST_VALID_BUNDLE=C:\GasFlowBackups\official\20261226-095324`,
+  `SHA256_VERIFIED=OK`, `STATUS=OK`, exit 0.
+
+### 11.2 SSD externo — instabilidade USB observada e restore a partir do SSD
+
+- No início (09:04): `Disk 1` `Mass Storage Device`, serial `116AC2101219`,
+  GPT, `Healthy`; `Z:` `GASFLOW-BACKUP` NTFS 111,8 GiB (110,7 GiB livres); GUID
+  `27b24345-6346-4af5-99c2-1a60916597ea`; marcador `.gasflow-ssd-id` confere com
+  `C:\ProgramData\GasFlow\ssd-id`; identidade OK.
+- **Cópia existente no SSD:** `Z:\GasFlowBackups\official\20261225-130211`
+  (formato v2, em texto claro) já estava presente no início desta execução;
+  `sha256sum -c SHA256SUMS` → 11 OK. Não foi criada nem alterada por esta missão.
+- **Restore comprovado a partir do SSD (formato v2):**
+  - Origem: `Z:\GasFlowBackups\official\20261225-130211`; hashes no SSD
+    `postgres.dump=5222d5431cb47b6f32c142de1dac2ccf76bbd45c1adceaaa4d490c76ac67ca72`,
+    `app.db=72ad0a8960c1e04ddb22b486b5b423942b83b64736564e8356d783592b5ee025`.
+  - PostgreSQL: container descartável `gasflow-restore-ssd-20261226`,
+    `postgres:16-alpine`, `--network none`, `--tmpfs /var/lib/postgresql/data`,
+    sem porta/volume de produção; `pg_restore -U postgres -d gasflow_restore
+    --no-owner --no-privileges --exit-on-error` → exit 0 em 999 ms; ciclo total
+    23,8 s.
+  - Resultado: 86 tabelas públicas, 381 índices, 138 constraints
+    (`pg_constraint` em `public`), `alembic_version=c4d5e6f7a8b9`; contagens
+    `tenants=4, users=6, products=6, orders=5, order_items=5, inventory=4`
+    (iguais à produção).
+  - SQLite: `PRAGMA quick_check=ok`, `PRAGMA integrity_check=ok`, 13 tabelas.
+  - Container temporário removido (`NO_RESTORE_CONTAINERS`); produção intocada.
+- **Instabilidade do SSD:** por volta de 09:15–09:25 UTC-3 o `Disk 1` sumiu do
+  Windows (apenas `Disk 0`; PnP `Unknown`; sem evento de disco no System log) e
+  voltou por volta de 09:50 com a mesma identidade. `sync-official-ssd.ps1`
+  retornaria `SSD_STATE=ABSENT` (exit 4) durante a ausência. O restore acima foi
+  concluído antes da queda. Investigar cabo/porta/alimentação USB antes de
+  confiar no SSD para cópia externa.
+- **Cifragem (inalterada):** `Get-BitLockerVolume` → `C:` e `Z:`
+  `FullyDecrypted`, `ProtectionStatus=Off`, `EncryptionMethod=None`;
+  `gpg --list-keys` vazio. `sync-official-ssd.ps1` executado às 09:52 com o SSD
+  presente: `SSD_IDENTITY=OK ... drive=Z:` → `SSD_STATE=ENCRYPTION_REQUIRED`,
+  exit 6, sem gravar dados. O bundle novo **não** foi copiado; a cópia externa
+  cifrada continua pendente do proprietário.
+
+### 11.3 Retenção, ACL e testes
+
+- **Retenção:** novo `deploy/home-server/prune-official-backups.ps1`, dry-run por
+  padrão, política configurável (`-DailyKeep` 7, `-WeeklyKeep` 4,
+  `-MonthlyKeep` 6), nunca apaga bundle inválido/legado, nunca apaga o mais novo,
+  respeita locks ativos e revalida hashes antes de remover. Execução real em
+  dry-run: `TOTAL_VALID=2 TOTAL_INVALID=23 TO_PRUNE=0`; nenhum arquivo removido;
+  não agendado.
+- **Testes PowerShell:** `test-official-backup-ps.ps1` → **12 passed / 0 failed**
+  (SSD presente; com SSD ausente, 9 passed/0 failed e os 3 cenários que exigem o
+  volume real são pulados). `test-prune-official-backups.ps1` → **6 passed /
+  0 failed**.
+- **Backend (suíte completa após as mudanças):** 3502 passed, 42 skipped,
+  5 failed em 1014,56 s (16m54s). As 5 falhas são
+  `tests/test_routing_optimizer.py` por `OSError: [WinError 4551]` ao carregar
+  `ortools.dll` — política Smart App Control do Windows bloqueia a DLL;
+  reproduzido no teste focal (5 failed, 3 passed). Não tem relação com backup e
+  não pode ser corrigido sem desativar o Smart App Control (proibido).
+  `tests/test_prod_stack_config.py` (contrato dos scripts) → **26 passed**.
+- **Server-app:** `npm run typecheck` exit 0; `npm test` 32/32; `npm run test:ui`
+  21/21; `npm run test:overview` 10/10; `npm run test:all` exit 0.
+- **E2E Playwright:** não reexecutado com sucesso em 26/12. Duas tentativas no
+  stack isolado `gasflow-e2e-verify` (`docker-compose.e2e.yml`, porta 8080,
+  `--no-build`) falharam porque `postgres:16-alpine` não ficou `healthy`
+  (init/health timeout, depois `connection refused`). Stack e volume do projeto
+  foram removidos (`down -v`); nenhum container/volume E2E restou; produção
+  intocada. O resultado verde de 25/12 (21 passed, 1 skipped) continua sendo a
+  última execução válida; nenhum código de aplicação mudou em 26/12.
+- **Frontend/mobile/desktop:** não reexecutados em 26/12 (sem mudança de código
+  de aplicação); resultados de 25/12 permanecem como última evidência.
+
+### 11.4 `.env.production` e tarefas
+
+- `.env.production` (raiz do repo) estava com ACL herdada ampla
+  (`Usuários:(RX)`, `Usuários autenticados:(M)`). ACL restrita aplicada
+  (`SYSTEM`, `Administradores`, `marcos-gas\marcos gas` somente); SDDL anterior
+  salvo em `C:\ProgramData\GasFlow\acl-backups\env-production-acl-20261226-092357.txt`;
+  SHA-256 do arquivo `3816d6a4729a9e0d56a185236b683c34dadec31492382c18108f807891e41da4`
+  (não lido/imprimido). `refresh-official-network.ps1` agora reaplica a ACL após
+  reescrever o arquivo; conferido após a execução da tarefa às 09:34.
+  Conteúdo continua em texto claro; proteção em repouso depende da mesma decisão
+  de cifragem do proprietário. `env-backups` e `.env` continuam restritos
+  (hash do backup em `env-backups` inalterado: `f34d1bec...8c2710a`).
+- Tarefas: nenhuma alterada; `GasFlow Backup Internal` e `... Watchdog` seguem
+  `Ready` com `LastTaskResult=2147942667` (os `.sh` chamados pelos `.vbs` não
+  existem em `C:\Users\mathe\.gasflow\backup-state`). `consolidate-backup-tasks.ps1`
+  seguiu em dry-run (`tasks_to_disable=2`); `-Apply` continua bloqueado porque o
+  pré-requisito de cópia externa cifrada não foi atendido.
+
+### 11.5 Saúde, TLS e produto (somente leitura)
+
+- `/health` 200 (`status=healthy`), `/ready` 200 (`database/redis/whatsapp=ok`),
+  Node `https` estrito com CA 200; CA `CN=Caddy Local Authority - 2026 ECC Root`,
+  fingerprint `09:D2:E6:D1:41:4D:DE:0E:C4:91:EF:D5:88:C3:85:28:86:33:0D:2A:4D:71:49:F3:1D:B9:B0:58:6E:FF:A4:98`,
+  válida até 2036-10-27; `docker compose ... --env-file .env.production config --quiet`
+  exit 0; Zrok `https://gasflow-server.shares.zrok.io/` e `/health` = 200;
+  migration head `c4d5e6f7a8b9`.
+- Catálogo público `GET /api/v1/public/catalog/products` = `[]`; `/config` =
+  `ordering_enabled=false`; IA em `.env.production`: `AI_ZERO_COST_ONLY=true`,
+  `AI_ALLOW_PAID_MODELS=false`, `AI_PROVIDER=multi` (sem chaves impressas).
+- WhatsApp: `baileys_auth` vazio (0 arquivos); diretórios `wwebjs_auth`/`export`
+  vazios e sem referência ativa de wwebjs em `backend/app`/`whatsapp/src`;
+  `secondary` continua pendente.
+- Smart App Control `VerifiedAndReputablePolicyState=1`; nenhum certificado de
+  code signing em `CurrentUser\My`/`LocalMachine\My`; instalador NSIS continua
+  bloqueado.
+- SSD, cifragem, `.env.production` em repouso, tarefas legadas, WhatsApp
+  secundário, coordenada do depósito, catálogo/P45, NSIS e deploy continuam
+  pendentes/bloqueados conforme seção 8 e relatório final.

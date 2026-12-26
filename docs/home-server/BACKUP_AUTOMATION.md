@@ -326,3 +326,22 @@ existir em `whatsapp_message_archive`.
   `docs/home-server/FINALIZACAO-SSD-RESTORE-2026-12.md`.
 - Testes dos scripts: `deploy/home-server/tests/test-official-backup-ps.ps1`
   (12 passed).
+
+## 15. Atualização 2026-12-26 — retry Docker, retenção e ACL
+
+- `backup-official.ps1`: `-DockerWaitSeconds` (default 180) aguarda Docker e
+  containers `healthy` antes de falhar; corrige a falha transitoria de 26/12
+  07:59 (`docker ps falhou para o servico postgres` durante subida pos-boot).
+  Execucoes manuais `20261226-090734` e `20261226-095324` `COMPLETO`.
+- Novo `deploy/home-server/prune-official-backups.ps1`: retencao configuravel
+  (`DailyKeep=7`, `WeeklyKeep=4`, `MonthlyKeep=6`), **dry-run por padrao**,
+  somente bundles v2 verificados, nunca remove legado/invalido nem o mais novo,
+  respeita locks ativos e revalida hash antes de remover. Nao agendado.
+- `refresh-official-network.ps1` reaplica ACL restrita em `.env.production`
+  (`SYSTEM/Administradores/usuario`) apos cada escrita.
+- Testes: `test-official-backup-ps.ps1` 12/12 (SSD presente; 9/9 com SSD
+  ausente, pulando os cenarios de hardware real) e
+  `test-prune-official-backups.ps1` 6/6.
+- Tarefas legadas e watchdog continuam inalterados; `-Apply` da consolidacao
+  segue bloqueado ate a copia externa cifrada. Detalhes em
+  `docs/home-server/FINALIZACAO-SSD-RESTORE-2026-12.md` §11.

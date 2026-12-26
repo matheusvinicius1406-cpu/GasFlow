@@ -118,3 +118,18 @@ teste estático garantindo que nenhuma chamada a `authHeader()` existe fora de
   a CA interna não publicar CRL/OCSP. A verificação de cadeia/hostname não foi
   desligada.
 - `[!]` Deploy/restart de produção não realizados.
+
+## 8. Revalidação em 2026-12-26 (somente leitura)
+
+- CA pública em `%LOCALAPPDATA%\GasFlow\caddy-root-ca.crt`: `CN=Caddy Local
+  Authority - 2026 ECC Root`, SHA-256
+  `09:D2:E6:D1:41:4D:DE:0E:C4:91:EF:D5:88:C3:85:28:86:33:0D:2A:4D:71:49:F3:1D:B9:B0:58:6E:FF:A4:98`,
+  válida até 2036-10-27.
+- `curl.exe --ssl-no-revoke https://gasflow.home/health` → 200 (`healthy`);
+  `/ready` → 200 (`database`, `redis`, `whatsapp` = `ok`); Node `https` com
+  `ca` e `rejectUnauthorized:true` → 200 em `/health` e `/ready`.
+- `docker compose -p gasflow-home-server -f docker-compose.prod.yml -f
+  docker-compose.homeserver.yml -f docker-compose.home-server.yml --env-file
+  .env.production config --quiet` → exit 0.
+- Zrok público `https://gasflow-server.shares.zrok.io/` e `/health` → 200.
+  Nenhum serviço reiniciado; nenhum Caddyfile/certificado alterado.

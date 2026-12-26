@@ -176,3 +176,28 @@ Diagnóstico original preservado: [docs/ONDA-1-DIAGNOSTICO.md](./ONDA-1-DIAGNOST
 - **Revalidação:** `server-app` typecheck + `test:all` 32+21+10 passed/0 failed; suíte completa do backend reexecutada após as mudanças: 3506 passed, 42 skipped, 1 failed em 1079,56 s — a única falha foi um teste desatualizado (`test_prod_stack_config.py` ainda exigia `Test-Path "Z:\\"` do sync antigo); teste ajustado ao contrato atual (identidade por serial/GUID, `ABSENT` com exit não zero, gate de cifragem) e reexecutado: 26 passed / 0 failed. Produção mantida com 6 containers `healthy` sem restart/deploy/migração.
 - **Documento de evidência:** `docs/home-server/FINALIZACAO-SSD-RESTORE-2026-12.md`; relatório atualizado na seção 9.
 - **Commits da finalização:** `1df6373` (scripts/testes de backup), `1fa0230` (docs), mais commits de ajuste do teste de stack e registro final; push não destrutivo para `origin/main`.
+
+## 6. Atualização de fechamento — 2026-12-26
+
+- **Git:** início em `23ab2a4` (`HEAD == origin/main`, árvore limpa); commit de
+  código `6a8c1b2` (retry de Docker no backup, retenção em dry-run, reaplicação
+  de ACL no `.env.production`) + commit de documentação; push normal para `main`.
+- **Backup:** falha agendada de 07:59 diagnosticada (stack ainda subindo após
+  boot) e corrigida; bundle local novo `20261226-095324` `COMPLETO` e verificado
+  (`STATUS=OK`, exit 0).
+- **SSD criptografado/cópia externa:** continua `[!]` bloqueado (BitLocker Off em
+  `C:`/`Z:`, sem chave GPG); `sync-official-ssd.ps1` retorna
+  `ENCRYPTION_REQUIRED` (exit 6). SSD também apresentou desconexão USB
+  transitória (voltou com a mesma identidade) — verificar conexão física.
+- **Restore a partir do SSD:** bundle v2 `20261225-130211` restaurado isolado
+  (exit 0, 86 tabelas, head `c4d5e6f7a8b9`, contagens iguais; SQLite `ok`).
+- **Tarefas/retenção/watchdog:** nenhuma tarefa alterada; retenção criada em
+  dry-run (6/6 testes); watchdog oficial segue não instalado.
+- **Testes:** PS 12/12 + 6/6; server-app typecheck + 32/21/10; backend completo
+  3502 passed, 42 skipped, 5 failed ambientais (`ortools.dll` bloqueada pelo
+  Smart App Control); contrato `test_prod_stack_config.py` 26/26; E2E não
+  reexecutado em 26/12 (postgres do stack isolado não ficou saudável; stack
+  removido; produção intocada).
+- **Produção:** 6 containers `healthy`, `/health`/`/ready` 200, Zrok 200,
+  catálogo público vazio e `ordering_enabled=false`; nenhum deploy/restart/
+  migração. Veredito atual: `PENDENTE DO PROPRIETÁRIO`.

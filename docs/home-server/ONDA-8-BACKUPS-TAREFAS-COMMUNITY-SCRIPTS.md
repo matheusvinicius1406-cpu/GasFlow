@@ -212,3 +212,22 @@ definido.
 - `[!]` RTO de desastre completo não homologado (só ensaios isolados).
 - `[!]` Ensaio de restore ponta a ponta com backend/frontend/Caddy (não só banco/WhatsApp) não executado.
 - `[!]` Exclusão de tarefas/limpeza/criptografia exigem autorização do proprietário.
+
+## 7. Atualização 2026-12-26
+
+- **Falha agendada:** `GasFlow Official Backup` falhou às 07:50/07:59 (Docker ->
+  containers ainda subindo). Corrigido com `-DockerWaitSeconds 180`; execuções
+  manuais 09:07/09:53 `COMPLETO`. **Nenhuma tarefa foi alterada**; as tarefas
+  legadas `GasFlow Backup Internal`/`Watchdog` seguem Ready com
+  `LastTaskResult=2147942667` (os `.sh` esperados não existem) e a consolidação
+  segue em dry-run (`tasks_to_disable=2`).
+- **Retenção:** `prune-official-backups.ps1` criado com dry-run padrão
+  (política 7/4/6 configurável, preserva legado/inválido e o mais novo).
+  Dry-run real: `TOTAL_VALID=2 TOTAL_INVALID=23 TO_PRUNE=0`.
+- **Watchdog do backup oficial:** continua **não instalado**.
+- **SSD:** restore validado a partir do bundle v2 do SSD; disco oscilou
+  (desconectou/voltou com a mesma identidade) — verificar conexão física.
+  BitLocker continua Off em `C:`/`Z:` e sem chave GPG → cópia cifrada pendente.
+- **`.env.production`:** ACL restrita também no arquivo da raiz; backup em
+  `C:\ProgramData\GasFlow\acl-backups\env-production-acl-20261226-092357.txt`.
+- Detalhes: `docs/home-server/FINALIZACAO-SSD-RESTORE-2026-12.md` §11.

@@ -204,3 +204,52 @@ GasFlow está **pronto para operação com limitações**: stack atual saudável
 aprovados, TLS validado no host e há backup local verificado + restore a partir do SSD
 comprovado. **Não está pronto para deploy/publicação** até o backup atual ser replicado
 cifrado ao SSD, o restore a partir dessa cópia ser aprovado e o proprietário autorizar.
+
+## 10. Atualização operacional — 2026-12-26 (09:04–09:56 UTC-3)
+
+Detalhes completos em `docs/home-server/FINALIZACAO-SSD-RESTORE-2026-12.md` §11.
+
+- **Git:** início `23ab2a4` (`HEAD == origin/main`, árvore limpa); commit de código
+  deste ciclo `6a8c1b2`; commit de documentação e push normal para `origin main`
+  no encerramento.
+- **Falha agendada corrigida:** `GasFlow Official Backup` falhou às 07:50/07:59
+  (`docker ps falhou para o servico postgres`) porque o Docker/containers ainda
+  subiam após o boot. `backup-official.ps1` agora espera até 180 s
+  (`-DockerWaitSeconds`) por container saudável; execuções manuais 09:07 e 09:53
+  `COMPLETO` (exit 0); último bundle `20261226-095324`, 11 hashes OK,
+  `verify-official-backup.ps1` `STATUS=OK` exit 0.
+- **SSD:** identidade confirmada (`Disk 1` serial `116AC2101219`, `Z:`
+  `GASFLOW-BACKUP`, GUID `27b24345-6346-4af5-99c2-1a60916597ea`), mas o disco
+  desconectou-se sozinho por ~30 min e voltou com a mesma identidade —
+  investigar cabo/porta/alimentação USB. BitLocker continua **Off** em `C:` e
+  `Z:` e não há chave GPG; `sync-official-ssd.ps1` retorna
+  `SSD_STATE=ENCRYPTION_REQUIRED` (exit 6) e não copiou o bundle novo.
+- **Restore a partir do SSD (v2):** `Z:\...\20261225-130211` restaurado em
+  `postgres:16-alpine` descartável (`--network none --tmpfs`): exit 0, 999 ms,
+  86 tabelas, 381 índices, 138 constraints, `alembic=c4d5e6f7a8b9`, contagens
+  iguais à produção; SQLite `quick_check=ok`/`integrity_check=ok`, 13 tabelas;
+  container removido.
+- **Retenção:** novo `prune-official-backups.ps1` (dry-run padrão, conservador,
+  não apaga legado/inválido nem o mais novo); dry-run real `TO_PRUNE=0`; testes
+  6/6; não agendado. Testes PS de backup/sync: 12/12 (SSD presente).
+- **ACL:** `.env.production` passou de ACL herdada ampla para
+  `SYSTEM/Administradores/usuário` apenas (backup em
+  `C:\ProgramData\GasFlow\acl-backups\env-production-acl-20261226-092357.txt`);
+  `refresh-official-network.ps1` reaplica a ACL; conteúdo segue em texto claro.
+- **Tarefas:** nenhuma alterada; legadas seguem falhando (`2147942667`);
+  consolidação continua em dry-run (pré-requisito de cópia externa cifrada não
+  atendido).
+- **Testes:** backend completo 3502 passed, 42 skipped, 5 failed — as 5 falhas
+  são `test_routing_optimizer.py` com `ortools.dll` bloqueada pelo Smart App
+  Control (`WinError 4551`), reproduzidas em foco, sem relação com backup;
+  `test_prod_stack_config.py` 26/26; server-app typecheck + 32/21/10 passed.
+  E2E não reexecutado com sucesso em 26/12 (postgres do stack isolado não ficou
+  saudável em duas tentativas; stack/volume removidos; produção intocada);
+  frontend/mobile/desktop não reexecutados (sem mudança de app).
+- **Saúde:** 6 containers `healthy`; `/health`/`/ready` 200 (inclusive HTTPS
+  estrito); Zrok 200; migration head `c4d5e6f7a8b9`; catálogo público `[]`,
+  `ordering_enabled=false`; política de IA custo zero preservada. Nenhum deploy,
+  restart, migração ou alteração de produção.
+- **Veredito:** `PENDENTE DO PROPRIETÁRIO` para os bloqueios já listados
+  (cifragem/recovery key, correção física do SSD, tarefas legadas, WhatsApp
+  secundário, coordenada, catálogo/P45, certificado NSIS e gate de deploy).

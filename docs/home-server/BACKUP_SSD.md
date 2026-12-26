@@ -961,3 +961,26 @@ docker exec gasflow-restore pg_restore -U gasflow_lab -d gasflow_restore \
 - Fluxo oficial Windows atualizado (`backup-official.ps1` v2, `sync-official-ssd.ps1`,
   `verify-official-backup.ps1`) — ver
   `docs/home-server/FINALIZACAO-SSD-RESTORE-2026-12.md`.
+
+## 19. Atualização 2026-12-26
+
+- **Copia existente no SSD:** o bundle v2 `Z:\GasFlowBackups\official\20261225-130211`
+  ja estava presente em 26/12 (11 hashes OK, texto claro). Nenhuma copia nova foi
+  feita: `C:` e `Z:` continuam sem BitLocker e sem chave GPG;
+  `sync-official-ssd.ps1` retorna `SSD_STATE=ENCRYPTION_REQUIRED` (exit 6).
+- **Restore validado a partir do SSD (v2):** `postgres:16-alpine` descartavel
+  (`--network none --tmpfs`), `pg_restore --exit-on-error` exit 0 (999 ms,
+  86 tabelas, 381 indices, 138 constraints, `alembic=c4d5e6f7a8b9`, contagens
+  iguais a producao); SQLite do SSD `quick_check=ok`/`integrity_check=ok`.
+- **Instabilidade USB:** o `Disk 1` (serial `116AC2101219`) desapareceu do
+  Windows por volta de 09:15 e voltou por volta de 09:50 com a mesma identidade
+  (GUID `27b24345-6346-4af5-99c2-1a60916597ea`). Quando ausente o sync retorna
+  `SSD_STATE=ABSENT` (exit 4). Verificar cabo/porta/alimentacao antes de uso.
+- **Backup local novo:** `20261226-095324` `COMPLETO` (manifesto
+  `41c5176...5535a`, `git_commit=6a8c1b2`), 11 hashes OK; `verify-official-backup.ps1`
+  `STATUS=OK`. `backup-official.ps1` agora aguarda ate 180 s por Docker/container
+  saudavel (`-DockerWaitSeconds`) para evitar falha transitoria pos-boot.
+- **Retencao:** `deploy/home-server/prune-official-backups.ps1` (dry-run padrao,
+  `-DailyKeep 7 -WeeklyKeep 4 -MonthlyKeep 6`, preserva legado/invalido e o mais
+  novo). Execucao real em dry-run: `TOTAL_VALID=2 TOTAL_INVALID=23 TO_PRUNE=0`.
+- Detalhes e hash completo: `docs/home-server/FINALIZACAO-SSD-RESTORE-2026-12.md` §11.
