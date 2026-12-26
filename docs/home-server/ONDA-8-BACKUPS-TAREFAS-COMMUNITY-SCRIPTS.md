@@ -231,3 +231,19 @@ definido.
 - **`.env.production`:** ACL restrita também no arquivo da raiz; backup em
   `C:\ProgramData\GasFlow\acl-backups\env-production-acl-20261226-092357.txt`.
 - Detalhes: `docs/home-server/FINALIZACAO-SSD-RESTORE-2026-12.md` §11.
+
+## 8. Terceiro ciclo — 2026-12-26 (10:21–11:40 UTC-3)
+
+- **Causa do erro `2147942667`:** `0x8007010B` (ERROR_DIRECTORY) — o
+  `WorkingDirectory` das tarefas legadas (`C:\Users\mathe\OneDrive\Desktop\automação zap\GasFlow-m2-global`)
+  não existe. Nenhuma tarefa foi alterada ou desabilitada.
+- **Preservação:** XMLs das 17 tarefas `*GasFlow*` exportados para
+  `C:\ProgramData\GasFlow\task-backups\20261226-102500`.
+- **Consolidação:** `consolidate-backup-tasks.ps1` dry-run continua indicando
+  `tasks_to_disable=2`; `-Apply` segue bloqueado até cópia externa cifrada e
+  autorização do proprietário.
+- **Watchdog:** `watchdog-official-backup.ps1` criado e testado (8/8), ainda
+  **não instalado** como tarefa. Execução real: `STATUS=WARN`.
+- **Sync SSD:** `SSD_STATE=ENCRYPTION_REQUIRED`, exit 6; BitLocker Off em
+  `C:`/`Z:`.
+- Detalhes: `docs/home-server/FINALIZACAO-SSD-RESTORE-2026-12.md` §12.

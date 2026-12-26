@@ -984,3 +984,21 @@ docker exec gasflow-restore pg_restore -U gasflow_lab -d gasflow_restore \
   `-DailyKeep 7 -WeeklyKeep 4 -MonthlyKeep 6`, preserva legado/invalido e o mais
   novo). Execucao real em dry-run: `TOTAL_VALID=2 TOTAL_INVALID=23 TO_PRUNE=0`.
 - Detalhes e hash completo: `docs/home-server/FINALIZACAO-SSD-RESTORE-2026-12.md` §11.
+
+## 20. Terceiro ciclo — 2026-12-26 (10:21–11:40 UTC-3)
+
+- **SSD:** `Disk 1` `116AC2101219` presente em `Z:` (`GASFLOW-BACKUP` NTFS,
+  Healthy). BitLocker continua Off em `C:`/`Z:` e sem chave GPG. Manual run de
+  `sync-official-ssd.ps1`: `SSD_IDENTITY=OK`, `SSD_STATE=ENCRYPTION_REQUIRED`,
+  exit 6; nenhuma cópia feita.
+- **Backup local:** `verify-official-backup.ps1` → `LATEST_VALID_BUNDLE=20261226-095324`,
+  `AGE_HOURS=1.56`, `SHA256_VERIFIED=OK`, `STATUS=OK`, exit 0.
+- **Retenção:** `prune-official-backups.ps1` dry-run real →
+  `STATE=NOTHING_TO_PRUNE`, exit 0.
+- **Watchdog:** `deploy/home-server/watchdog-official-backup.ps1` criado e
+  testado (`tests/test-watchdog-official-backup.ps1` 8/8). Execução real:
+  `STATUS=WARN` (`SSD_ENCRYPTION_OFF`, `SSD_COPY_PENDING bundle=20261226-095324`,
+  `TASK_LAST_RESULT_NONZERO result=1`). Log em
+  `C:\ProgramData\GasFlow\logs\backup-watchdog.log`; tarefa não instalada.
+- **Logs:** `C:\ProgramData\GasFlow\logs\finalizacao-20261226\`
+  (`verify-official-backup`, `prune-dryrun`, `sync-ssd`, testes PS).

@@ -371,3 +371,67 @@ portável via `sha256sum -c`; o verificador foi ajustado para basear pelo
 - SSD, cifragem, `.env.production` em repouso, tarefas legadas, WhatsApp
   secundário, coordenada do depósito, catálogo/P45, NSIS e deploy continuam
   pendentes/bloqueados conforme seção 8 e relatório final.
+
+## 12. Terceiro ciclo — 2026-12-26 (10:21–11:40 UTC-3)
+
+- **Reconciliação:** Git `HEAD = origin/main =
+  8f6d73a1e8ad4fced08430049d21c016e50d45da`, árvore limpa, sem stash. Host
+  `MARCOS-GAS`, usuário `marcos gas`. `Disk 0` TOSHIBA `6142P49HT` e `Disk 1`
+  Mass Storage Device `116AC2101219` Healthy/GPT; `Z:` `GASFLOW-BACKUP` NTFS
+  Healthy (111,8 GiB, 110,7 livres); BitLocker Off em `C:` e `Z:`;
+  `gpg --list-keys` vazio.
+- **Serviços:** 6 containers `healthy`; `/health`, `/ready` e `/` 200 via Node
+  com TLS estrito e SNI `gasflow.home` (CA pública do Caddy); Zrok 200;
+  `docker compose -f docker-compose.prod.yml -f docker-compose.home-server.yml
+  --env-file .env.production config -q` exit 0; `alembic_version=c4d5e6f7a8b9`.
+- **Backup local:** `20261226-095324` `COMPLETO`; `verify-official-backup.ps1`
+  → `TOTAL_DIRS=26 COMPLETE=16 INCOMPLETE=10`, `AGE_HOURS=1.56`,
+  `SHA256_VERIFIED=OK`, `STATUS=OK`, exit 0.
+- **Retenção:** `prune-official-backups.ps1` dry-run real →
+  `STATE=NOTHING_TO_PRUNE`, exit 0 (nada apagado).
+- **Sync SSD:** `sync-official-ssd.ps1` → `SSD_IDENTITY=OK serial=116AC2101219
+  volume=27b24345-6346-4af5-99c2-1a60916597ea drive=Z:`,
+  `SSD_STATE=ENCRYPTION_REQUIRED`, exit 6; nenhuma cópia feita.
+- **Tarefas:** XMLs das 17 tarefas `*GasFlow*` exportados para
+  `C:\ProgramData\GasFlow\task-backups\20261226-102500`. Erro `2147942667`
+  (`0x8007010B`, ERROR_DIRECTORY) das tarefas legadas: `WorkingDirectory`
+  aponta para `C:\Users\mathe\OneDrive\Desktop\automação zap\GasFlow-m2-global`,
+  inexistente. `consolidate-backup-tasks.ps1` dry-run → 2 tarefas `DISABLE`,
+  `DRY_RUN=NO_CHANGES`; nenhuma tarefa alterada.
+- **Watchdog:** novos `deploy/home-server/watchdog-official-backup.ps1` (somente
+  leitura) e `deploy/home-server/tests/test-watchdog-official-backup.ps1`
+  (8/8). Execução real: `STATUS=WARN` —
+  `TASK_LAST_RESULT_NONZERO task=GasFlow Official Backup result=1` (execução
+  das 07:50), `SSD_ENCRYPTION_OFF`, `SSD_COPY_PENDING bundle=20261226-095324`.
+  Log em `C:\ProgramData\GasFlow\logs\backup-watchdog.log`, estado em
+  `C:\ProgramData\GasFlow\backup-watchdog-state.json`. Tarefa de watchdog não
+  instalada.
+- **E2E Playwright:** causa da falha do PostgreSQL isolado identificada:
+  `initdb` no volume nomeado levou ~2m50s e o healthcheck (`start_period: 30s`,
+  `retries: 10`) marcava `unhealthy` em ~80s. Ajuste em `docker-compose.e2e.yml`:
+  `start_period: 180s`, `retries: 30`. Stack `gasflow-e2e-verify` saudável;
+  execução final limpa → **20 passed, 2 skipped, 0 failed**, exit 0, 2,1 min
+  (skips: empty da Visão Geral e sessão WhatsApp pareada). Tentativas anteriores:
+  1 falha intermitente de `fill` (passou no foco 3/3) e 2 falhas por `429` ao
+  reutilizar o stack (limitador em memória); backend E2E reiniciado e stack
+  removido com `down -v` (nenhum container/volume E2E restou). Logs em
+  `C:\ProgramData\GasFlow\logs\finalizacao-20261226\e2e-run*.log`.
+- **OR-Tools:** `test_routing_optimizer.py` → 5 failed, 3 passed (13,3 s),
+  todas `OSError [WinError 4551]` ao carregar `ortools.dll`. Causa: Smart App
+  Control (`VerifiedAndReputablePolicyState=1`) bloqueia a DLL; no container
+  Linux `gasflow-backend` `ortools 9.15.6755` importa. Classificação: bloqueio
+  de segurança do ambiente, não defeito de código; testes não alterados.
+- **Suítes (26/12):** backend completo 3502 passed, 42 skipped, 5 failed
+  (1014,6 s); `test_prod_stack_config.py` 26/26; foco WhatsApp backend 205/205;
+  WhatsApp service 198/198; server-app `test:all` exit 0 (32/21/10); frontend
+  594/594 (98 arquivos, exit 0); mobile 375/375 + 28/28 Jest (exit 0); desktop
+  172/172 (exit 0); PS backup 12/12, prune 6/6, watchdog 8/8. Logs em
+  `C:\ProgramData\GasFlow\logs\finalizacao-20261226\`.
+- **Desktop/WhatsApp:** instalador NSIS `GasFlow Desktop Setup 1.2.1.exe`
+  `NotSigned` e SAC ativo → bloqueado; `baileys_auth` vazio no container
+  (nenhuma sessão pareada), sem referência ativa de wwebjs; `secondary` segue
+  pendente do proprietário.
+- **Pendências:** inalteradas (cifragem/recovery key, conexão física do SSD,
+  consolidação de tarefas, watchdog instalado, WhatsApp secundário, coordenada
+  do depósito, catálogo/P45, certificado Authenticode, metas RPO/RTO, gate de
+  deploy).

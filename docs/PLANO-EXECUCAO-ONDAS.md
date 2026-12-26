@@ -201,3 +201,32 @@ Diagnóstico original preservado: [docs/ONDA-1-DIAGNOSTICO.md](./ONDA-1-DIAGNOST
 - **Produção:** 6 containers `healthy`, `/health`/`/ready` 200, Zrok 200,
   catálogo público vazio e `ordering_enabled=false`; nenhum deploy/restart/
   migração. Veredito atual: `PENDENTE DO PROPRIETÁRIO`.
+
+## 7. Terceiro ciclo — 2026-12-26 (10:21–11:40 UTC-3)
+
+- **Reconciliação:** Git limpo em `8f6d73a`; SSD `Disk 1` `116AC2101219` em
+  `Z:` (Healthy); BitLocker Off em `C:`/`Z:`; sem GPG; 6 containers healthy;
+  `/health`, `/ready` e `/` 200 via TLS estrito (SNI `gasflow.home`); Zrok 200;
+  compose prod `config -q` exit 0; alembic `c4d5e6f7a8b9`.
+- **Backup:** `20261226-095324` `COMPLETO` (`STATUS=OK`, `AGE_HOURS=1.56`,
+  hashes OK); retenção dry-run `STATE=NOTHING_TO_PRUNE`; sync SSD
+  `ENCRYPTION_REQUIRED` exit 6.
+- **Tarefas/watchdog:** 17 XMLs exportados
+  (`C:\ProgramData\GasFlow\task-backups\20261226-102500`); causa do
+  `2147942667` = `0x8007010B` ERROR_DIRECTORY (diretório legado inexistente);
+  consolidação dry-run `tasks_to_disable=2`; novo
+  `watchdog-official-backup.ps1` testado 8/8, execução real `STATUS=WARN`, não
+  instalado.
+- **E2E:** causa do PostgreSQL isolado era o healthcheck curto para `initdb`
+  (~2m50s); ajustado `docker-compose.e2e.yml` (`start_period: 180s`,
+  `retries: 30`); execução final **20 passed, 2 skipped, 0 failed**, exit 0,
+  2,1 min; stack `gasflow-e2e-verify` removido com `down -v`.
+- **Testes:** backend completo 3502 passed, 42 skipped, 5 failed ambientais
+  (`ortools.dll`/SAC); foco WhatsApp 205/205; `test_prod_stack_config.py`
+  26/26; WhatsApp service 198/198; server-app 32/21/10; frontend 594/594;
+  mobile 375/375 + 28/28; desktop 172/172; PS 12/12, 6/6, 8/8. Logs em
+  `C:\ProgramData\GasFlow\logs\finalizacao-20261226\`.
+- **Pendências:** cifragem/recovery key, correção física do SSD, consolidação
+  autorizada, watchdog instalado, WhatsApp `secondary`, coordenada do depósito,
+  catálogo/P45, certificado Authenticode NSIS e gate de deploy. Veredito:
+  `PENDENTE DO PROPRIETÁRIO`.

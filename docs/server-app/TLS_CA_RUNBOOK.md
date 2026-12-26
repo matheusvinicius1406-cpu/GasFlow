@@ -133,3 +133,16 @@ teste estático garantindo que nenhuma chamada a `authHeader()` existe fora de
   .env.production config --quiet` → exit 0.
 - Zrok público `https://gasflow-server.shares.zrok.io/` e `/health` → 200.
   Nenhum serviço reiniciado; nenhum Caddyfile/certificado alterado.
+
+## 9. Terceiro ciclo — 2026-12-26 (10:21–11:40 UTC-3)
+
+- Reconfirmado o smoke read-only com Node `https` e `ca` da CA pública,
+  `rejectUnauthorized: true`, SNI/Host `gasflow.home` → `/`, `/health` e
+  `/ready` 200. Sem SNI/Host válido o Caddy aborta o handshake
+  (`TLSV1_ALERT_INTERNAL_ERROR`), conforme `default_sni` do Caddyfile.
+- `curl -s -m 15 -o /dev/null -w '%{http_code}' https://gasflow-server.shares.zrok.io/`
+  → 200.
+- `docker compose -f docker-compose.prod.yml -f docker-compose.home-server.yml
+  --env-file .env.production config -q` → exit 0.
+- Nenhum Caddyfile, certificado, container ou ACL foi alterado neste ciclo;
+  TLS/CA permanecem como acima.

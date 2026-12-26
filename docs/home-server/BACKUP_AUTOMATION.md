@@ -345,3 +345,28 @@ existir em `whatsapp_message_archive`.
 - Tarefas legadas e watchdog continuam inalterados; `-Apply` da consolidacao
   segue bloqueado ate a copia externa cifrada. Detalhes em
   `docs/home-server/FINALIZACAO-SSD-RESTORE-2026-12.md` §11.
+
+## 16. Terceiro ciclo — 2026-12-26 (10:21–11:40 UTC-3)
+
+- **Watchdog do backup oficial:** `deploy/home-server/watchdog-official-backup.ps1`
+  criado (somente leitura): valida bundle via `verify-official-backup.ps1`,
+  histórico `backup-status.jsonl` (falhas recorrentes), última execução da
+  tarefa, identidade/disponibilidade/cifragem do SSD e
+  `ssd-sync-status.jsonl`; redige segredos no log. Testes:
+  `tests/test-watchdog-official-backup.ps1` 8/8. Execução real: `STATUS=WARN`
+  (avisos: tarefa com último resultado 1, SSD sem cifragem, cópia pendente);
+  log em `C:\ProgramData\GasFlow\logs\backup-watchdog.log`,
+  estado em `C:\ProgramData\GasFlow\backup-watchdog-state.json`. Tarefa de
+  watchdog **não instalada**.
+- **Tarefas:** XMLs das 17 tarefas `*GasFlow*` exportados antes de qualquer
+  mudança para `C:\ProgramData\GasFlow\task-backups\20261226-102500`.
+  `consolidate-backup-tasks.ps1` dry-run → `tasks_to_disable=2`;
+  `-Apply` não executado.
+- **Erro `2147942667`:** equivale a `0x8007010B` (ERROR_DIRECTORY); as tarefas
+  legadas usam `WorkingDirectory`
+  `C:\Users\mathe\OneDrive\Desktop\automação zap\GasFlow-m2-global`, que não
+  existe. Evidência: `C:\ProgramData\GasFlow\logs\finalizacao-20261226\consolidate-dryrun-20261226.log`.
+- **Testes PS (26/12):** `test-official-backup-ps.ps1` 12/12,
+  `test-prune-official-backups.ps1` 6/6,
+  `test-watchdog-official-backup.ps1` 8/8; todos exit 0. Logs em
+  `C:\ProgramData\GasFlow\logs\finalizacao-20261226\ps-test-*.log`.
