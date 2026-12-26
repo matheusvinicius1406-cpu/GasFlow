@@ -1,0 +1,15 @@
+# GasFlow — WireGuard do HOME SERVER (modelo, sem chaves reais)
+# Instalar em C:\ProgramData\GasFlow\remote-backup\config\wg0.conf (ACL restrita)
+# ou no cliente WireGuard for Windows. Nunca versionar chaves privadas.
+
+[Interface]
+Address = 10.77.0.2/29
+PrivateKey = <CHAVE_PRIVADA_DO_HOME_SERVER>
+# DNS = nao configurar: todo o trafego normal continua pela LAN/internet local.
+
+[Peer]
+# Servidor remoto (endpoint real pendente: nao ha acesso externo confirmado)
+PublicKey = <CHAVE_PUBLICA_DO_SERVIDOR_REMOTO>
+Endpoint = <IP_OU_DOMINIO_PUBLICO_DO_SERVIDOR_REMOTO>:51820
+AllowedIPs = 10.77.0.1/32
+PersistentKeepalive = 25

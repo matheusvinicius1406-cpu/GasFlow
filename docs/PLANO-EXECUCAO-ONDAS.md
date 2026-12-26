@@ -274,3 +274,17 @@ Diagnóstico original preservado: [docs/ONDA-1-DIAGNOSTICO.md](./ONDA-1-DIAGNOST
   só então `AUTORIZO CRIPTOGRAFAR Z:` e Fases 3–7. Logs `phase0-*.log` em
   `C:\ProgramData\GasFlow\logs\finalizacao-20261226\`; detalhes em
   `docs/home-server/FINALIZACAO-SSD-RESTORE-2026-12.md` §13.
+
+## 9. Quinto ciclo — 2026-12-26 (backup remoto Restic; Fase 0 bloqueada)
+
+- **Fase 0 do backup remoto:** `BLOQUEADO POR AUSÊNCIA DE SERVIDOR REMOTO` — o
+  proprietário confirmou que não existe segundo equipamento físico nem acesso externo.
+  Apenas auditoria somente leitura e preparação técnica foram executadas.
+- **Home Server:** `MARCOS-GAS`; `restic` e WireGuard não instalados; Docker 29.10.2;
+  LAN `192.168.0.0/24`; `verify-official-backup.ps1` exit 0 `STATUS=OK`
+  (`20261226-095324`); SSD `Z:` saudável e inalterado; cópia independente preservada.
+- **Log:** `C:\ProgramData\GasFlow\logs\remote-backup\phase0-audit-20261226-135243.log`.
+- **Documento:** `docs/home-server/RESTIC-REMOTE-BACKUP-2026-12.md`; modelos em
+  `deploy/remote-backup/`. Nada de produção foi alterado.
+- **Próximo passo:** segundo equipamento físico em outro local com endpoint WireGuard
+  alcançável; depois Fases 1–8 e homologação.

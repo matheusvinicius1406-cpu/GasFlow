@@ -416,3 +416,16 @@ existir em `whatsapp_message_archive`.
   `AUTORIZO CRIPTOGRAFAR Z:` e executar Fases 3–7. Logs `phase0-*.log` em
   `C:\ProgramData\GasFlow\logs\finalizacao-20261226\`; detalhes em
   `docs/home-server/FINALIZACAO-SSD-RESTORE-2026-12.md` §13.
+
+## 18. Quinto ciclo — 2026-12-26 (backup remoto Restic; Fase 0 bloqueada)
+
+- **Resultado:** `BLOQUEADO POR AUSÊNCIA DE SERVIDOR REMOTO`; nenhuma tarefa foi criada
+  ou alterada. A futura tarefa `GasFlow Remote Backup (Restic)` está especificada (lock,
+  timeout, retry limitado, exit codes) mas não implantada; ativação agendada depende de
+  homologação e autorização.
+- **Tarefas existentes:** inalteradas (`GasFlow Official Backup`, `GasFlow Official SSD
+  Sync`, `GasFlow Backup Internal`, `GasFlow Official Backup Watchdog`).
+- **Log:** `C:\ProgramData\GasFlow\logs\remote-backup\phase0-audit-20261226-135243.log`;
+  projeto em `docs/home-server/RESTIC-REMOTE-BACKUP-2026-12.md`.
+- **Próximo passo:** segundo equipamento físico em outro local com endpoint WireGuard
+  alcançável.

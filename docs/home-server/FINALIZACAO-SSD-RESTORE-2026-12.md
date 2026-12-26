@@ -523,3 +523,27 @@ portável via `sha256sum -c`; o verificador foi ajustado para basear pelo
   **ou** a alternativa GPG, e agendar a cerimônia interativa de recovery
   password; somente depois emitir `AUTORIZO CRIPTOGRAFAR Z:` e executar as
   Fases 3–7.
+
+## 14. Quinto ciclo — 2026-12-26 (backup remoto Restic/Rest Server/WireGuard; Fase 0 bloqueada)
+
+- **Escopo:** auditoria e preparação técnica da terceira camada de backup (Restic + Rest
+  Server + WireGuard). Nada foi instalado, nenhum serviço foi criado, nenhuma tarefa foi
+  alterada; `C:` e `Z:` não foram modificados.
+- **Fase 0:** `BLOQUEADO POR AUSÊNCIA DE SERVIDOR REMOTO` — o proprietário confirmou que
+  não existe segundo equipamento físico nem acesso externo para WireGuard. Não declarar
+  proteção remota operacional.
+- **Auditoria:** host `MARCOS-GAS`, Windows 11 Home Single Language, PowerShell 5.1,
+  `restic`/WireGuard não instalados, Docker 29.10.2, LAN `192.168.0.0/24`, IP público
+  observado `179.234.216.18`; `verify-official-backup.ps1` → `STATUS=OK`,
+  `LATEST_VALID_BUNDLE=20261226-095324`, exit 0; SSD `Z:` saudável e identidade conferida;
+  cópia independente `ssd-pre-encryption-20261226` preservada (11.369 arquivos).
+- **Log:** `C:\ProgramData\GasFlow\logs\remote-backup\phase0-audit-20261226-135243.log`
+  (pasta com ACL restrita); auditoria reproduzível por
+  `deploy/remote-backup/audit-remote-backup-readiness.ps1`.
+- **Artefatos:** `docs/home-server/RESTIC-REMOTE-BACKUP-2026-12.md` (projeto completo) e
+  modelos em `deploy/remote-backup/` (`server/install-remote-node.sh`, unit systemd,
+  `wg0-*.conf.example`, `nftables-gasflow-backup.conf`, `client/remote-backup.config.example.json`).
+- **Próximo passo:** proprietário providenciar segundo equipamento físico em outro local
+  com endpoint WireGuard alcançável; depois Fases 1–8, cerimônia interativa da senha
+  Restic, testes de resiliência e ativação agendada. Detalhes em
+  `docs/home-server/RESTIC-REMOTE-BACKUP-2026-12.md`.

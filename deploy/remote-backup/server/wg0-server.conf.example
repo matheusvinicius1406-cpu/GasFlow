@@ -1,0 +1,17 @@
+# GasFlow — WireGuard do SERVIDOR REMOTO (modelo, sem chaves reais)
+# Instalar em /etc/wireguard/wg0.conf no servidor remoto, chmod 0600.
+# Gerar as chaves no proprio equipamento:
+#   wg genkey | tee /etc/wireguard/server.key | wg pubkey > server.pub
+# Nunca versionar chaves privadas.
+
+[Interface]
+Address = 10.77.0.1/29
+ListenPort = 51820
+PrivateKey = <CHAVE_PRIVADA_DO_SERVIDOR_REMOTO>
+# Sem PostUp/PostDown: o servidor remoto nao roteia para a LAN nem para a internet.
+
+[Peer]
+# Home Server
+PublicKey = <CHAVE_PUBLICA_DO_HOME_SERVER>
+AllowedIPs = 10.77.0.2/32
+# O Home Server inicia a conexao; o servidor remoto nao precisa de Endpoint aqui.

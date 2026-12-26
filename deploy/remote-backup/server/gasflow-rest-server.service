@@ -1,0 +1,38 @@
+[Unit]
+Description=GasFlow Rest Server (Restic, append-only, private repos)
+After=network-online.target wg-quick@wg0.service
+Wants=network-online.target
+Requires=wg-quick@wg0.service
+
+[Service]
+Type=simple
+User=gasflow-backup
+Group=gasflow-backup
+ExecStart=/usr/bin/rest-server \
+  --listen 10.77.0.1:8000 \
+  --path /srv/gasflow-backups/repositories \
+  --append-only \
+  --private-repos \
+  --htpasswd /etc/gasflow-backup/htpasswd
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+StandardOutput=append:/var/log/gasflow-backup/rest-server.log
+StandardError=append:/var/log/gasflow-backup/rest-server.log
+
+# Endurecimento: sem privilegios, sem escrita fora do repositorio e logs.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+ReadWritePaths=/srv/gasflow-backups /var/log/gasflow-backup
+
+[Install]
+WantedBy=multi-user.target

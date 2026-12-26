@@ -1,0 +1,54 @@
+{
+  "schema": "gasflow-remote-backup-config/v1",
+  "restic_version_min": "0.18.0",
+  "rest_server": {
+    "endpoint": "http://10.77.0.1:8000/",
+    "listen_addr": "10.77.0.1:8000",
+    "wireguard_interface": "wg0",
+    "wireguard_home_address": "10.77.0.2/29",
+    "wireguard_server_address": "10.77.0.1/29",
+    "wireguard_port_udp": 51820,
+    "auth": "HTTP Basic (restic RESTIC_REST_USERNAME/RESTIC_REST_PASSWORD via DPAPI; nunca na URL)",
+    "tls": "nao usado: o trafego vai dentro do tunel WireGuard"
+  },
+  "repositories": {
+    "pilot": "gasflow-pilot",
+    "production": "gasflow-production"
+  },
+  "source": {
+    "bundle_root": "C:\\GasFlowBackups\\official",
+    "require_status_completo": true,
+    "require_sha256_verified": true,
+    "never_use_live_database_files": true
+  },
+  "client_paths": {
+    "base": "C:\\ProgramData\\GasFlow\\remote-backup",
+    "config": "C:\\ProgramData\\GasFlow\\remote-backup\\config",
+    "scripts": "C:\\ProgramData\\GasFlow\\remote-backup\\scripts",
+    "logs": "C:\\ProgramData\\GasFlow\\remote-backup\\logs",
+    "state": "C:\\ProgramData\\GasFlow\\remote-backup\\state",
+    "tests": "C:\\ProgramData\\GasFlow\\remote-backup\\tests",
+    "restore_test": "C:\\GasFlowBackups\\remote-restore-test"
+  },
+  "restic_secret": {
+    "storage": "DPAPI CurrentUser (C:\\ProgramData\\GasFlow\\remote-backup\\config\\restic-password.dpapi)",
+    "usage": "RESTIC_PASSWORD_COMMAND, nunca em argumento de linha de comando",
+    "interactive_ceremony_required": true
+  },
+  "task": {
+    "name": "GasFlow Remote Backup (Restic)",
+    "enabled": false,
+    "lock": "C:\\ProgramData\\GasFlow\\remote-backup\\state\\remote-backup.lock",
+    "lock_stale_after_minutes": 180,
+    "timeout_minutes": 120,
+    "max_retries": 2,
+    "retry_backoff_seconds": 60
+  },
+  "retention_admin_only": {
+    "auto_prune_enabled": false,
+    "daily_keep": 7,
+    "weekly_keep": 4,
+    "monthly_keep": 6,
+    "min_free_space_gb": 50
+  }
+}

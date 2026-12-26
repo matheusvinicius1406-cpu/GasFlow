@@ -1054,3 +1054,17 @@ docker exec gasflow-restore pg_restore -U gasflow_lab -d gasflow_restore \
   recovery password; só então `AUTORIZO CRIPTOGRAFAR Z:` e Fases 3–7. Logs
   `phase0-*.log` em `C:\ProgramData\GasFlow\logs\finalizacao-20261226\`;
   detalhes em `docs/home-server/FINALIZACAO-SSD-RESTORE-2026-12.md` §13.
+
+## 22. Quinto ciclo — 2026-12-26 (backup remoto Restic; Fase 0 bloqueada)
+
+- **Resultado:** `BLOQUEADO POR AUSÊNCIA DE SERVIDOR REMOTO`. O proprietário confirmou
+  que não existe segundo equipamento físico nem acesso externo; nenhuma instalação foi
+  feita no Home Server e a terceira camada não está operacional.
+- **SSD `Z:`:** inalterado nesta auditoria; `GASFLOW-BACKUP` NTFS saudável, identidade
+  `serial=116AC2101219` / `volume_guid=27b24345-6346-4af5-99c2-1a60916597ea`;
+  `GasFlow Official SSD Sync` continua exit 6 (`ENCRYPTION_REQUIRED`, ver §21).
+- **Cópia independente:** `C:\GasFlowBackups\ssd-pre-encryption-20261226` preservada.
+- **Log:** `C:\ProgramData\GasFlow\logs\remote-backup\phase0-audit-20261226-135243.log`.
+- **Projeto:** `docs/home-server/RESTIC-REMOTE-BACKUP-2026-12.md`; modelos em
+  `deploy/remote-backup/`. Próximo passo: segundo equipamento físico em outro local com
+  endpoint WireGuard alcançável.
