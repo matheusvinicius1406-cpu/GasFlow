@@ -28,7 +28,7 @@
     "@types/node": "^26.6.5",
     "@types/qrcode": "^1.5.5",
     "eslint": "^10.17.0",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.71.2"
   },
