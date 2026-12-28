@@ -58,7 +58,7 @@ def env_flag(name: str, default: bool) -> bool:
 
 class Settings(BaseModel):
     app_name: str = "GasFlow"
-    app_version: str = "1.2.1"
+    app_version: str = "1.4.0"
 
     # Environment
     environment: str = os.getenv("ENVIRONMENT", "development")
@@ -198,15 +198,6 @@ class Settings(BaseModel):
     gemini_daily_limit: int = int(os.getenv("GEMINI_DAILY_LIMIT", "20"))
     gemini_supports_vision: bool = env_flag("GEMINI_SUPPORTS_VISION", True)
 
-    # Cloudflare Workers AI. Reutiliza o Worker já configurado quando
-    # CLOUDFLARE_AI_WORKER_URL existir; senão usa a API REST da conta.
-    cloudflare_enabled: bool = env_flag("CLOUDFLARE_ENABLED", False)
-    cloudflare_free_verified: bool = env_flag("CLOUDFLARE_FREE_VERIFIED", False)
-    cloudflare_api_token: str = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
-    cloudflare_account_id: str = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
-    cloudflare_ai_model: str = os.getenv("CLOUDFLARE_AI_MODEL", "").strip()
-    cloudflare_ai_worker_url: str = os.getenv("CLOUDFLARE_AI_WORKER_URL", "").strip()
-    cloudflare_daily_limit: int = int(os.getenv("CLOUDFLARE_DAILY_LIMIT", "20"))
 
     # SambaNova Cloud (OpenAI-compatible).
     sambanova_enabled: bool = env_flag("SAMBANOVA_ENABLED", False)

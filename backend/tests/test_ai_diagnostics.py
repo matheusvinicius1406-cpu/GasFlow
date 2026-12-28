@@ -294,7 +294,7 @@ def test_providers_endpoint_returns_policy_summary_and_diagnostic_fields(client,
     assert body["policy"]["privacy_guard"] is True
     assert body["policy"]["active_provider_mode"] == body["active_provider_mode"]
     summary = body["summary"]
-    assert summary["total"] == len(body["providers"]) == 7
+    assert summary["total"] == len(body["providers"]) == 6
     assert summary["eligible"] + summary["blocked"] == summary["total"]
     for row in body["providers"]:
         for key in (

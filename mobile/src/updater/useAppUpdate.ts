@@ -31,10 +31,12 @@ import {
 import {
   canRequestPackageInstalls,
   cancelDownload,
+  consumeUpdateLaunchIntent,
   downloadApk,
   getInstalledSignerSha256,
   installApk,
   isApkUpdaterAvailable,
+  notifyUpdateAvailable,
   onInstallResult,
   openInstallPermissionSettings,
   verifyApkFile,
@@ -64,6 +66,8 @@ export interface AppUpdateState {
   error: string | null;
   currentVersion: string;
   sizeLabel: string;
+  /** ISO da última verificação concluída (null antes da primeira). */
+  lastCheckedAt: string | null;
 }
 
 const storage: ManifestStorage = AsyncStorage;
@@ -78,10 +82,13 @@ const INITIAL: AppUpdateState = {
   error: null,
   currentVersion: APP_VERSION.versionName,
   sizeLabel: "",
+  lastCheckedAt: null,
 };
 
 export interface UseAppUpdate {
   state: AppUpdateState;
+  /** Força uma nova checagem (botão "Verificar atualização"). */
+  checkNow: () => Promise<void>;
   start: () => Promise<void>;
   cancel: () => Promise<void>;
   retry: () => Promise<void>;
@@ -127,20 +134,28 @@ export function useAppUpdate(): UseAppUpdate {
     );
 
     if (!mounted.current || dismissedRef.current) return;
+    const checkedAt = new Date().toISOString();
 
     const manifest = outcome.manifest;
     const evaluation = outcome.evaluation;
     if (outcome.status !== "update" || !manifest || !evaluation?.available) {
       // Sem atualização (ou offline/erro): não cobre a tela.
-      setState((prev) => ({ ...prev, phase: "idle" }));
+      setState((prev) => ({ ...prev, phase: "idle", lastCheckedAt: checkedAt }));
       return;
     }
 
     const optional = !evaluation.required;
     if (optional && (await isUpdateDismissed(storage, manifest.version_code))) {
-      if (mounted.current) setState((prev) => ({ ...prev, phase: "idle" }));
+      if (mounted.current) setState((prev) => ({ ...prev, phase: "idle", lastCheckedAt: checkedAt }));
       return;
     }
+
+    // Notificação Android (não repetitiva — o nativo guarda o versionCode).
+    void notifyUpdateAvailable(
+      manifest.version_name,
+      manifest.version_code,
+      evaluation.required,
+    );
 
     if (!mounted.current) return;
     setState({
@@ -149,15 +164,24 @@ export function useAppUpdate(): UseAppUpdate {
       manifest,
       required: evaluation.required,
       sizeLabel: formatBytes(manifest.apk_size_bytes),
+      lastCheckedAt: checkedAt,
     });
   }, []);
 
   useEffect(() => {
-    // 1,5 s depois do boot: não compete com splash/login.
-    const timer = setTimeout(() => {
-      void check();
-    }, 1_500);
-    return () => clearTimeout(timer);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    // Toque na notificação de atualização abre direto a tela (sem esperar 1,5 s).
+    void consumeUpdateLaunchIntent().then((openNow) => {
+      if (openNow) {
+        void check();
+      } else {
+        // 1,5 s depois do boot: não compete com splash/login.
+        timer = setTimeout(() => void check(), 1_500);
+      }
+    });
+    return () => {
+      if (timer) clearTimeout(timer);
+    };
   }, [check]);
 
   useEffect(() => {
@@ -370,5 +394,5 @@ export function useAppUpdate(): UseAppUpdate {
     }
   }, [start, state.manifest]);
 
-  return { state, start, cancel, retry, dismiss, openSettings, resumeInstall };
+  return { state, checkNow: check, start, cancel, retry, dismiss, openSettings, resumeInstall };
 }

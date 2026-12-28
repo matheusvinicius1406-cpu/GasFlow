@@ -25,7 +25,8 @@ import { formatBytes } from "../logic/updateManifest.ts";
 import { useAppUpdate } from "../updater/useAppUpdate";
 
 export default function UpdateScreen() {
-  const { state, start, cancel, retry, dismiss, openSettings, resumeInstall } = useAppUpdate();
+  const { state, checkNow, start, cancel, retry, dismiss, openSettings, resumeInstall } =
+    useAppUpdate();
 
   if (state.phase === "idle" || state.phase === "checking" || !state.manifest) {
     return null;
@@ -68,6 +69,16 @@ export default function UpdateScreen() {
             <View style={styles.requiredBadge}>
               <Text style={styles.requiredText}>Atualização obrigatória</Text>
             </View>
+          ) : (
+            <View style={styles.optionalBadge}>
+              <Text style={styles.optionalText}>Atualização opcional</Text>
+            </View>
+          )}
+
+          {state.lastCheckedAt ? (
+            <Text style={styles.lastChecked}>
+              Última verificação: {new Date(state.lastCheckedAt).toLocaleString("pt-BR")}
+            </Text>
           ) : null}
 
           {state.phase === "available" || state.phase === "error" ? (
@@ -104,6 +115,13 @@ export default function UpdateScreen() {
                     <Text style={styles.secondaryButtonText}>Depois</Text>
                   </TouchableOpacity>
                 ) : null}
+                <TouchableOpacity
+                  style={styles.secondaryButton}
+                  onPress={() => void checkNow()}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.secondaryButtonText}>Verificar novamente</Text>
+                </TouchableOpacity>
               </View>
             </>
           ) : null}
@@ -286,6 +304,23 @@ const styles = StyleSheet.create({
     alignSelf: "center",
   },
   requiredText: { fontSize: typography.caption, fontWeight: "700", color: colors.warning },
+  optionalBadge: {
+    backgroundColor: colors.surfaceCardStrong,
+    borderRadius: radius.full,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    marginBottom: spacing.md,
+    alignSelf: "center",
+  },
+  optionalText: { fontSize: typography.caption, fontWeight: "700", color: colors.mutedForeground },
+  lastChecked: {
+    fontSize: typography.micro,
+    color: colors.mutedForeground,
+    textAlign: "center",
+    marginBottom: spacing.sm,
+  },
   changelogContainer: {
     width: "100%",
     backgroundColor: colors.surfaceInset,

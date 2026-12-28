@@ -28,7 +28,7 @@ flowchart TB
     subgraph Infra
         R["Relay de rastreio<br/>(Python)"]
         P["Prometheus/Grafana"]
-        C["Caddy / Cloudflare Tunnel"]
+        C["Caddy / Zrok (public:gasflow-server)"]
     end
 
     F -->|REST /api| B

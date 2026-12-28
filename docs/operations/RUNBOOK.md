@@ -19,7 +19,6 @@ pôde ser exercitado nesta execução.
 > |---|---|
 > | `docker-compose.homeserver.lab.yml` | **exit=0** |
 > | `docker-compose.homeserver.lan.yml` | **exit=0** |
-> | `docker-compose.homeserver.tunnel.yml` | **exit=0** (sem `TUNNEL_TOKEN` a pilha **falha fechada**) |
 >
 > Execução real de stack, healthcheck, backup e restore continua **PENDENTE**.
 > Evidência completa da reauditoria (totais de testes, classificação das 21
@@ -159,7 +158,7 @@ WebSocket do painel. Sessão de WhatsApp não reconecta sozinha se o volume
 ### 5.2 Perda de internet
 
 - A LAN continua funcionando (Caddy + Caddyfile com `local_certs`).
-- O túnel cai; o cloudflared reconecta sozinho ao voltar a rede.
+- O acesso público via Zrok cai; o supervisor/watchdog reconecta ao voltar a rede.
 - Entregador fora da WiFi do depósito perde o relay: o Mobile mantém a fila
   offline e sincroniza na reconexão.
 
@@ -222,7 +221,7 @@ mostra aviso e não há como provar a origem do binário. **Pendência conhecida
 |---|---|---|
 | `frontend` | `127.0.0.1:8088` | inspeção/smoke local; loopback apenas |
 | `caddy` | `${GASFLOW_LAN_IP}:443` + `127.0.0.1:443` | única borda da LAN |
-| `cloudflared` | **nenhuma** | só conexões de saída |
+| `zrok` (host) | **nenhuma** | só conexões de saída |
 | `postgres` | **nenhuma** | rede interna |
 | `redis` | **nenhuma** | rede interna |
 | `backend` | **nenhuma** | rede interna (o Caddy alcança) |
@@ -240,7 +239,7 @@ Nenhum serviço escuta em `0.0.0.0`.
 | Backup + restore executados | depende do stack |
 | Migração executada em PostgreSQL | sem servidor/`psql`/`pg_dump`/Docker; só SQLite isolado foi exercitado |
 | Pareamento/envio real do WhatsApp | número de teste dedicado (ação humana) |
-| Túnel com Cloudflare Access | credenciais/domínio + Access configurado; `TUNNEL_TOKEN` ausente (fail-closed) |
+| Acesso público via Zrok | compartilhamento reservado `public:gasflow-server` ativo no host |
 | Teste físico do APK 1.2.2 | aparelho Android por USB; além disso o APK atual é universal com `librnscreens.so` só em arm64 |
 | Assinatura Authenticode do Desktop | certificado de code signing |
 

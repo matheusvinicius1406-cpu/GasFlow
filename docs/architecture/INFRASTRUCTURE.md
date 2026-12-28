@@ -17,8 +17,8 @@ Imagens publicadas no GHCR pelo workflow `build-push.yml`.
 
 ```mermaid
 flowchart TB
-    INET((Internet)) --> CF[Cloudflare Tunnel]
-    CF --> CAD[Caddy :443]
+    INET((Internet)) --> ZR[Zrok public:gasflow-server]
+    ZR --> CAD[Caddy :443]
     CAD --> FE[frontend]
     CAD --> BE[backend :8000]
     BE --> PG[(postgres)]

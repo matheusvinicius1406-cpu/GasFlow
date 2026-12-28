@@ -14,7 +14,7 @@ não confiável.
 
 ```
 cliente LAN ─────────────────────────► Caddy ─► nginx ─► backend
-cliente internet ─► Cloudflare ─► cloudflared ─► Caddy ─► nginx ─► backend
+cliente internet ─► Zrok (public:gasflow-server) ─► Caddy ─► nginx ─► backend
 ```
 
 | Etapa | O que faz |
@@ -212,7 +212,7 @@ docker run --rm -v gasflow-hs-lab_gasflow_secrets:/s:ro -v "${PWD}\backup:/b" `
 
 ## 5. Borda e túnel (Fase C)
 
-* rede `edge` (`172.30.0.0/24`): só o `cloudflared` e o `caddy`. O frontend
+* rede interna: só o Caddy e o frontend. O frontend
   não participa; o túnel não alcança banco, redis, backend ou whatsapp;
 * `docker-compose.homeserver.tunnel.yml` usa `profiles: ["tunnel"]`: o
   `up -d` normal **não** sobe o túnel;
@@ -251,8 +251,8 @@ WebSocket `101` com token e `403` sem token. O aviso
 | Risco | Impacto | Mitigação |
 |---|---|---|
 | `127.0.0.1:8088` publica o nginx direto | um processo **local** pode forjar `X-GasFlow-Client-IP` e escolher bucket | loopback apenas; quem já está no host tem acesso equivalente. Remover a porta exige perder o smoke test local |
-| Cloudflare/cloudflared fora do ar | acesso externo cai; LAN continua | túnel é opcional (Gate 2) e não é dependência da stack |
-| `CF-Connecting-IP` ausente no túnel | todos os externos dividem o bucket do cloudflared | degradação segura; monitorar 429 |
+| Zrok fora do ar | acesso externo cai; LAN continua | acesso público é acessório e não é dependência da stack |
+| Peer do Zrok ausente | externos dividem o bucket do peer do proxy | degradação segura; monitorar 429 |
 | Um worker | contadores em memória não são compartilhados | Redis é o backend padrão; fallback é por worker |
 | Bloqueio de conta de operador (5 falhas) | terceiro pode travar uma conta conhecida por 15 min | risco pré-existente, registrado como P2; a mensagem de resposta deixou de revelar existência da conta |
 | Segredos sem backup | restore exige novo login geral | rotina de cópia descrita acima |

@@ -262,7 +262,7 @@ def test_actions_list_requires_ai_use(client, admin_headers):
     assert isinstance(res.json(), list)
 
 
-def test_providers_panel_lists_seven_without_secrets(client, admin_headers):
+def test_providers_panel_lists_six_without_secrets(client, admin_headers):
     res = client.get("/ai/providers", headers=admin_headers)
     assert res.status_code == 200, res.text
     body = res.json()
@@ -270,7 +270,6 @@ def test_providers_panel_lists_seven_without_secrets(client, admin_headers):
     assert names == {
         "openrouter",
         "gemini",
-        "cloudflare",
         "sambanova",
         "groq",
         "zai",

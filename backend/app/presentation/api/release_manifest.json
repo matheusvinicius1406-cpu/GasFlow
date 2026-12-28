@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "product": "GasFlow",
+  "version": "1.4.0",
+  "release_channel": "stable",
+  "release_date": "2026-12-28",
+  "components": {
+    "backend": "1.4.0",
+    "frontend": "1.4.0",
+    "desktop": "1.4.0",
+    "mobile": "1.4.0",
+    "server-app": "1.4.0",
+    "whatsapp": "1.4.0",
+    "agent": "1.4.0"
+  },
+  "compatibility": {
+    "backend_min": "1.4.0",
+    "frontend_min": "1.4.0",
+    "desktop_min": "1.4.0",
+    "mobile_min": "1.4.0",
+    "server_app_min": "1.4.0",
+    "whatsapp_min": "1.4.0",
+    "agent_min": "1.4.0"
+  },
+  "required_services": [
+    "backend",
+    "frontend",
+    "whatsapp",
+    "postgres",
+    "redis"
+  ],
+  "required_migrations": {
+    "alembic_head": "f7a8b9c0d1e2"
+  },
+  "mobile": {
+    "application_id": "com.gasflowdriver",
+    "version_code": 10,
+    "minimum_supported_version_code": 4,
+    "minimum_supported_version_name": "1.2.1",
+    "runtime_version": "gasflow-rn076-1"
+  },
+  "artifacts": [
+    {
+      "name": "GasFlowDriver-1.4.0.apk",
+      "size_bytes": 53481535,
+      "sha256": "9353127308e20b53da22a8fd6ddcf0a8f75ec28777b6f5627f15445fe387604f"
+    },
+    {
+      "name": "mobile_version.json",
+      "size_bytes": 1081,
+      "sha256": "0001cb46a74ac875862a2f78cf567a47dae3e1ec4cdcdf212e765776afc6c0e9"
+    }
+  ]
+}

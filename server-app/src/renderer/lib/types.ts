@@ -92,13 +92,6 @@ export interface ZrokOverview {
   source?: string | null
 }
 
-export interface CloudflareOverview {
-  status: HealthState
-  connector: HealthState
-  reason?: string | null
-  source?: string | null
-}
-
 export interface LanOverview {
   address?: string | null
   https?: 'configured' | 'unknown'
@@ -168,7 +161,6 @@ export interface ServerOverview {
       reason?: string | null
     }
     zrok?: ZrokOverview
-    cloudflare?: CloudflareOverview
     lan?: LanOverview
   }
   whatsapp?: {

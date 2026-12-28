@@ -2,12 +2,12 @@
 
 Cadeia de proxy do Home Server::
 
-    cliente → [Cloudflare] → cloudflared → Caddy → nginx → backend
-    cliente LAN          →                 Caddy → nginx → backend
+    cliente público → Zrok → Caddy → nginx → backend
+    cliente LAN     →        Caddy → nginx → backend
 
 Regra de ouro: só o endereço do *peer* do socket é informação que o cliente não
-consegue escrever. Qualquer header de IP (``X-Forwarded-For``, ``X-Real-IP``,
-``CF-Connecting-IP``) é texto livre até que a conexão venha de um proxy
+consegue escrever. Qualquer header de IP (``X-Forwarded-For``, ``X-Real-IP``)
+é texto livre até que a conexão venha de um proxy
 explicitamente autorizado.
 
 O Caddy grava **sempre** ``X-GasFlow-Client-IP`` (sobrescrevendo o que o cliente

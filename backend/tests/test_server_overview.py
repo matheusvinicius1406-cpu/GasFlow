@@ -191,7 +191,7 @@ def test_fonte_de_metricas_fora_nao_vaza_detalhe(client, admin_headers, all_metr
     assert res.status_code == 200
     text = res.text
     assert "prometheus:9090" not in text
-    assert "http://" not in text.lower() or "trycloudflare" not in text.lower()
+    assert "trycloudflare" not in text.lower()
     body = res.json()
     assert body["monitoring"]["cpu"]["percent"] is None
     assert body["monitoring"]["cpu"]["reason"] == "Fonte de métricas não respondeu (Prometheus)."

@@ -15,13 +15,13 @@ verdade** dos dados operacionais. Pode ser Windows ou Linux.
 | `redis` | rate limit e realtime multi-worker (opcional) |
 | `prometheus` + `grafana` + `alertmanager` | observabilidade |
 | `caddy` | TLS e proxy reverso |
-| `cloudflared` | túnel para acesso remoto |
+| `zrok` (host) | compartilhamento público reservado `public:gasflow-server` |
 
 ## Variantes de Compose (evidência na raiz)
 
 `docker-compose.yml` (dev), `docker-compose.prod.yml` (produção),
 `docker-compose.homeserver.yml`, `.lan.yml`, `.lab.yml`, `.lab.tls.yml`,
-`.tunnel.yml`, `.quicktunnel.yml`, `docker-compose.osrm.yml` (roteamento),
+`docker-compose.osrm.yml` (roteamento),
 `docker-compose.e2e.yml` (testes).
 
 > A existência de 10 arquivos de compose é um ponto de complexidade (P2):
@@ -31,7 +31,7 @@ verdade** dos dados operacionais. Pode ser Windows ou Linux.
 ## Rede e exposição
 
 - LAN: HTTPS via Caddy com CA local (`deploy/home-server/certs/`, fora do Git).
-- Remoto: Cloudflare Tunnel (`seal-tunnel-token.sh`, `set-tunnel-token.sh`).
+- Remoto: Zrok reservado `public:gasflow-server` (`https://gasflow-server.shares.zrok.io`) atrás do Caddy.
 - O app do entregador descobre o servidor e pareia por QR
   ([MOBILE_DRIVER_PRO.md](MOBILE_DRIVER_PRO.md)).
 

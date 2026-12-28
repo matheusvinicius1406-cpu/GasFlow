@@ -68,6 +68,7 @@ from app.presentation.api.segmentation import router as segmentation_router
 from app.presentation.api.reorder import router as reorder_router
 from app.presentation.api.whatsapp.automation import router as whatsapp_automation_router
 from app.presentation.api.mobile_version import router as mobile_version_router
+from app.presentation.api.release_manifest import router as release_manifest_router
 from app.api.v1.router import api_v1_router
 from app.core.config import env_flag, settings
 from app.core.logging import LoggingMiddleware, setup_logging
@@ -426,6 +427,7 @@ _root_api_routers = [
     contacts_crm_router,
     purchase_notes_router,
     mobile_version_router,
+    release_manifest_router,
 ]
 for _r in _root_api_routers:
     app.include_router(_r)

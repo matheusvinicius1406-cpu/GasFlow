@@ -17,13 +17,9 @@
 # certificado sai para a internet e nada depende de ACME.
 #
 # ── IP do cliente (B1) ─────────────────────────────────────────
-# O Caddy SOBRESCREVE X-GasFlow-Client-IP em todo request:
-#   - acesso direto na LAN  → peer do socket ({remote_host});
-#   - acesso via túnel      → CF-Connecting-IP, e só quando o peer é o
-#                             cloudflared (rede `edge`). Header vindo de
-#                             qualquer outro peer é ignorado.
-# X-Forwarded-For é removido para que nada a jusante tente "melhorar" a
-# cadeia com texto controlado pelo cliente.
+# O Caddy SOBRESCREVE X-GasFlow-Client-IP em todo request com o peer do
+# socket ({remote_host}). X-Forwarded-For é removido para que nada a jusante
+# tente "melhorar" a cadeia com texto controlado pelo cliente.
 # ═══════════════════════════════════════════════════════════════
 {
 	local_certs
@@ -39,6 +35,9 @@ http://gasflow.home, http://{$GASFLOW_LAN_IP} {
 	redir https://{host}{uri} permanent
 }
 
+# Acesso público pelo compartilhamento reservado Zrok (`public:gasflow-server`).
+# O Zrok entrega o tráfego ao Caddy; o backend recebe o peer como IP do
+# cliente (o header é sobrescrito pelo Caddy, nunca herdado do cliente).
 http://gasflow-server.shares.zrok.io {
 	header {
 		Strict-Transport-Security "max-age=31536000"
@@ -84,32 +83,12 @@ gasflow.home, {$GASFLOW_LAN_IP} {
 		-Server
 	}
 
-	# ── Acesso direto (LAN) ────────────────────────────────────
-	# Qualquer peer fora da rede do túnel é tratado como cliente final:
-	# o IP do cliente é o próprio peer TCP, não um header.
-	@direct not remote_ip {$GASFLOW_EDGE_CIDR:172.30.0.0/24}
-	handle @direct {
-		reverse_proxy frontend:80 {
-			header_up X-GasFlow-Client-IP {remote_host}
-			header_up X-Real-IP {remote_host}
-			header_up X-Forwarded-Proto https
-			header_up -X-Forwarded-For
-		}
-	}
-
-	# ── Acesso pelo túnel (cloudflared na rede `edge`) ─────────
-	# Só o peer na sub-rede do túnel pode declarar o IP do cliente, e
-	# apenas via CF-Connecting-IP (gravado pelo Cloudflare). Sem o header,
-	# o backend cai no peer (o cloudflared) — bucket compartilhado, nunca
-	# um IP escolhido pelo cliente.
-	@tunnel remote_ip {$GASFLOW_EDGE_CIDR:172.30.0.0/24}
-	handle @tunnel {
-		reverse_proxy frontend:80 {
-			header_up X-GasFlow-Client-IP {http.request.header.CF-Connecting-IP}
-			header_up X-Real-IP {http.request.header.CF-Connecting-IP}
-			header_up X-Forwarded-Proto https
-			header_up -X-Forwarded-For
-		}
+	# Acesso direto na LAN: o IP do cliente é o próprio peer TCP.
+	reverse_proxy frontend:80 {
+		header_up X-GasFlow-Client-IP {remote_host}
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-Proto https
+		header_up -X-Forwarded-For
 	}
 
 	# ── Log de acesso ──────────────────────────────────────────

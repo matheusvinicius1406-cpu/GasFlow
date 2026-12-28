@@ -76,9 +76,6 @@ services:
       # SAN do certificado da CA interna. Não é um endereço de LAN: é o
       # host de validação usado por este laboratório.
       GASFLOW_LAN_IP: ${GASFLOW_LAN_IP:-127.0.0.1}
-      # Só o cloudflared (rede `edge`, ausente aqui) pode injetar
-      # CF-Connecting-IP. Sem o perfil `tunnel` a faixa nunca aparece.
-      GASFLOW_EDGE_CIDR: ${GASFLOW_EDGE_CIDR:-172.30.0.0/24}
     volumes:
       - ./deploy/home-server/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

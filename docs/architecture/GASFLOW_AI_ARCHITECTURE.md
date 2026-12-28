@@ -51,7 +51,6 @@ Código relacionado: `backend/app/application/ai/cost_guard.py`,
 | Z.AI | AUSENTE | `false` | `false` | vazio | **Bloqueado** |
 | SambaNova | AUSENTE | `false` | `false` | vazio | **Bloqueado** |
 | Cohere | AUSENTE | `false` | `false` | vazio | **Bloqueado** |
-| Cloudflare Workers AI | AUSENTE | `false` | `false` | vazio | **Bloqueado** (fora da prioridade default) |
 | OpenAI / Hugging Face | Implementados, **não** ligados no ambiente | — | — | — | Bloqueados pelo guard de provedor pago (`AI_ALLOW_PAID_MODELS=false`) |
 | Ollama | Removido | — | — | — | Não existe no produto |
 
@@ -78,7 +77,6 @@ sem imprimi-la e sem gravar no banco do GasFlow:
 
 ### 2.3 Provedores bloqueados por credencial/verificação
 
-Gemini, Groq, Z.AI, SambaNova, Cohere e Cloudflare **não** foram testados em
 vivo porque a credencial está ausente **e** `*_ENABLED`/`*_FREE_VERIFIED` estão
 `false`. Ligar qualquer um exige: (1) chave válida definida no ambiente do
 deploy, (2) conferir limites gratuitos e marcar `*_FREE_VERIFIED=true`,
@@ -117,7 +115,6 @@ Desktop / Mobile / Backend
         │ bloqueou? → não chama ninguém (AI_NO_FREE_PROVIDER)
         ▼
   Adaptador elegível (OpenRouter / Gemini / Groq / Z.AI / SambaNova /
-                      Cohere / Cloudflare)
         │
         ▼
   Resposta ou fallback apenas para outro provedor gratuito já elegível
@@ -194,7 +191,6 @@ concluir entregas sem regra e confirmação determinística.
 |---|---|
 | Política de custo zero | **IMPLEMENTADO / TESTADO** |
 | OpenRouter (credencial + geração real) | **HOMOLOGADO em vivo em 23/12/2026** (custo 0) |
-| Gemini/Groq/Z.AI/SambaNova/Cohere/Cloudflare | **BLOQUEADO por credencial + verificação humana** (não habilitar sem teste real) |
 | Validação de modelo em uso nos fluxos reais do painel/WhatsApp | Depende de operação real e dados no tenant `default` |
 | Ações de IA com efeito financeiro/estoque | **Proibidas** por regra (não implementar) |
 | Custo zero mantido | Sim |

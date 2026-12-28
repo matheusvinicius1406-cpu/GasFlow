@@ -41,6 +41,7 @@ from app.presentation.api.integrations import router as integrations_router
 from app.presentation.api.whatsapp.contacts import router as contacts_crm_router
 from app.presentation.api.purchase_notes import router as purchase_notes_router
 from app.presentation.api.mobile_version import router as mobile_version_router
+from app.presentation.api.release_manifest import router as release_manifest_router
 from app.presentation.api.backup_ops import (
     retention_router as whatsapp_retention_router,
     router as backup_ops_router,
@@ -95,6 +96,7 @@ api_v1_router.include_router(integrations_router, tags=["Integrations"])
 api_v1_router.include_router(contacts_crm_router, tags=["Contacts CRM"])
 api_v1_router.include_router(purchase_notes_router, tags=["Purchase Notes"])
 api_v1_router.include_router(mobile_version_router, tags=["Mobile Update"])
+api_v1_router.include_router(release_manifest_router, tags=["Release Manifest"])
 api_v1_router.include_router(backup_ops_router, tags=["Backup Ops"])
 api_v1_router.include_router(site_operations_router, tags=["Site Operations"])
 api_v1_router.include_router(whatsapp_retention_router, tags=["WhatsApp Retention"])

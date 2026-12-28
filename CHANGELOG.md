@@ -2,6 +2,17 @@
 
 Todas as mudanças relevantes do GasFlow, agrupadas por release.
 
+## [1.4.0] - 2026-12-28
+
+### Versão unificada 1.4.0, atualização centralizada e remoção da Cloudflare
+
+- **Versionamento unificado:** nova fonte única `version.json` na raiz (produto GasFlow 1.4.0 e componentes backend, frontend, desktop, mobile, server-app, whatsapp e agent) sincronizada por `scripts/version/sync-version.mjs` em `package.json`/locks, `backend/app/core/config.py`, `mobile/version.json` (versionName 1.4.0, versionCode 10) e gerados/mirrors do mobile. `--check` falha em caso de drift.
+- **Manifesto de release:** `scripts/version/generate-release-manifest.mjs` gera `release-manifest.json` e o espelho embutido `backend/app/presentation/api/release_manifest.json` (versão, componentes, compatibilidade, serviços exigidos, cabeça Alembic, artefatos com SHA-256). Novo endpoint público `GET /api/v1/release/manifest` e testes em `backend/tests/test_release_manifest.py`.
+- **Driver Android — atualização e notificação:** tela interna de atualização mostra versão instalada/disponível, classificação (obrigatória/opcional), progresso, resultado e última verificação, com botão "Verificar novamente". Notificação Android (`notifyUpdateAvailable`) com canal `gasflow_updates`, dedupe por versionCode, respeito a `POST_NOTIFICATIONS` e abertura direta da tela de atualização (`consumeUpdateLaunchIntent`).
+- **Cloudflare removida da operação:** removido o provider de IA `cloudflare_provider.py`, o `ProviderKind.CLOUDFLARE`, as variáveis `CLOUDFLARE_*` do backend/compose/env e do painel do server-app; removidos os overlays/scripts de túnel Cloudflare (`*.tunnel.yml`, `quicktunnel`, preflight e token scripts, `relay/start-tunnel.bat`); Caddyfile simplificado para LAN + Zrok (`gasflow-server.shares.zrok.io`), preservando `public:gasflow-server`.
+- **Desktop 1.4.0:** build, typecheck e testes verdes; instalador Windows gerado com o backend embutido.
+- **Qualidade:** backend (ruff/mypy/vulture/pytest), frontend (build/lint/vitest), mobile (typecheck/testes node+jest), agent, whatsapp e server-app validados na versão 1.4.0.
+
 ## [1.2.2] - 2026-12-23
 
 ### Operação e Zrok — deploy controlado, watchdog e honestidade de dados

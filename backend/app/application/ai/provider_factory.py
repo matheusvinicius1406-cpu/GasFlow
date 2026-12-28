@@ -191,22 +191,6 @@ def build_provider_profiles():
             advanced_priority=2,
         ),
         ProviderProfile(
-            kind=ProviderKind.CLOUDFLARE,
-            billing_class=BillingClass.CAPPED_FREE,
-            enabled=bool(
-                settings.cloudflare_enabled
-                and settings.cloudflare_api_token
-                and settings.cloudflare_ai_model
-                and (settings.cloudflare_ai_worker_url or settings.cloudflare_account_id)
-            ),
-            free_only=True,
-            billing_verified=bool(settings.cloudflare_free_verified),
-            models=models(settings.cloudflare_ai_model),
-            daily_limit=settings.cloudflare_daily_limit,
-            priority=4,
-            advanced_priority=5,
-        ),
-        ProviderProfile(
             kind=ProviderKind.SAMBANOVA,
             billing_class=BillingClass.CAPPED_FREE,
             enabled=bool(settings.sambanova_enabled and settings.sambanova_api_key and settings.sambanova_model),
@@ -263,7 +247,6 @@ def build_provider_profiles():
 def _build_adapter(profile) -> tuple:
     """Devolve ``(provider, self_managed_quota)`` para uma ficha habilitada."""
     from app.domain.ai.provider_policy import ProviderKind
-    from app.infrastructure.ai.cloudflare_provider import CloudflareAIProvider
     from app.infrastructure.ai.gemini_provider import GeminiProvider
     from app.infrastructure.ai.openai_compatible_provider import (
         OpenAICompatibleProvider,
@@ -287,17 +270,6 @@ def _build_adapter(profile) -> tuple:
                 api_key=settings.gemini_api_key,
                 model=settings.gemini_model,
                 base_url=settings.gemini_base_url,
-                **common,
-            ),
-            False,
-        )
-    if kind is ProviderKind.CLOUDFLARE:
-        return (
-            CloudflareAIProvider(
-                api_token=settings.cloudflare_api_token,
-                account_id=settings.cloudflare_account_id,
-                model=settings.cloudflare_ai_model,
-                worker_url=settings.cloudflare_ai_worker_url,
                 **common,
             ),
             False,

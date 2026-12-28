@@ -26,7 +26,7 @@ export function retargetDownloadUrl(value, versionName) {
 }
 
 export function renderMirror(version, previous, options = {}) {
-  const { applicationId = true, apk = null, changelog = null } = options;
+  const { applicationId = true, apk = null, changelog = null, downloadUrl: downloadUrlOverride = null, releaseDate: releaseDateOverride = null } = options;
   const sameRelease =
     previous !== null &&
     previous.latest_version === version.versionName &&
@@ -34,7 +34,11 @@ export function renderMirror(version, previous, options = {}) {
 
   const editor = previous ?? {};
   const downloadUrl = retargetDownloadUrl(
-    typeof editor.download_url === "string" ? editor.download_url : "",
+    typeof downloadUrlOverride === "string" && downloadUrlOverride.trim().length > 0
+      ? downloadUrlOverride.trim()
+      : typeof editor.download_url === "string"
+        ? editor.download_url
+        : "",
     version.versionName,
   );
   const changelogText =
@@ -44,9 +48,13 @@ export function renderMirror(version, previous, options = {}) {
         ? editor.changelog.trim()
         : `Atualização ${version.versionName} do GasFlow Entregador.`;
   const releaseDate =
-    typeof editor.release_date === "string" && ISO_DATE.test(editor.release_date)
-      ? editor.release_date
-      : new Date().toISOString().slice(0, 10);
+    typeof releaseDateOverride === "string" && ISO_DATE.test(releaseDateOverride)
+      ? releaseDateOverride
+      : sameRelease &&
+          typeof editor.release_date === "string" &&
+          ISO_DATE.test(editor.release_date)
+        ? editor.release_date
+        : new Date().toISOString().slice(0, 10);
 
   const mirror = {
     schema_version: 1,
