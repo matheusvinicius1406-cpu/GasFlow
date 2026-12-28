@@ -4,8 +4,8 @@ O gate `GASFLOW_REORG_CLEANUP_V4` desligou o wipe do boot, mas o INSERT do
 catálogo real vivia dentro do `_reorg_cleanup`: instalação SQLite nova
 nascia sem produtos. Contrato do `_seed_catalog_if_needed`:
 
-- banco novo (sem marcadores, catálogo vazio) ganha água 20L + gás P13,
-  uma única vez (marcador `catalog_seed_v1`);
+- banco novo (sem marcadores, catálogo vazio) ganha água 20 L, gás P13 e gás
+  P45 + linhas de inventário zeradas, uma única vez (`catalog_seed_v1`);
 - apagar os produtos depois não os ressuscita no boot seguinte;
 - banco que já passou pela reorg, ou que já tem produto do tenant
   `default`, não é re-seedado nem alterado — só adota o marcador;
@@ -50,6 +50,24 @@ CREATE TABLE system_settings (
 )
 """
 
+_INVENTORY_DDL = """
+CREATE TABLE inventory (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_id VARCHAR(100),
+    product_codigo VARCHAR(100) NOT NULL,
+    quantity INTEGER NOT NULL DEFAULT 0,
+    minimum_quantity INTEGER NOT NULL DEFAULT 0,
+    maximum_quantity INTEGER,
+    updated_at DATETIME,
+    quantity_full INTEGER NOT NULL DEFAULT 0,
+    quantity_empty INTEGER NOT NULL DEFAULT 0,
+    reserved_quantity INTEGER NOT NULL DEFAULT 0,
+    in_transit_quantity INTEGER NOT NULL DEFAULT 0,
+    pending_inspection_quantity INTEGER NOT NULL DEFAULT 0,
+    CONSTRAINT uq_inventory_tenant_product UNIQUE (tenant_id, product_codigo)
+)
+"""
+
 
 @pytest.fixture()
 def catalog_engine(tmp_path, monkeypatch: pytest.MonkeyPatch):
@@ -57,6 +75,7 @@ def catalog_engine(tmp_path, monkeypatch: pytest.MonkeyPatch):
     with engine.begin() as conn:
         conn.execute(text(_PRODUCTS_DDL))
         conn.execute(text(_SETTINGS_DDL))
+        conn.execute(text(_INVENTORY_DDL))
     monkeypatch.setattr(init_db_module, "engine", engine)
     yield engine
     engine.dispose()
@@ -72,6 +91,20 @@ def _codigos(engine) -> list[str]:
         ]
 
 
+def _inventory_rows(engine) -> list[tuple]:
+    with engine.connect() as conn:
+        return [
+            tuple(row)
+            for row in conn.execute(
+                text(
+                    "SELECT product_codigo, quantity, quantity_full, quantity_empty, "
+                    "reserved_quantity, in_transit_quantity, pending_inspection_quantity "
+                    "FROM inventory WHERE tenant_id = 'default' ORDER BY product_codigo"
+                )
+            )
+        ]
+
+
 def _markers(engine) -> set[str]:
     with engine.connect() as conn:
         return {row[0] for row in conn.execute(text("SELECT id FROM system_settings"))}
@@ -79,12 +112,28 @@ def _markers(engine) -> set[str]:
 
 def test_banco_novo_ganha_catalogo_uma_unica_vez(catalog_engine):
     init_db_module._seed_catalog_if_needed()
-    assert _codigos(catalog_engine) == ["000001", "000002"]
+    assert _codigos(catalog_engine) == ["000001", "000002", "000003"]
+    assert _inventory_rows(catalog_engine) == [
+        ("000001", 0, 0, 0, 0, 0, 0),
+        ("000002", 0, 0, 0, 0, 0, 0),
+        ("000003", 0, 0, 0, 0, 0, 0),
+    ]
+    with catalog_engine.connect() as conn:
+        rows = {
+            row[0]: (row[1], row[2])
+            for row in conn.execute(
+                text("SELECT codigo, nome, preco FROM products WHERE tenant_id = 'default'")
+            )
+        }
+    assert rows["000001"] == ("Água mineral — 20 litros", 10.0)
+    assert rows["000002"] == ("Gás P13 — 13 kg", 120.0)
+    assert rows["000003"] == ("Gás P45 — 45 kg", 0.0)
     assert "catalog_seed_v1" in _markers(catalog_engine)
 
     # Idempotência: segunda rodada não duplica nem altera.
     init_db_module._seed_catalog_if_needed()
-    assert _codigos(catalog_engine) == ["000001", "000002"]
+    assert _codigos(catalog_engine) == ["000001", "000002", "000003"]
+    assert len(_inventory_rows(catalog_engine)) == 3
 
 
 def test_apagar_catalogo_nao_ressuscita_no_boot(catalog_engine):
@@ -149,7 +198,8 @@ def test_init_db_banco_novo_seeda_sem_ligar_reorg(tmp_path, monkeypatch: pytest.
     monkeypatch.setattr(init_db_module, "engine", engine)
     try:
         init_db_module.init_db()
-        assert _codigos(engine) == ["000001", "000002"]
+        assert _codigos(engine) == ["000001", "000002", "000003"]
+        assert len(_inventory_rows(engine)) == 3
         assert "reorg_cleanup_v4" not in _markers(engine)
     finally:
         engine.dispose()

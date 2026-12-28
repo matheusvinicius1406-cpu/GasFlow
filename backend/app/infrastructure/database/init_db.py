@@ -753,24 +753,29 @@ def _reorg_cleanup() -> None:
 
 
 def _seed_catalog_if_needed() -> None:
-    """Seed inicial do catálogo, separado da reorg destrutiva.
+    """Seed inicial do catálogo principal, separado da reorg destrutiva.
 
-    O gate do PR #104 desligou o wipe do `_reorg_cleanup` no boot — correto,
+    O gate do PR #104 desligou o wipe do `_reorg_cleanup` no boot - correto,
     mas o INSERT do catálogo real (água 20L + gás P13) vivia dentro da mesma
     função: uma instalação SQLite nova passou a nascer sem nenhum produto.
-    Este seed restaura só a parte aditiva, sem apagar nada:
+    Este seed restaura a parte aditiva, sem apagar nada, e já nasce com o
+    estoque principal único da missão: água mineral 20 L, gás P13 13 kg e gás
+    P45 45 kg, cada um com linha em `inventory` de saldo ZERO (nenhuma
+    quantidade física é presumida):
 
     - marcador próprio `catalog_seed_v1`: roda uma única vez; se o dono
       apagar os produtos depois, eles não ressuscitam no próximo boot;
     - banco que já passou pela reorg (`reorg_cleanup_v4` presente) não é
-      re-seedado — só adota o marcador novo;
+      re-seedado - só adota o marcador novo;
     - banco com qualquer produto do tenant `default` não é tocado (restore
       ou catálogo já montado à mão), só adota o marcador;
     - tabelas ausentes ou marcador ilegível: no-op com log (fail-closed),
       nunca derruba o boot nem bloqueia o seed RBAC seguinte da cadeia.
 
-    Os valores são os mesmos que o `_reorg_cleanup` já seedava (preços
-    informados pelo dono); nada novo é inventado aqui.
+    Preços da água (10,00) e do P13 (120,00; cartão 125,00/130,00) são os
+    mesmos do seed legado informado pelo dono. O P45 nasce com `preco=0.0`
+    (não configurado), bloqueado para venda pelo termo comercial `P45` e
+    pela validação de preço > 0; nenhum valor comercial é inventado aqui.
     """
     import logging
 
@@ -806,8 +811,8 @@ def _seed_catalog_if_needed() -> None:
                     ),
                     {
                         "k": MARKER,
-                        "v": '{"done": true}',
-                        "d": "Seed inicial do catalogo (agua 20L + gas P13), sem limpeza de dados",
+                        "v": '{"done": true, "version": 2}',
+                        "d": "Seed inicial do catalogo principal (agua 20L + gas P13 + gas P45 + inventario zero), sem limpeza de dados",
                     },
                 )
 
@@ -830,12 +835,25 @@ def _seed_catalog_if_needed() -> None:
                     (tenant_id, codigo, nome, tipo, preco, cartao_habilitado,
                      preco_cartao_1x, preco_cartao_2x, estoque, ativo, created_at, updated_at)
                     VALUES
-                    ('default', '000001', 'Galao de Agua 20L', 'AGUA', 10.0, 0, NULL, NULL, 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-                    ('default', '000002', 'Botijao de Gas P13 (13kg)', 'GAS', 120.0, 1, 125.0, 130.0, 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"""
+                    ('default', '000001', 'Água mineral — 20 litros', 'AGUA', 10.0, 0, NULL, NULL, 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+                    ('default', '000002', 'Gás P13 — 13 kg', 'GAS', 120.0, 1, 125.0, 130.0, 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+                    ('default', '000003', 'Gás P45 — 45 kg', 'GAS', 0.0, 0, NULL, NULL, 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"""
+                )
+            )
+            conn.execute(
+                text(
+                    """INSERT INTO inventory
+                    (tenant_id, product_codigo, quantity, minimum_quantity,
+                     quantity_full, quantity_empty, reserved_quantity,
+                     in_transit_quantity, pending_inspection_quantity, updated_at)
+                    VALUES
+                    ('default', '000001', 0, 0, 0, 0, 0, 0, 0, CURRENT_TIMESTAMP),
+                    ('default', '000002', 0, 0, 0, 0, 0, 0, 0, CURRENT_TIMESTAMP),
+                    ('default', '000003', 0, 0, 0, 0, 0, 0, 0, CURRENT_TIMESTAMP)"""
                 )
             )
             _adopt_marker()
-            logger.info("catalog.seed.applied products=2")
+            logger.info("catalog.seed.applied products=3 inventory=3")
     except Exception:  # pragma: no cover — seed nunca derruba o boot
         logger.exception("catalog.seed.failed — catálogo não seedado neste boot")
 

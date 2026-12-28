@@ -17,7 +17,6 @@ from app.domain.delivery.dispatch_engine import (
     DriverCandidate,
     OrderItem,
 )
-from app.core.config import settings
 from app.presentation.dependencies import get_tenant_context, require_admin
 from app.domain.security.models import TenantContext
 

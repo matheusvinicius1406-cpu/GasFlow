@@ -194,6 +194,19 @@ def _audit(
     )
 
 
+def _validate_public_url_host(host: str) -> None:
+    if not host:
+        raise HTTPException(status_code=422, detail="URL sem host válido.")
+    if host in ("169.254.169.254", "metadata.google.internal"):
+        raise HTTPException(status_code=422, detail="Destino de metadados não é permitido.")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return
+    if ip.is_link_local or ip.is_multicast or ip.is_unspecified:
+        raise HTTPException(status_code=422, detail="Endereço IP não permitido para integração.")
+
+
 def _normalize_public_url(raw: str) -> str:
     """Valida a URL pública do site e devolve forma canônica sem barra final.
 
@@ -212,17 +225,7 @@ def _normalize_public_url(raw: str) -> str:
         raise HTTPException(status_code=422, detail="Não inclua usuário/senha na URL.")
     if parsed.query or parsed.fragment:
         raise HTTPException(status_code=422, detail="A URL base não deve conter query ou fragmento.")
-    host = (parsed.hostname or "").strip().lower()
-    if not host:
-        raise HTTPException(status_code=422, detail="URL sem host válido.")
-    if host in ("169.254.169.254", "metadata.google.internal"):
-        raise HTTPException(status_code=422, detail="Destino de metadados não é permitido.")
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        ip = None
-    if ip is not None and (ip.is_link_local or ip.is_multicast or ip.is_unspecified):
-        raise HTTPException(status_code=422, detail="Endereço IP não permitido para integração.")
+    _validate_public_url_host((parsed.hostname or "").strip().lower())
     if parsed.port is not None and not (1 <= parsed.port <= 65535):
         raise HTTPException(status_code=422, detail="Porta inválida.")
     return value.rstrip("/")

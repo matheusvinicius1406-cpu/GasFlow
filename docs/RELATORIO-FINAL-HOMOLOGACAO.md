@@ -377,3 +377,126 @@ Detalhes completos em `docs/home-server/FINALIZACAO-SSD-RESTORE-2026-12.md` §11
   inventário` porque a tabela `inventory` local não tem linhas para os 2 produtos
   legados com estoque 0 (seed anterior à Fase 7); não foi feito backfill para
   preservar os dados locais. O Desktop permaneceu aberto e funcional ao final.
+
+## 14. Finalização 2026-12-28: site público (zrok) e estoque principal
+
+- **Base preservada:** `7c59c63` mantido como ancestral; sem reset, force-push,
+  remoção de dados ou reescrita de histórico. As alterações desta rodada foram
+  consolidadas em um commit sobre a `main` (árvore limpa e sincronizada ao final).
+  Todos os testes que tocam banco usaram SQLite/PostgreSQL temporário ou
+  transação revertida; nenhum saldo real foi alterado por teste.
+- **Zrok/Caddy preservados (sem recriar reserva):**
+  - Um único share público `gasflow-server` (`shareMode=public`,
+    `backendMode=proxy`), alvo `http://127.0.0.1:80`, endpoint
+    `gasflow-server.shares.zrok.io`, mesmo `shareToken`/`zId` antes e depois
+    do restart; worker `zrok.exe` PID `16564` (iniciado em 28/12 08:43:30),
+    o mesmo antes e depois do restart. Nenhuma reserva foi apagada/criada.
+  - Stack `gasflow-home-server` reiniciada em `2026-12-28T09:26:34-03:00`
+    com os mesmos arquivos Compose (`docker-compose.prod.yml`,
+    `docker-compose.homeserver.yml`, `docker-compose.home-server.yml`) e
+    `.env.production`; os 6 containers (`postgres`, `redis`, `backend`,
+    `frontend`, `whatsapp`, `caddy`) ficaram `healthy`. `Caddyfile` preservado
+    (SHA-256 `7466205872413efc76e3d850050beb030b44c6ca92c74d03635e1438a410c876`),
+    portas 80/443 ativas.
+- **Site público (navegador real, desktop 1440x900 e mobile 390x844):**
+  - Validação em `https://gasflow-server.shares.zrok.io` com fluxo real de
+    visitante: a URL abre o interstitial do zrok, o botão `Visit Share` é
+    clicado (cookie `zrok_interstitial=1`) e a navegação segue sem
+    `extraHTTPHeaders`; nenhum header extra é enviado a terceiros.
+  - Rotas verificadas: `/`, `/produtos`, `/pedir`, `/acompanhar`,
+    `/atendimento`, `/app`, `/app/login`, `/admin` — todas com resposta 200;
+    `/app` e `/admin` sem sessão redirecionam para `/app/login`.
+  - Catálogo público: `Água mineral — 20 litros` (R$ 10,00) e
+    `Gás P13 — 13 kg` (R$ 120,00; cartão 1x R$ 125,00 / 2x R$ 130,00) visíveis;
+    `P45` ausente (bloqueio por `commerce.blocked_product_terms=["P45"]`).
+  - Login real do administrador pela UI: `/app` → `/app` e `/admin` →
+    `/admin/users` (`Usuários`); nenhuma chamada de API `4xx/5xx`.
+  - Sem erros de console, sem erros de página, sem requisições falhas, sem
+    requisições a `localhost`/IPs privados, sem overflow horizontal. CSP
+    presente (`default-src 'self'`, `script-src 'self'`, `connect-src 'self'`,
+    `frame-ancestors 'none'`), sem CORS curinga; resposta pública de catálogo
+    `200`. Evidências: `report.json`, `headers.json`, `validate-public.out.txt`
+    e 20 screenshots por execução em
+    `C:\ProgramData\GasFlow\logs\finalizacao-20261228\public-site\` e
+    `...\public-site-after-restart\`.
+  - Revalidação idêntica após o restart da stack: todas as asserções
+    verdadeiras (40 screenshots no total).
+- **Estoque principal (tenant `default`, produto canônico + único `inventory`):**
+
+  | Código | Produto | Tipo | Preço | Cartão | Inventário (todos os saldos) |
+  |---|---|---|---|---|---|
+  | `000001` | Água mineral — 20 litros | AGUA | R$ 10,00 (origem seed legado) | desabilitado | 0 (físico/cheio/vazio/reservado/trânsito/inspeção) |
+  | `000002` | Gás P13 — 13 kg | GAS | R$ 120,00 (origem seed legado) | habilitado 1x 125 / 2x 130 | 0 (todos) |
+  | `000003` | Gás P45 — 45 kg | GAS | R$ 0,00 (placeholder não configurado) | desabilitado | 0 (todos) |
+
+  - **PostgreSQL `gasflow_lab`:** produtos `7/8/9` e `inventory` `5/6/7`
+    criados no tenant `default` (o tenant não tinha catálogo), todos com saldo
+    zero; tenant `gasflow_home_server_lab` preservado (6 produtos). Nenhum
+    preço/custo/quantidade/fornecedor foi inventado para P45; ele nasce com
+    preço 0 e oculto no catálogo até configuração do dono. `stock_movements`
+    permaneceu com 9 registros históricos intactos (incluindo 1 movimento
+    histórico de laboratório de 03/11/2026 para o código `000003`); o bootstrap
+    não criou movimentações. Auditoria `main_stock.bootstrap` = `SUCCESS`.
+  - **SQLite Desktop (`%APPDATA%\gasflow-desktop\gasflow.db`):** os 2 produtos
+    legados foram reaproveitados/renomeados (`Galao de Agua 20L` →
+    `Água mineral — 20 litros`; `Botijao de Gas P13 (13kg)` → `Gás P13 — 13 kg`),
+    `Gás P45 — 45 kg` foi criado e os 3 produtos ganharam linhas `inventory`
+    zero; 0 movimentações; auditoria `main_stock.bootstrap` = `SUCCESS`.
+  - **Implementação idempotente e reversível:**
+    `backend/app/infrastructure/database/main_stock_bootstrap.py` +
+    CLI `scripts/maintenance/reconcile_main_stock.py`
+    (`--dry-run`/`--apply`/`--rollback` com journal JSON e auditoria);
+    journals e saídas em `C:\ProgramData\GasFlow\logs\main-stock-20261226\`.
+    `init_db.py` e testes de seed alinhados ao catálogo de 3 produtos + zero
+    inventário; rollback coberto por testes dedicados.
+- **Testes e qualidade:**
+  - Backend foco estoque/catálogo/site: **122 passed** (116,51 s) incluindo
+    `test_main_stock_bootstrap.py`, `test_main_stock_flow_e2e.py`,
+    `test_catalog_seed.py`, `test_inventory.py`,
+    `test_inventory_full_empty.py`, `test_product_create_atomicity.py`,
+    `test_public_catalog.py`, `test_public_orders.py`,
+    `test_delivery_stock_reversal.py`, `test_order_delivery_integration.py`,
+    `test_site_operations.py`.
+  - Após ajuste de lint (extração de `_validate_public_url_host` em
+    `site_operations.py` e remoção de import não usado em
+    `logistics/dispatch.py`, ambos sem mudança de comportamento):
+    `ruff check app tests` → `All checks passed!`; testes de despacho, site,
+    estoque principal e seed → **63 passed** (89,02 s);
+    `test_site_operations.py` isolado → **16 passed** (12,30 s).
+  - `test_main_stock_flow_e2e.py` + `scripts/maintenance/verify_main_stock_flow.py`:
+    fluxo E2E em SQLite temporário (entrada, pedido/venda, devolução,
+    movimentações e financeiro) com `"ok": true`; nenhum dado real tocado.
+  - Desktop: `npm run typecheck` exit 0; `npm test` **172 passed / 0 failed**;
+    `npm run build` exit 0.
+  - Frontend: `npm test` **594 passed / 98 arquivos**; `npm run build` exit 0.
+  - Suíte completa anterior do backend (mesmo código de aplicação, antes do
+    ajuste de lint): 3507 passed / 42 skipped / 5 failed — as 5 falhas são
+    bloqueio de ambiente OR-Tools `WinError 4551` (App Control), já documentado.
+- **Backup verificável:**
+  - Oficial `C:\GasFlowBackups\official\20261228-091949`:
+    `STATUS=COMPLETO`, `manifest.json` SHA-256
+    `8f740048b178337abb21144450bd13afef7891fb6790b7f7823536942796cf31`,
+    `postgres.dump` SHA-256
+    `aa21cde90020b8358b8b465d28ac75b54c1b4401e61718a31de75c2972ddd728`,
+    `restore-list` inclui `TABLE DATA` de `products`, `inventory`,
+    `system_settings`, `auth_audit_log` e `stock_movements`, Alembic
+    `c4d5e6f7a8b9`; `verify-official-backup.ps1` exit 0 com
+    `SHA256_VERIFIED=OK`, `STATUS=OK`, `AGE_HOURS=0`,
+    `LATEST_VALID_BUNDLE=C:\GasFlowBackups\official\20261228-091949`
+    (logs em `C:\ProgramData\GasFlow\logs\finalizacao-20261228\`).
+  - Desktop `C:\GasFlowBackups\desktop\20261228-093200\gasflow.db`
+    (3.592.192 bytes, `quick_check=ok`, SHA-256
+    `31393d5886fa22309d41f17316a8f7c90197e3ecf5180bba8fd74a533ed4b21c`,
+    com `manifest.json` e `SHA256SUMS`; contém os 3 produtos, 3 inventários
+    zero e auditoria `main_stock.bootstrap`).
+- **Desktop final:** Electron de desenvolvimento aberto (`GasFlow - Sistema
+  Operacional`, backend `127.0.0.1:8000` saudável, CDP `9222`); login/refresh
+  de sessão OK (`authprobe`), Dashboard e Estoque sem erros de console/rede
+  exibindo os 3 produtos canônicos com saldo zero. Screenshots em
+  `C:\ProgramData\GasFlow\logs\finalizacao-20261228\desktop-run\`.
+- **Pendências mantidas:** itens `[!]` do proprietário (criptografia/recovery
+  do SSD, instabilidade USB, WhatsApp `secondary`, certificado Authenticode do
+  instalador NSIS, dados comerciais reais/preço do P45/estoque e fornecedores
+  confirmados, gate de deploy). Nesta rodada não houve rebuild/redeploy de
+  imagem; o banco de produção já está reconciliado e o código segue versionado
+  para o próximo deploy homologado.
