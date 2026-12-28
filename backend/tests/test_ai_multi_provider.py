@@ -23,7 +23,6 @@ from app.domain.ai.model_policy import (
 )
 from app.domain.ai.provider import LLMMessage, LLMResponse, LLMRole, LLMUsage
 from app.domain.ai.provider_policy import BillingClass, ProviderKind, ProviderProfile
-from app.infrastructure.ai.cloudflare_provider import CloudflareAIProvider
 from app.infrastructure.ai.gemini_provider import GeminiProvider
 from app.infrastructure.ai.openai_compatible_provider import (
     OpenAICompatibleProvider,
@@ -429,38 +428,6 @@ def test_gemini_safety_block_is_controlled_error():
     assert result.error == "AI_CONTENT_BLOCKED"
 
 
-def test_cloudflare_reuses_existing_worker_url():
-    captured = {}
-    provider = CloudflareAIProvider(
-        api_token="cf-secret",
-        account_id="acc",
-        model="@cf/test",
-        worker_url="https://gasflow-ai.example.workers.dev/chat",
-        transport=_transport(200, {"result": {"response": "via worker"}}, captured),
-    )
-    result = provider.generate([LLMMessage(role=LLMRole.USER, content="oi")])
-    assert result.content == "via worker"
-    assert captured["url"] == "https://gasflow-ai.example.workers.dev/chat"
-    assert provider.uses_existing_worker is True
-    assert "cf-secret" not in captured["url"]
-
-
-def test_cloudflare_rest_mode_uses_account_endpoint():
-    captured = {}
-    provider = CloudflareAIProvider(
-        api_token="cf-secret",
-        account_id="acc-123",
-        model="@cf/meta/test",
-        transport=_transport(200, {"result": {"response": "via rest"}}, captured),
-    )
-    provider.generate([LLMMessage(role=LLMRole.USER, content="oi")])
-    assert "/accounts/acc-123/ai/run/@cf/meta/test" in captured["url"]
-
-
-def test_cloudflare_not_configured_without_worker_or_account():
-    assert not CloudflareAIProvider(api_token="x", account_id="", model="m").health_check()
-
-
 @pytest.mark.parametrize(
     ("status_code", "expected"),
     [
@@ -473,7 +440,7 @@ def test_cloudflare_not_configured_without_worker_or_account():
         (503, "AI_PROVIDER_UNAVAILABLE"),
     ],
 )
-@pytest.mark.parametrize("adapter", ["openai_compatible", "gemini", "cloudflare"])
+@pytest.mark.parametrize("adapter", ["openai_compatible", "gemini"])
 def test_adapters_classify_http_status_without_retry(adapter, status_code, expected):
     calls = {"n": 0}
 
@@ -489,17 +456,10 @@ def test_adapters_classify_http_status_without_retry(adapter, status_code, expec
             model="test-model",
             transport=transport,
         )
-    elif adapter == "gemini":
+    else:
         provider = GeminiProvider(
             api_key="test-key",
             model="test-model",
-            transport=transport,
-        )
-    else:
-        provider = CloudflareAIProvider(
-            api_token="test-key",
-            account_id="acc",
-            model="@cf/test",
             transport=transport,
         )
 

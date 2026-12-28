@@ -1,5 +1,8 @@
 package com.gasflowdriver.updater
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -26,6 +29,7 @@ import java.security.MessageDigest
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 import android.util.Base64
+import androidx.core.app.NotificationCompat
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -353,6 +357,94 @@ class ApkUpdaterModule(private val reactContext: ReactApplicationContext) :
         } catch (error: Exception) {
             promise.reject("E_INSTALL", error.message ?: "Falha ao instalar o APK.", error)
         }
+    }
+
+    /**
+     * Publica a notificação Android de atualização disponível.
+     *
+     * Regras: respeita POST_NOTIFICATIONS (Android 13+), não repete a mesma
+     * versão (last notified versionCode em SharedPreferences) e abre o app com
+     * o extra `gasflow.openUpdate` para mostrar a tela de atualização.
+     */
+    @ReactMethod
+    fun notifyUpdateAvailable(
+        versionName: String,
+        versionCode: Int,
+        required: Boolean,
+        promise: Promise,
+    ) {
+        try {
+            val context = reactContext
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                promise.resolve(false)
+                return
+            }
+            val prefs = context.getSharedPreferences("gasflow_updater", Context.MODE_PRIVATE)
+            if (prefs.getInt("notified_version_code", 0) >= versionCode) {
+                promise.resolve(false)
+                return
+            }
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        "gasflow_updates",
+                        "Atualizações do GasFlow",
+                        NotificationManager.IMPORTANCE_DEFAULT,
+                    ),
+                )
+            }
+            val intent = Intent(context, Class.forName("com.gasflowdriver.MainActivity")).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("gasflow.openUpdate", true)
+            }
+            val pending = PendingIntent.getActivity(
+                context,
+                7101,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val title = if (required) {
+                "Atualização obrigatória do GasFlow"
+            } else {
+                "Nova atualização do GasFlow"
+            }
+            val text = if (required) {
+                "Versão $versionName disponível — instale para continuar."
+            } else {
+                "Versão $versionName disponível. Toque para atualizar."
+            }
+            val notification = NotificationCompat.Builder(context, "gasflow_updates")
+                .setSmallIcon(context.applicationInfo.icon)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setContentIntent(pending)
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(true)
+                .build()
+            manager.notify(7101, notification)
+            prefs.edit().putInt("notified_version_code", versionCode).apply()
+            promise.resolve(true)
+        } catch (error: Exception) {
+            promise.resolve(false)
+        }
+    }
+
+    /** Indica se o app foi aberto tocando na notificação de atualização. */
+    @ReactMethod
+    fun consumeUpdateLaunchIntent(promise: Promise) {
+        val activity = currentActivity
+        if (activity == null) {
+            promise.resolve(false)
+            return
+        }
+        val intent = activity.intent
+        val flag = intent?.getBooleanExtra("gasflow.openUpdate", false) ?: false
+        if (flag) intent?.removeExtra("gasflow.openUpdate")
+        promise.resolve(flag)
     }
 
     private fun signatureBytes(info: PackageInfo, pm: PackageManager): ByteArray {

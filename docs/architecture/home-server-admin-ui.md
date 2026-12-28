@@ -25,7 +25,7 @@ dois requisitos nossos. Arcane é BSD-3, tem API documentada e segue ativo.
 
 - Não embutir Arcane dentro da UI GasFlow como se fosse nossa tela.
 - Não expor o Docker Socket ao navegador (nem via proxy aberto).
-- Não publicar o painel administrativo pelo Zrok nem pelo Cloudflare.
+- Não publicar o painel administrativo pelo Zrok.
 - Não duplicar monitoramento: Prometheus + Grafana + Alertmanager já cobrem
   métricas e alertas. Uptime Kuma/Beszel só entram se houver lacuna concreta.
 - Não substituir Caddy, PostgreSQL, FastAPI, backups ou Compose.
@@ -64,7 +64,7 @@ Frontend GasFlow (React 19)  ──►  FastAPI /api/admin/*  (RBAC ADMIN + audi
 | Armazenamento | `node_exporter` (`node_filesystem_*`) + SMART (Scrutiny, se aprovado) |
 | Backups | status dos timers `gasflow-lab-backup` + últimos dumps + verificação GPG |
 | Monitoramento | links/embeds do Grafana já instalado |
-| Rede e acesso remoto | Caddy admin API (leitura) + estado do cloudflared/Zrok |
+| Rede e acesso remoto | Caddy admin API (leitura) + estado do Zrok/LAN |
 | WhatsApp | healthcheck + métricas do serviço |
 | Logs e eventos | Docker logs via agent (filtrado) + `journalctl` selecionado |
 | Configurações | `system_settings` existente (SettingsService) |

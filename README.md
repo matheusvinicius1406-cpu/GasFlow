@@ -17,7 +17,7 @@
   <a href="https://github.com/matheusvinicius1406-cpu/GasFlow/actions/workflows/ci.yml"><img src="https://github.com/matheusvinicius1406-cpu/GasFlow/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/matheusvinicius1406-cpu/GasFlow/actions/workflows/build-push.yml"><img src="https://github.com/matheusvinicius1406-cpu/GasFlow/actions/workflows/build-push.yml/badge.svg" alt="Build & Push"></a>
   <a href="https://github.com/matheusvinicius1406-cpu/GasFlow/actions/workflows/e2e.yml"><img src="https://github.com/matheusvinicius1406-cpu/GasFlow/actions/workflows/e2e.yml/badge.svg" alt="E2E"></a>
-  <a href="https://github.com/matheusvinicius1406-cpu/GasFlow/releases"><img src="https://img.shields.io/badge/version-1.2.1-blue" alt="Versão"></a>
+  <a href="https://github.com/matheusvinicius1406-cpu/GasFlow/releases"><img src="https://img.shields.io/badge/version-1.4.0-blue" alt="Versão"></a>
 </p>
 
 <details>
@@ -74,11 +74,11 @@ o `mobile_version.json` que alimenta o updater do app.
 | Diretório | Stack | Papel | Versão |
 |-----------|-------|-------|--------|
 | `backend/` | Python 3.12+ · FastAPI · SQLAlchemy · Pydantic | API + domínio (DDD) + SQLite/PostgreSQL | serviço |
-| `frontend/` | React 19 · Vite · TypeScript | Painel web (SPA) | **1.2.1** |
-| `desktop/` | Electron 44 · electron-builder 26 | App Windows com backend embutido + auto-update | **1.2.1** |
-| `mobile/` | React Native 0.76 | App Android do entregador + APK | **1.2.1** |
-| `whatsapp/` | Node.js · Baileys · Express 5 | Conexão WhatsApp, CRM, campanhas | 1.1.7 |
-| `agent/` | Node.js · TypeScript | Agente de importação de pedidos (scraping autorizado da origem) | 1.1.7 |
+| `frontend/` | React 19 · Vite · TypeScript | Painel web (SPA) | **1.4.0** |
+| `desktop/` | Electron 44 · electron-builder 26 | App Windows com backend embutido + auto-update | **1.4.0** |
+| `mobile/` | React Native 0.76 | App Android do entregador + APK | **1.4.0** |
+| `whatsapp/` | Node.js · Baileys · Express 5 | Conexão WhatsApp, CRM, campanhas | **1.4.0** |
+| `agent/` | Node.js · TypeScript | Agente de importação de pedidos (scraping autorizado da origem) | **1.4.0** |
 | `e2e/` | Playwright | Testes E2E sobre a stack real em Docker | 1.0.0-rc.3 |
 | `relay/` | Python · FastAPI | Relay de rastreio (opcional, fora do compose padrão) | infra |
 | `monitoring/` | Prometheus · Alertmanager · Grafana | Observabilidade (profile opcional) | infra |

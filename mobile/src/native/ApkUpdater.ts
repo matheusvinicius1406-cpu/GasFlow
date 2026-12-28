@@ -41,6 +41,12 @@ interface ApkUpdaterNative {
   ): Promise<boolean>;
   canRequestPackageInstalls(): Promise<boolean>;
   openInstallPermissionSettings(): Promise<boolean>;
+  notifyUpdateAvailable(
+    versionName: string,
+    versionCode: number,
+    required: boolean,
+  ): Promise<boolean>;
+  consumeUpdateLaunchIntent(): Promise<boolean>;
   addListener(eventName: string): void;
   removeListeners(count: number): void;
 }
@@ -134,6 +140,38 @@ export async function canRequestPackageInstalls(): Promise<boolean> {
 export async function openInstallPermissionSettings(): Promise<void> {
   if (!nativeModule) return;
   await nativeModule.openInstallPermissionSettings();
+}
+
+/**
+ * Publica a notificação Android de atualização disponível (não repetitiva:
+ * o módulo nativo guarda o último versionCode notificado e ignora repetição).
+ * Fora do Android ou sem permissão de notificação devolve false, sem erro.
+ */
+export async function notifyUpdateAvailable(
+  versionName: string,
+  versionCode: number,
+  required: boolean,
+): Promise<boolean> {
+  if (!nativeModule || typeof nativeModule.notifyUpdateAvailable !== "function") {
+    return false;
+  }
+  try {
+    return await nativeModule.notifyUpdateAvailable(versionName, versionCode, required);
+  } catch {
+    return false;
+  }
+}
+
+/** True quando o app foi aberto tocando na notificação de atualização. */
+export async function consumeUpdateLaunchIntent(): Promise<boolean> {
+  if (!nativeModule || typeof nativeModule.consumeUpdateLaunchIntent !== "function") {
+    return false;
+  }
+  try {
+    return await nativeModule.consumeUpdateLaunchIntent();
+  } catch {
+    return false;
+  }
 }
 
 /** Assina o resultado final do PackageInstaller (sucesso/cancelamento/falha). */

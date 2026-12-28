@@ -2,7 +2,7 @@
 
 Garante que:
 - o Ollama não existe mais como módulo, provider ou rota da API;
-- o Cloudflare não participa da rota operacional padrão;
+- o Cloudflare foi removido (módulo, provider e configuração);
 - o modo multi-provedor é o default e não cai em modelo pago.
 
 Nenhum teste faz chamada real de inferência.
@@ -37,12 +37,12 @@ def test_default_provider_mode_is_multi():
     assert settings.ai_allow_paid_models is False
 
 
-def test_cloudflare_is_out_of_the_default_route():
-    assert "cloudflare" not in settings.ai_provider_priority
-    profile = next(p for p in build_provider_profiles() if p.kind is ProviderKind.CLOUDFLARE)
-    assert profile.enabled is False
-    assert profile.billing_verified is False
-    assert profile.models == ()
+def test_cloudflare_provider_is_gone():
+    assert importlib.util.find_spec("app.infrastructure.ai.cloudflare_provider") is None
+    assert all(kind.value != "cloudflare" for kind in ProviderKind)
+    assert not hasattr(settings, "cloudflare_api_token")
+    assert not hasattr(settings, "cloudflare_enabled")
+    assert all(p.kind.value != "cloudflare" for p in build_provider_profiles())
 
 
 def test_removed_pull_endpoints_are_not_served():

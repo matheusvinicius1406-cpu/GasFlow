@@ -102,7 +102,6 @@ check_container gasflow-hs-lab-caddy 1
 check_container gasflow-hs-lab-prometheus 0
 check_container gasflow-hs-lab-grafana 0
 check_container gasflow-hs-lab-alertmanager 0
-check_container gasflow-hs-lab-cloudflared 0
 
 # ── 5. provas funcionais (independentes do healthcheck) ──────────────
 if timeout 20 docker exec gasflow-hs-lab-postgres pg_isready -q -U gasflow_lab -d gasflow_lab 2>/dev/null; then

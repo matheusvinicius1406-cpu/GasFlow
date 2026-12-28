@@ -115,9 +115,9 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 /**
  * Falha de gateway: o proxy respondeu, mas não alcançou a origem.
- * 502/503/504 são erros de gateway clássicos; 520–530 é a faixa usada pela
- * Cloudflare para origem indisponível/erro de proxy. A lista é explícita para
- * que um 500 interno do backend NUNCA seja tratado como "origem indisponível".
+ * 502/503/504 são erros de gateway clássicos; 520–530 também indicam proxy
+ * sem origem disponível. A lista é explícita para que um 500 interno do
+ * backend NUNCA seja tratado como "origem indisponível".
  */
 const GATEWAY_UNAVAILABLE = new Set([502, 503, 504])
 const GATEWAY_PROXY_ERROR = new Set([520, 521, 522, 523, 524, 525, 526, 527, 528, 529, 530])

@@ -24,7 +24,6 @@ services:
       - "443:443"
     environment:
       GASFLOW_LAN_IP: ${GASFLOW_LAN_IP:?Defina GASFLOW_LAN_IP no .env.production}
-      GASFLOW_EDGE_CIDR: ${GASFLOW_EDGE_CIDR:-172.30.0.0/24}
     volumes:
       - ./deploy/home-server/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -53,7 +52,6 @@ services:
           cpus: "0.5"
     networks:
       - internal
-      - edge
 
 volumes:
   postgres_data:
@@ -80,9 +78,3 @@ volumes:
 networks:
   internal:
     driver: bridge
-  edge:
-    driver: bridge
-    internal: true
-    ipam:
-      config:
-        - subnet: 172.30.0.0/24

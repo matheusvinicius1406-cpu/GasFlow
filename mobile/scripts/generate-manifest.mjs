@@ -155,7 +155,17 @@ for (const mirrorPath of args.mirrors ?? []) {
   const previous =
     readJsonOrNull(mirrorAbsolute) ?? readJsonOrNull(join(MOBILE_ROOT, "..", "mobile_version.json"));
   mkdirSync(dirname(mirrorAbsolute), { recursive: true });
-  writeFileSync(mirrorAbsolute, renderMirror(version, previous, { apk: apkMeta }), "utf8");
+  writeFileSync(
+    mirrorAbsolute,
+    renderMirror(version, previous, {
+      applicationId: resolve(mirrorAbsolute) !== join(MOBILE_ROOT, "..", "mobile_version.json"),
+      apk: apkMeta,
+      downloadUrl: String(args["apk-url"]),
+      changelog: readChangelog(args, version.versionName).join(" "),
+      releaseDate: validation.manifest.release_date,
+    }),
+    "utf8",
+  );
   console.log(`[manifest] espelho atualizado — ${mirrorPath}`);
 }
 

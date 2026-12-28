@@ -7,7 +7,7 @@ Overpass e sem passar pelo teto de 1 req/s do Nominatim.
 Ordem fixa, medida no endereço de aceite (CEP 66811-120):
 
 1. **BrasilAPI** (``/api/cep/v2/{cep}``) — MIT, keyless, devolve
-   ``location.coordinates``; host Cloudflare, sem header de limite.
+   ``location.coordinates``; host externo, sem header de limite.
 2. **PontoFato** (``/api/cep/{cep}``) — keyless, endereço do CNEFE/IBGE com
    ``lat``/``lon`` por ponto.
 

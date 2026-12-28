@@ -25,7 +25,6 @@ from typing import Optional, Tuple
 class ProviderKind(str, Enum):
     OPENROUTER = "openrouter"
     GEMINI = "gemini"
-    CLOUDFLARE = "cloudflare"
     SAMBANOVA = "sambanova"
     GROQ = "groq"
     ZAI = "zai"

@@ -492,7 +492,7 @@ def _collect_network() -> NetworkOverview:
         ),
         tunnel=TunnelOverview(
             status="unknown",
-            reason="O cloudflared não expõe endpoint de métricas configurado neste stack.",
+            reason="O túnel público é gerenciado pelo compartilhamento Zrok; consulte o diagnóstico de Zrok.",
         ),
     )
 

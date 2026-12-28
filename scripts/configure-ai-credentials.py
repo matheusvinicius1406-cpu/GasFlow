@@ -36,7 +36,6 @@ from pathlib import Path
 SECRETS = [
     ("OPENROUTER_API_KEY", "OpenRouter API Key"),
     ("GEMINI_API_KEY", "Google Gemini API Key"),
-    ("CLOUDFLARE_API_TOKEN", "Cloudflare API Token"),
     ("SAMBANOVA_API_KEY", "SambaNova API Key"),
     ("GROQ_API_KEY", "GroqCloud API Key"),
     ("COHERE_API_KEY", "Cohere API Key"),
@@ -44,8 +43,6 @@ SECRETS = [
 ]
 
 NON_SECRET_KEYS = (
-    "CLOUDFLARE_ACCOUNT_ID",
-    "CLOUDFLARE_AI_WORKER_URL",
     "ZAI_MODEL",
 )
 
@@ -282,21 +279,6 @@ def _prompt_non_secret(lines: list[str], provided: set[str]) -> None:
         if model:
             set_value(lines, "ZAI_MODEL", model)
             provided.add("ZAI_MODEL")
-    has_target = bool(
-        current_value(lines, "CLOUDFLARE_ACCOUNT_ID")
-        or current_value(lines, "CLOUDFLARE_AI_WORKER_URL")
-    )
-    if "CLOUDFLARE_API_TOKEN" not in provided or has_target:
-        return
-    account = _ask_text("Cloudflare — Account ID (ENTER se usar Worker URL)")
-    if account:
-        set_value(lines, "CLOUDFLARE_ACCOUNT_ID", account)
-        provided.add("CLOUDFLARE_ACCOUNT_ID")
-        return
-    worker = _ask_text("Cloudflare — URL do Worker existente")
-    if worker:
-        set_value(lines, "CLOUDFLARE_AI_WORKER_URL", worker)
-        provided.add("CLOUDFLARE_AI_WORKER_URL")
 
 
 def collect(env_path: Path, allow_create: bool) -> int:

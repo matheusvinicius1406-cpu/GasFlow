@@ -1,7 +1,7 @@
 """Cadeia de IP confiável (B1) — o cliente não escolhe a própria identidade.
 
 Regra sob teste: o único dado que o cliente não controla é o peer do socket.
-Header de IP (`X-GasFlow-Client-IP`, `X-Forwarded-For`, `CF-Connecting-IP`)
+Header de IP (`X-GasFlow-Client-IP`, `X-Forwarded-For`)
 só vale quando o peer pertence a `CLIENT_IP_TRUSTED_PROXIES`.
 """
 
@@ -12,7 +12,6 @@ from starlette.requests import Request
 from app.core import client_ip as cip
 
 PROXY = "172.21.0.3"  # nginx na rede interna do Compose
-EDGE = "172.30.0.5"  # cloudflared na rede edge
 EXTERNAL = "203.0.113.7"  # cliente real (TEST-NET-3, RFC 5737)
 INTERNAL_NET = "172.21.0.0/16"
 
@@ -82,9 +81,9 @@ class TestPeerNaoAutorizado:
         req = _req(headers={"X-Forwarded-For": "1.1.1.1, 2.2.2.2"})
         assert cip.client_ip(req) == EXTERNAL
 
-    def test_cf_connecting_ip_forjado_nao_e_lido(self, trusting):
-        # Só o Caddy pode afirmar o IP do Cloudflare; cliente direto não.
-        req = _req(headers={"CF-Connecting-IP": "1.1.1.1"})
+    def test_header_de_ip_desconhecido_forjado_nao_e_lido(self, trusting):
+        # Só o Caddy grava X-GasFlow-Client-IP; header IP alternativo é ignorado.
+        req = _req(headers={"X-Client-IP": "1.1.1.1"})
         assert cip.client_ip(req) == EXTERNAL
 
     def test_cidr_invalido_nao_autoriza_ninguem(self, monkeypatch):
@@ -117,9 +116,9 @@ class TestPeerAutorizado:
         req = _req(peer=PROXY, headers={cip.CLIENT_IP_HEADER: "2001:db8::7"})
         assert cip.client_ip(req) == "2001:db8::7"
 
-    def test_edge_e_interno_podem_ser_autorizados_juntos(self, monkeypatch):
+    def test_multiplas_redes_confiaveis_podem_ser_autorizadas_juntas(self, monkeypatch):
         monkeypatch.setenv(cip.TRUSTED_PROXIES_ENV, f"{INTERNAL_NET}, 172.30.0.0/24")
-        req = _req(peer=EDGE, headers={cip.CLIENT_IP_HEADER: EXTERNAL})
+        req = _req(peer="172.30.0.5", headers={cip.CLIENT_IP_HEADER: EXTERNAL})
         assert cip.client_ip(req) == EXTERNAL
 
 

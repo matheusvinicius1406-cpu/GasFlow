@@ -14,7 +14,7 @@ export function NetworkPage({ overview }: { overview: OverviewState }) {
     <div className="grid">
       <SectionHeader
         title="Rede e acesso remoto"
-        description="Zrok, Cloudflare, Caddy e LAN reportados pela visão consolidada do servidor."
+        description="Zrok, Caddy e LAN reportados pela visão consolidada do servidor."
       />
 
       <Card title="Zrok" subtitle="Acesso externo persistente. Fonte: probe do host (gasflow-network-status).">
@@ -46,20 +46,6 @@ export function NetworkPage({ overview }: { overview: OverviewState }) {
           />
         ) : (
           <UnavailableState reason={reasonOf(overview) || 'O servidor não reportou dados do Zrok.'} />
-        )}
-      </Card>
-
-      <Card title="Cloudflare" subtitle="Conector preservado como caminho alternativo.">
-        {network?.cloudflare ? (
-          <KeyValue
-            items={[
-              { term: 'Estado', value: <StatusBadge state={network.cloudflare.status} /> },
-              { term: 'Conector', value: <StatusBadge state={network.cloudflare.connector} /> },
-              { term: 'Diagnóstico', value: network.cloudflare.reason ?? '—' },
-            ]}
-          />
-        ) : (
-          <UnavailableState reason="O servidor não reportou dados do Cloudflare." />
         )}
       </Card>
 
