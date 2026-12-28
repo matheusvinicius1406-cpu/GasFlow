@@ -1064,7 +1064,7 @@ class MessageGateway:
             except Exception:
                 logger.debug("wa.gateway.catalog_lookup_failed", exc_info=True)
         if not found:
-            lines.append("• Gás (P13/P45) e Água (galão 20L) — consulte preços")
+            lines.append("• Gás P13 e Água (galão 20L) — consulte preços")
         lines += ["", "Para pedir, mande algo como: *quero 1 gás* ou *2 galões de água*."]
         lines.append("Pode também falar com um atendente digitando *atendente*.")
         return "\n".join(lines)

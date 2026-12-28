@@ -448,7 +448,8 @@ export function CommercialSettingsPage() {
         <div className="space-y-4">
           <p className="text-sm text-muted-foreground">
             Alterações valem para novos pedidos. Pedidos antigos mantêm o snapshot do valor praticado.
-            Produtos bloqueados (ex.: P45) permanecem inativos para novas vendas sem apagar o histórico.
+            O P45 é bloqueado obrigatoriamente para novas vendas; termos adicionais podem ser configurados,
+            sem apagar o histórico.
           </p>
           {data.products.length === 0 ? (
             <Card>

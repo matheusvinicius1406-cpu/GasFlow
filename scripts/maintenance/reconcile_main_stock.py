@@ -58,8 +58,9 @@ def _build_engine(args: argparse.Namespace):
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
-            "Garante os 3 produtos canônicos (água 20 L, P13, P45) e inventário "
-            "zerado no estoque principal (tenant default), de forma idempotente."
+            "Garante os 2 produtos canônicos (água 20 L e P13) e inventário "
+            "zerado no estoque principal (tenant default), de forma idempotente. "
+            "O P45 aposentado não é criado nem reativado; seu histórico é preservado."
         )
     )
     parser.add_argument("--sqlite-path", help="Caminho do arquivo SQLite (Desktop).")

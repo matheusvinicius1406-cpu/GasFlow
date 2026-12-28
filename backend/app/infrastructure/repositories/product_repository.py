@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.domain.money import money
 from app.domain.product.entity import Product
 from app.domain.product.repository import ProductRepository
+from app.domain.product.retired import is_retired_product_code
 from app.infrastructure.repositories.product_model import ProductModel
 from app.infrastructure.repositories.tenant_mixin import TenantMixin
 
@@ -127,4 +128,7 @@ class SQLAlchemyProductRepository(TenantMixin, ProductRepository):
             texto = str(codigo or "").strip()
             if texto.isdigit():
                 maior = max(maior, int(texto))
-        return f"{maior + 1:06d}"
+        candidate = maior + 1
+        while is_retired_product_code(f"{candidate:06d}"):
+            candidate += 1
+        return f"{candidate:06d}"

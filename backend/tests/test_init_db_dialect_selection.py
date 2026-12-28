@@ -21,6 +21,7 @@ from sqlalchemy.engine.url import make_url
 LIGHT_STEPS = [
     "_backup_before_migration",
     "_ensure_sqlite_columns",
+    "_retire_p45_catalog",
     "_ensure_schema_version",
     "_backfill_stock_full_empty",
     "_revert_premature_stock_debits",
@@ -83,7 +84,7 @@ def calls(monkeypatch):
 
 
 def test_init_db_sqlite_executes_full_light_chain(calls, monkeypatch):
-    """Comportamento SQLite preservado: espera + bootstrap + as 8 etapas, na ordem."""
+    """Comportamento SQLite preservado: espera + bootstrap + as 9 etapas, na ordem."""
     from app.infrastructure.database import init_db as init_db_module
 
     monkeypatch.setattr(init_db_module, "engine", _CountingEngine(create_engine("sqlite:///:memory:")))

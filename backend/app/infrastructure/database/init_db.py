@@ -159,7 +159,10 @@ def _ensure_sqlite_columns() -> None:
 
 
 SCHEMA_VERSION = (
-    9  # v9: IBGE — cnefe_endereco/logradouro_face/logradouro_no +
+    10  # v10: aposentadoria lógica do P45 no catálogo principal (Desktop):
+    # marca ativo=False sem apagar histórico, audita em auth_audit_log e grava
+    # marcador idempotente p45_retirement_v1 (ver p45_retirement.py).
+    # v9: IBGE — cnefe_endereco/logradouro_face/logradouro_no +
     # geocode_cache.intersecoes_provider (Fase 3, ADR-0008): "entre ruas" por
     # dado oficial do Censo 2022 em vez do Overpass público.
     # Consumido por infrastructure/geocoding/ibge_provider.py.
@@ -243,6 +246,25 @@ def _backup_before_migration() -> None:
         "schema.backup.created",
         extra={"path": str(dest), "pending_version": True},
     )
+
+
+def _retire_p45_catalog() -> None:
+    """v10 (Desktop/SQLite): aposentadoria lógica e auditável do P45.
+
+    Idempotente pelo marcador `p45_retirement_v1`; schema inesperado aborta
+    explicitamente (RuntimeError) sem alterar dados. Roda depois de
+    `_ensure_sqlite_columns()` para o schema mínimo existir.
+    """
+    import logging
+
+    from app.infrastructure.database.p45_retirement import retire_p45_products
+
+    result = retire_p45_products(engine, source="desktop_boot")
+    if result.get("applied"):
+        logging.getLogger("gasflow.init_db").warning(
+            "p45.retirement.boot_applied",
+            extra={"deactivated": result.get("deactivated_count", 0)},
+        )
 
 
 def _ensure_schema_version() -> None:
@@ -759,9 +781,9 @@ def _seed_catalog_if_needed() -> None:
     mas o INSERT do catálogo real (água 20L + gás P13) vivia dentro da mesma
     função: uma instalação SQLite nova passou a nascer sem nenhum produto.
     Este seed restaura a parte aditiva, sem apagar nada, e já nasce com o
-    estoque principal único da missão: água mineral 20 L, gás P13 13 kg e gás
-    P45 45 kg, cada um com linha em `inventory` de saldo ZERO (nenhuma
-    quantidade física é presumida):
+    catálogo comercial canônico único da missão: água mineral 20 L e gás P13
+    13 kg, cada um com linha em `inventory` de saldo ZERO (nenhuma quantidade
+    física é presumida):
 
     - marcador próprio `catalog_seed_v1`: roda uma única vez; se o dono
       apagar os produtos depois, eles não ressuscitam no próximo boot;
@@ -773,9 +795,10 @@ def _seed_catalog_if_needed() -> None:
       nunca derruba o boot nem bloqueia o seed RBAC seguinte da cadeia.
 
     Preços da água (10,00) e do P13 (120,00; cartão 125,00/130,00) são os
-    mesmos do seed legado informado pelo dono. O P45 nasce com `preco=0.0`
-    (não configurado), bloqueado para venda pelo termo comercial `P45` e
-    pela validação de preço > 0; nenhum valor comercial é inventado aqui.
+    mesmos do seed legado informado pelo dono. O P45 não é mais semeado em
+    instalações novas: permanece apenas como registro histórico em bases que
+    já o possuem, aposentado logicamente (inativo) e bloqueado para novas
+    vendas pelo domínio. Nenhum valor comercial é inventado aqui.
     """
     import logging
 
@@ -811,8 +834,8 @@ def _seed_catalog_if_needed() -> None:
                     ),
                     {
                         "k": MARKER,
-                        "v": '{"done": true, "version": 2}',
-                        "d": "Seed inicial do catalogo principal (agua 20L + gas P13 + gas P45 + inventario zero), sem limpeza de dados",
+                        "v": '{"done": true, "version": 3}',
+                        "d": "Seed inicial do catalogo principal (agua 20L + gas P13 + inventario zero), sem limpeza de dados",
                     },
                 )
 
@@ -836,8 +859,7 @@ def _seed_catalog_if_needed() -> None:
                      preco_cartao_1x, preco_cartao_2x, estoque, ativo, created_at, updated_at)
                     VALUES
                     ('default', '000001', 'Água mineral — 20 litros', 'AGUA', 10.0, 0, NULL, NULL, 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-                    ('default', '000002', 'Gás P13 — 13 kg', 'GAS', 120.0, 1, 125.0, 130.0, 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-                    ('default', '000003', 'Gás P45 — 45 kg', 'GAS', 0.0, 0, NULL, NULL, 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"""
+                    ('default', '000002', 'Gás P13 — 13 kg', 'GAS', 120.0, 1, 125.0, 130.0, 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"""
                 )
             )
             conn.execute(
@@ -848,12 +870,11 @@ def _seed_catalog_if_needed() -> None:
                      in_transit_quantity, pending_inspection_quantity, updated_at)
                     VALUES
                     ('default', '000001', 0, 0, 0, 0, 0, 0, 0, CURRENT_TIMESTAMP),
-                    ('default', '000002', 0, 0, 0, 0, 0, 0, 0, CURRENT_TIMESTAMP),
-                    ('default', '000003', 0, 0, 0, 0, 0, 0, 0, CURRENT_TIMESTAMP)"""
+                    ('default', '000002', 0, 0, 0, 0, 0, 0, 0, CURRENT_TIMESTAMP)"""
                 )
             )
             _adopt_marker()
-            logger.info("catalog.seed.applied products=3 inventory=3")
+            logger.info("catalog.seed.applied products=2 inventory=2")
     except Exception:  # pragma: no cover — seed nunca derruba o boot
         logger.exception("catalog.seed.failed — catálogo não seedado neste boot")
 
@@ -1089,6 +1110,7 @@ def init_db():
     try:
         _backup_before_migration()
         _ensure_sqlite_columns()
+        _retire_p45_catalog()
         _ensure_schema_version()
         _backfill_stock_full_empty()
         _revert_premature_stock_debits()

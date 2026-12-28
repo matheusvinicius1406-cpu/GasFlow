@@ -48,7 +48,6 @@ def test_main_stock_flow_end_to_end_in_temporary_database() -> None:
     assert evidence["products"] == [
         {"codigo": "000001", "nome": "Água mineral — 20 litros", "tipo": "AGUA", "preco": 10.0},
         {"codigo": "000002", "nome": "Gás P13 — 13 kg", "tipo": "GAS", "preco": 120.0},
-        {"codigo": "000003", "nome": "Gás P45 — 45 kg", "tipo": "GAS", "preco": 0.0},
     ]
     assert all(v["quantity"] == 0 for v in evidence["initial_inventory"].values())
     assert [p["codigo"] for p in evidence["public_catalog_initial"]] == ["000001", "000002"]

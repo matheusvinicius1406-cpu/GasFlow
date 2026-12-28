@@ -1,9 +1,9 @@
 """Reconciliação idempotente e reversível do estoque principal (tenant `default`).
 
 Objetivo:
-- garantir os 3 produtos canônicos do catálogo principal — Água mineral 20 L,
-  Gás P13 13 kg e Gás P45 45 kg — reutilizando produtos legados existentes
-  (códigos 000001/000002 no Desktop) e criando apenas os ausentes;
+- garantir os 2 produtos canônicos do catálogo principal — Água mineral 20 L
+  e Gás P13 13 kg — reutilizando produtos legados existentes (códigos
+  000001/000002 no Desktop) e criando apenas os ausentes;
 - vincular cada produto à tabela única `inventory` do tenant `default` com
   saldo ZERO (nenhuma quantidade física é presumida);
 - registrar cada alteração em `auth_audit_log` e gerar um journal JSON que
@@ -12,9 +12,9 @@ Objetivo:
 Decisões de dados (não inventar valores comerciais):
 - preços 10,00 (água 20 L) e 120,00 (P13; cartão 125,00/130,00) vêm do seed
   legado `catalog_seed_v1`, documentado no código como informados pelo dono;
-- P45 não tem preço oficial em nenhum banco: nasce com `preco=0.0`
-  (placeholder "não configurado"), bloqueado para novas vendas pelo termo
-  `commerce.blocked_product_terms` e protegido pela validação de preço > 0;
+- P45 está fora do catálogo comercial (aposentado logicamente pela migração
+  `p45_retirement` e bloqueado de forma obrigatória no domínio); este
+  bootstrap não cria, não altera e não remove registros históricos de P45;
 - produtos existentes preservam preço, cartão e demais campos; apenas o nome
   é alinhado ao nome canônico quando necessário.
 
@@ -35,6 +35,7 @@ from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
+from app.domain.product.retired import is_retired_product_code
 from app.infrastructure.repositories.auth_model import AuthAuditModel
 from app.infrastructure.repositories.inventory_model import (
     InventoryModel,
@@ -73,16 +74,6 @@ CANONICAL_PRODUCTS: List[Dict[str, Any]] = [
         "preco_cartao_1x": 125.0,
         "preco_cartao_2x": 130.0,
         "preco_origem": "legacy_seed_catalog_seed_v1",
-    },
-    {
-        "key": "gas_p45",
-        "nome": "Gás P45 — 45 kg",
-        "tipo": "GAS",
-        "preco": 0.0,
-        "cartao_habilitado": False,
-        "preco_cartao_1x": None,
-        "preco_cartao_2x": None,
-        "preco_origem": "not_configured_placeholder_zero",
     },
 ]
 
@@ -149,8 +140,6 @@ def _matches_spec(spec_key: str, product: ProductModel) -> bool:
         if "P45" in tokens:
             return False
         return "P13" in tokens
-    if spec_key == "gas_p45":
-        return "P45" in tokens or ("45" in tokens and "KG" in tokens)
     return False
 
 
@@ -163,7 +152,7 @@ def _find_existing(
 def _allocate_code(used_codes: set[str]) -> str:
     numeric = [int(c) for c in used_codes if str(c or "").strip().isdigit()]
     candidate = max(numeric, default=0) + 1
-    while f"{candidate:06d}" in used_codes:
+    while f"{candidate:06d}" in used_codes or is_retired_product_code(f"{candidate:06d}"):
         candidate += 1
     used_codes.add(f"{candidate:06d}")
     return f"{candidate:06d}"
@@ -288,9 +277,7 @@ def _ensure_product_for_spec(
     if apply:
         db.add(new_product)
         db.flush()
-    else:
-        # No dry-run ainda não há id real; usa None apenas no preview.
-        new_product.id = None
+    # No dry-run o objeto transiente já tem id None (PK não atribuída).
     changes.append(
         {
             "type": "create_product",
@@ -351,8 +338,6 @@ def _ensure_inventory_for_spec(
     if apply:
         db.add(new_inv)
         db.flush()
-    else:
-        new_inv.id = None
     changes.append(
         {
             "type": "create_inventory",
@@ -373,7 +358,7 @@ def ensure_main_stock(
     apply: bool = False,
     source: str = "cli",
 ) -> Dict[str, Any]:
-    """Garante os 3 produtos canônicos + inventário zerado no tenant.
+    """Garante os 2 produtos canônicos + inventário zerado no tenant.
 
     Retorna um dicionário com o plano/resultado. Com ``apply=False`` (padrão)
     faz apenas dry-run, sem commit nem auditoria.
