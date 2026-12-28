@@ -12,7 +12,8 @@ Chaves em `system_settings` (seed em `domain/settings/models.py`):
 - `commerce.opening_hours`        — {"start": "HH:MM", "end": "HH:MM"}
 - `commerce.working_days`         — lista de dias (0=segunda .. 6=domingo)
 - `commerce.delivery_neighborhoods` — lista de bairros atendidos
-- `commerce.blocked_product_terms` — termos bloqueados para venda (ex.: P45)
+- `commerce.blocked_product_terms` — termos adicionais bloqueados para venda
+  (o P45 é bloqueio obrigatório e não pode ser removido por configuração)
 - `commerce.cancellation_policy`  — texto informativo (opcional)
 
 Formas de pagamento aceitas vêm da tabela `payment_methods` (tenant atual,
@@ -31,12 +32,13 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 
 from app.application.settings.settings_service import SettingsService
+from app.domain.product.retired import MANDATORY_BLOCKED_PRODUCT_TERMS
 from app.infrastructure.repositories.payment_model import PaymentMethodRecord
 
 # P45 fica fora do escopo comercial por tempo indeterminado. O bloqueio é
-# reversível: o termo vive na configuração `commerce.blocked_product_terms`;
-# este default cobre também bases onde a chave ainda não foi semeada.
-DEFAULT_BLOCKED_PRODUCT_TERMS: tuple[str, ...] = ("P45",)
+# obrigatório (`MANDATORY_BLOCKED_PRODUCT_TERMS`) e não pode ser removido pela
+# configuração: `commerce.blocked_product_terms` só adiciona outros termos.
+DEFAULT_BLOCKED_PRODUCT_TERMS: tuple[str, ...] = MANDATORY_BLOCKED_PRODUCT_TERMS
 DEFAULT_TIMEZONE = "America/Belem"
 # Horário padrão decidido para a operação (por dia da semana,
 # 0=segunda .. 6=domingo). Usado quando `commerce.weekly_schedule` tem a chave.
@@ -79,7 +81,11 @@ def product_matches_blocked_terms(product: Any, blocked_terms: List[str]) -> boo
     tokens = set()
     for value in haystacks:
         tokens.update(_tokenize(value))
-    for raw_term in blocked_terms or []:
+    effective_terms = [
+        *MANDATORY_BLOCKED_PRODUCT_TERMS,
+        *(blocked_terms or []),
+    ]
+    for raw_term in effective_terms:
         term = _norm_text(raw_term)
         if not term:
             continue
@@ -263,18 +269,33 @@ def _as_weekly_schedule(value: Any) -> Dict[int, Optional[Dict[str, str]]]:
     return result
 
 
-def load_blocked_product_terms(db: Session, tenant_id: str = "default") -> List[str]:
-    """Termos bloqueados para novas vendas (config reversível).
+def merge_blocked_terms(configured: List[str]) -> List[str]:
+    """Termos obrigatórios sempre presentes + termos adicionais configurados."""
+    merged: List[str] = []
+    seen: set[str] = set()
+    for term in [*MANDATORY_BLOCKED_PRODUCT_TERMS, *configured]:
+        text = str(term or "").strip()
+        if not text:
+            continue
+        key = _norm_text(text)
+        if key in seen:
+            continue
+        seen.add(key)
+        merged.append(text)
+    return merged
 
-    Chave ausente => default `["P45"]`; lista vazia configurada => nenhum
-    bloqueio (é assim que o responsável libera o P45 sem mudar código).
+
+def load_blocked_product_terms(db: Session, tenant_id: str = "default") -> List[str]:
+    """Termos bloqueados para novas vendas.
+
+    A configuração `commerce.blocked_product_terms` só acrescenta termos: o
+    bloqueio obrigatório do P45 (`MANDATORY_BLOCKED_PRODUCT_TERMS`) sempre
+    permanece, mesmo com chave ausente, nula ou lista vazia.
     """
     raw = SettingsService(db, tenant_id).get_value("commerce.blocked_product_terms")
-    if raw is None:
-        return list(DEFAULT_BLOCKED_PRODUCT_TERMS)
     if isinstance(raw, list):
-        return _as_str_list(raw)
-    return list(DEFAULT_BLOCKED_PRODUCT_TERMS)
+        return merge_blocked_terms(_as_str_list(raw))
+    return merge_blocked_terms([])
 
 
 def load_commercial_config(db: Session, tenant_id: str = "default") -> CommercialConfig:
@@ -299,9 +320,7 @@ def load_commercial_config(db: Session, tenant_id: str = "default") -> Commercia
 
     start, end = _as_hours(values.get("commerce.opening_hours"))
     raw_blocked = values.get("commerce.blocked_product_terms")
-    blocked_terms = (
-        _as_str_list(raw_blocked) if isinstance(raw_blocked, list) else list(DEFAULT_BLOCKED_PRODUCT_TERMS)
-    )
+    blocked_terms = merge_blocked_terms(_as_str_list(raw_blocked) if isinstance(raw_blocked, list) else [])
     config = CommercialConfig(
         ordering_enabled=bool(values.get("commerce.orders_enabled")),
         delivery_fee=_as_float_or_none(values.get("commerce.delivery_fee")),

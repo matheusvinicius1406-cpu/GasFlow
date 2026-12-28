@@ -202,7 +202,7 @@ A receita de build (caminho ASCII, JDK 17, `newArchEnabled=false`) está em
 - ✅ Baixa física do estoque na conclusão da entrega, com reversão em
   cancelamento pós-entrega e proteção contra saldo negativo
 - ✅ Produtos com código único, tipo (GÁS/ÁGUA), preço e estoque; bloqueio
-  reversível de itens fora de linha (ex.: P45) pela configuração comercial
+  obrigatório do P45 e de termos adicionais configuráveis, preservando o histórico
 - ✅ Catálogo público e pedido pelo site consumindo dados reais do backend,
   com validação de forma de pagamento, bairro, horário, taxa e pedido mínimo
 - ✅ Acompanhamento público por código+telefone ou token, sem expor PII
@@ -428,7 +428,14 @@ A UI do app do entregador segue o design system escuro em `mobile/src/theme`
   `mobile_version.json` (+ fallback em `backend/app/presentation/api/mobile_version.py`).
 - **Tag `vX.Y.Z`** dispara o `release.yml`: builda o instalador
   (`GasFlow Desktop Setup <versão>.exe` + `latest.yml` + `*.blockmap`) e
-  publica a Release.
+  publica a Release com `SHA256SUMS.txt` e o estado da assinatura Authenticode.
+  Sem certificado confiável o instalador sai **não assinado** (o SHA-256 só
+  confere a integridade do download; não substitui assinatura digital nem
+  remove avisos do Windows/SmartScreen). Verifique com
+  `Get-FileHash -Algorithm SHA256 "GasFlow Desktop Setup <versão>.exe"`
+  (PowerShell) ou `sha256sum` (Linux/Git Bash) e compare com o `SHA256SUMS.txt`
+  da Release. O modo de assinatura obrigatório é ligado pela variável do
+  repositório `REQUIRE_CODESIGN=true` (falha o release sem assinatura válida).
 - **Auto-update do desktop**: apps instalados checam o canal `latest` 15s
   após abrir (e a cada 6h), baixam e instalam ao clicar em "Reiniciar e
   instalar" (ou ao fechar). Gerador local: `cd desktop && npm run dist`.
