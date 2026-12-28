@@ -103,7 +103,7 @@ DEFAULT_SETTINGS = [
         "commerce.blocked_product_terms",
         "operations",
         ["P45"],
-        "Termos de produto bloqueados para novas vendas (ex.: P45)",
+        "Termos adicionais de produto bloqueados para novas vendas; P45 é bloqueio obrigatório e não pode ser removido",
     ),
     (
         "commerce.cancellation_policy",

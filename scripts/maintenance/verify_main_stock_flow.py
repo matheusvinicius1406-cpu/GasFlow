@@ -5,7 +5,7 @@ Executa o fluxo real via HTTP (TestClient) sobre um SQLite descartável em
 diretório temporário — nunca toca o banco do Desktop nem o PostgreSQL de
 produção:
 
-1. catálogo principal com os 3 produtos canônicos e inventário zerado;
+1. catálogo principal com os 2 produtos canônicos (água 20 L e P13) e inventário zerado;
 2. entrada auditável de 5 un. no Gás P13;
 3. pedido público de 2 un. (site) → confirmação/reserva → separação/despacho
    (EN_ROUTE) → entrega (DELIVERED), com baixa única (sem duplicação);
@@ -124,7 +124,8 @@ def main() -> int:
         products = client.get("/products/", headers=headers)
         assert products.status_code == 200, products.text
         by_code = {p["codigo"]: p for p in products.json()}
-        assert {"000001", "000002", "000003"} <= set(by_code), by_code.keys()
+        assert {"000001", "000002"} <= set(by_code), by_code.keys()
+        assert "000003" not in by_code, by_code.keys()
         evidence["products"] = [
             {
                 "codigo": code,
@@ -132,10 +133,10 @@ def main() -> int:
                 "tipo": by_code[code]["tipo"],
                 "preco": by_code[code]["preco"],
             }
-            for code in ("000001", "000002", "000003")
+            for code in ("000001", "000002")
         ]
         inv0 = _inv_map(client, headers)
-        assert set(inv0) == {"000001", "000002", "000003"}, inv0.keys()
+        assert set(inv0) == {"000001", "000002"}, inv0.keys()
         for item in inv0.values():
             assert (item["quantity"], item["quantity_full"], item["quantity_empty"]) == (0, 0, 0)
             assert item["available_quantity"] == 0
@@ -144,7 +145,7 @@ def main() -> int:
             for code, item in sorted(inv0.items())
         }
 
-        # 1b. Catálogo público: P45 bloqueado, água/P13 visíveis e sem saldo.
+        # 1b. Catálogo público: apenas água/P13 visíveis (sem P45) e sem saldo.
         catalog = client.get("/public/catalog/products")
         assert catalog.status_code == 200, catalog.text
         public_codes = [p["codigo"] for p in catalog.json()]

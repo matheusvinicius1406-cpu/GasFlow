@@ -130,24 +130,20 @@ def test_apply_reutiliza_legados_e_cria_so_ausente(engine):
     assert result["changed"] is True
 
     products = _products(engine)
-    assert [p.codigo for p in products] == ["000001", "000002", "000003"]
+    assert [p.codigo for p in products] == ["000001", "000002"]
     assert [p.nome for p in products] == [
         "Água mineral — 20 litros",
         "Gás P13 — 13 kg",
-        "Gás P45 — 45 kg",
     ]
-    # Legados preservam preço/cartão; P45 nasce sem preço configurado.
+    # Legados preservam preço/cartão; P45 não é criado em instalação nova.
     assert products[0].preco == 10.0
     assert products[1].preco == 120.0
     assert products[1].cartao_habilitado is True
     assert products[1].preco_cartao_1x == 125.0
     assert products[1].preco_cartao_2x == 130.0
-    assert products[2].preco == 0.0
-    assert products[2].cartao_habilitado is False
-    assert products[2].tipo == "GAS"
 
     inv = _inventory(engine)
-    assert [i.product_codigo for i in inv] == ["000001", "000002", "000003"]
+    assert [i.product_codigo for i in inv] == ["000001", "000002"]
     for row in inv:
         assert row.quantity == 0
         assert row.reserved_quantity == 0
@@ -168,23 +164,22 @@ def test_apply_reutiliza_legados_e_cria_so_ausente(engine):
     assert again["applied"] is False
     assert again["changed"] is False
     assert again["changes_count"] == 0
-    assert len(_products(engine)) == 3
-    assert len(_inventory(engine)) == 3
+    assert len(_products(engine)) == 2
+    assert len(_inventory(engine)) == 2
     assert len(_audits(engine)) == 1
 
 
-def test_apply_em_tenant_vazio_cria_tres_produtos_e_inventario_zero(engine):
+def test_apply_em_tenant_vazio_cria_dois_produtos_e_inventario_zero(engine):
     result = ensure_main_stock(engine, apply=True, source="pytest")
     assert result["applied"] is True
     products = _products(engine)
-    assert [p.codigo for p in products] == ["000001", "000002", "000003"]
+    assert [p.codigo for p in products] == ["000001", "000002"]
     assert [p.nome for p in products] == [
         "Água mineral — 20 litros",
         "Gás P13 — 13 kg",
-        "Gás P45 — 45 kg",
     ]
-    assert [p.preco for p in products] == [10.0, 120.0, 0.0]
-    assert len(_inventory(engine)) == 3
+    assert [p.preco for p in products] == [10.0, 120.0]
+    assert len(_inventory(engine)) == 2
     assert all(i.quantity == 0 for i in _inventory(engine))
 
 
@@ -215,9 +210,8 @@ def test_rollback_restaura_estado_anterior(engine):
     assert [p.nome for p in _products(engine)] == [
         "Água mineral — 20 litros",
         "Gás P13 — 13 kg",
-        "Gás P45 — 45 kg",
     ]
-    assert len(_inventory(engine)) == 3
+    assert len(_inventory(engine)) == 2
 
 
 def test_rollback_recusa_quando_estoque_ja_foi_movimentado(engine):
@@ -252,8 +246,8 @@ def test_rollback_recusa_quando_estoque_ja_foi_movimentado(engine):
         rollback_main_stock(engine, applied["journal"], source="pytest")
 
     # Nada foi parcialmente removido.
-    assert len(_products(engine)) == 3
-    assert len(_inventory(engine)) == 3
+    assert len(_products(engine)) == 2
+    assert len(_inventory(engine)) == 2
     assert [a.action for a in _audits(engine)] == [ACTION_APPLY]
 
 
@@ -317,3 +311,50 @@ def test_ambiguidade_de_produto_falha_sem_alterar(engine):
     assert len(_products(engine)) == 3
     assert _inventory(engine) == []
     assert _audits(engine) == []
+
+
+def test_apply_preserva_p45_historico_e_nao_reutiliza_codigo_000003(engine):
+    with Session(engine) as db:
+        db.add(
+            ProductModel(
+                tenant_id="default",
+                codigo="000001",
+                nome="Água mineral — 20 litros",
+                tipo="AGUA",
+                preco=10.0,
+                estoque=0,
+                ativo=True,
+            )
+        )
+        db.add(
+            ProductModel(
+                tenant_id="default",
+                codigo="000003",
+                nome="Gás P45 — 45 kg",
+                tipo="GAS",
+                preco=0.0,
+                estoque=5,
+                ativo=True,
+            )
+        )
+        db.commit()
+
+    # Só o P13 está ausente: o código 000003 é reservado ao histórico do P45
+    # e não pode ser reutilizado por um produto novo.
+    result = ensure_main_stock(engine, apply=True, source="pytest")
+    assert result["applied"] is True
+    products = _products(engine)
+    assert [p.codigo for p in products] == ["000001", "000003", "000004"]
+    p45 = next(p for p in products if p.codigo == "000003")
+    assert p45.nome == "Gás P45 — 45 kg"
+    assert p45.ativo is True  # bootstrap não altera nem remove histórico
+    assert p45.estoque == 5
+
+
+def test_allocate_code_pula_codigo_retirado_000003():
+    from app.infrastructure.database.main_stock_bootstrap import _allocate_code
+
+    used = {"000001", "000002"}
+    assert _allocate_code(used) == "000004"
+    assert "000004" in used
+    assert _allocate_code(used) == "000005"

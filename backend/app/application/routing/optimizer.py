@@ -17,12 +17,69 @@ Duas garantias de projeto:
 from __future__ import annotations
 
 import logging
+import sys
+import threading
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Any, Sequence
 
 from app.domain.routing.provider import Point, RoutingProvider
 
 logger = logging.getLogger("gasflow.routing.optimizer")
+
+#: Estado de falha de carregamento nativo (ex.: WinError 4551 de Application
+#: Control bloqueando DLL do OR-Tools). Depois de uma falha de OSError não há
+#: retentativa a cada chamada; `reset_ortools_load_state()` permite recuperação
+#: planejada (ex.: após liberar a política) e testes.
+_ortools_failure_lock = threading.Lock()
+_ortools_failure: dict[str, Any] | None = None
+
+
+def reset_ortools_load_state() -> None:
+    """Limpa a falha de carregamento em cache (thread-safe)."""
+    global _ortools_failure
+    with _ortools_failure_lock:
+        _ortools_failure = None
+
+
+def ortools_failure() -> dict[str, Any] | None:
+    """Cópia do último diagnóstico de falha nativa, ou None."""
+    with _ortools_failure_lock:
+        return dict(_ortools_failure) if _ortools_failure is not None else None
+
+
+def _load_ortools() -> tuple[Any, Any] | None:
+    """Import lazy do OR-Tools. `None` => fallback seguro.
+
+    `ImportError` (pacote ausente) e `OSError` (DLL bloqueada/corrompida, como
+    WinError 4551) viram fallback; erros de lógica continuam visíveis.
+    """
+    global _ortools_failure
+    with _ortools_failure_lock:
+        if _ortools_failure is not None:
+            return None
+        try:
+            from ortools.constraint_solver import pywrapcp, routing_enums_pb2
+        except ImportError as exc:
+            logger.info(
+                "routing.ortools_ausente",
+                extra={"error_type": type(exc).__name__, "detail": str(exc)},
+            )
+            return None
+        except OSError as exc:
+            winerror = getattr(exc, "winerror", None)
+            _ortools_failure = {
+                "platform": sys.platform,
+                "error_type": type(exc).__name__,
+                "errno": exc.errno,
+                "winerror": winerror,
+                "detail": str(exc),
+            }
+            logger.warning(
+                "routing.ortools_nativo_indisponivel — solver desativado, usando fallback",
+                extra=_ortools_failure,
+            )
+            return None
+        return pywrapcp, routing_enums_pb2
 
 #: Ganho relativo mínimo para aceitar a reordenação (5%).
 MIN_IMPROVEMENT_RATIO = 0.05
@@ -156,11 +213,11 @@ class DeliveryRouteOptimizer:
         return_to_origin: bool,
     ) -> list[int] | None:
         """Ordem ótima (índices 0-based das entregas). `None` = sem OR-Tools."""
-        try:
-            from ortools.constraint_solver import pywrapcp, routing_enums_pb2
-        except ImportError:
-            logger.info("routing.ortools_ausente — mantendo a ordem de atribuição")
+        loaded = _load_ortools()
+        if loaded is None:
+            logger.info("routing.ortools_indisponivel — mantendo a ordem de atribuição")
             return None
+        pywrapcp, routing_enums_pb2 = loaded
 
         # Nós: 0 = origem, 1..N = entregas, e — quando a rota é aberta — um nó
         # final fictício de custo zero ("terminar em qualquer lugar"): é o jeito

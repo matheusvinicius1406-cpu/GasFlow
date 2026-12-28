@@ -845,11 +845,48 @@ class TestPublicOrderCommercialRules:
         ok = _post_order(client, _payload(allowed, phone=phone, quantity=1))
         assert ok.status_code == 201, ok.text
 
-    def test_p45_liberavel_por_configuracao(self, client):
+    @pytest.mark.parametrize("terms", [[], None, ["OUTRO"]])
+    def test_p45_nao_liberavel_por_configuracao(self, client, terms):
         code = self._code_product(client, nome="G\u00e1s P45 45kg")
-        _configure_with(**{"commerce.blocked_product_terms": []})
+        phone = _phone()
+        _configure_with(**{"commerce.blocked_product_terms": terms})
+        res = _post_order(client, _payload(code, phone=phone, quantity=1))
+        assert res.status_code == 422, res.text
+        assert "bloqueado" in res.json()["detail"].lower()
+        db = SessionLocal()
+        try:
+            assert (
+                db.query(ClientModel)
+                .filter(ClientModel.tenant_id == "default", ClientModel.telefone == phone)
+                .first()
+                is None
+            )
+        finally:
+            db.close()
+
+    def test_p45_bloqueado_sem_chave_de_configuracao(self, client):
+        code = self._code_product(client, nome="G\u00e1s P45 45kg")
+        db = SessionLocal()
+        try:
+            _configure_commerce(db)
+            row = db.get(SystemSettingModel, "commerce.blocked_product_terms")
+            if row is not None:
+                db.delete(row)
+                db.commit()
+        finally:
+            db.close()
         res = _post_order(client, _payload(code, phone=_phone(), quantity=1))
-        assert res.status_code == 201, res.text
+        assert res.status_code == 422, res.text
+        assert "bloqueado" in res.json()["detail"].lower()
+
+    def test_p13_e_agua_continuam_vendaveis_e_p450_nao_bloqueia(self, client):
+        p13 = self._code_product(client, nome="G\u00e1s P13 — 13 kg")
+        agua = self._code_product(client, nome="\u00c1gua mineral — 20 litros")
+        p450 = self._code_product(client, nome="G\u00e1s P450")
+        _configure_with(**{"commerce.blocked_product_terms": []})
+        for code in (p13, agua, p450):
+            res = _post_order(client, _payload(code, phone=_phone(), quantity=1))
+            assert res.status_code == 201, res.text
 
     def test_preco_zero_bloqueia_venda(self, client):
         code = self._code_product(client, preco="0.00")

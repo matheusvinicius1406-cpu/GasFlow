@@ -51,6 +51,8 @@ win:
   icon: build/icon.ico
   # Assinatura desativada: sem certificado Authenticode (CSC_LINK/CSC_KEY_PASSWORD)
   # o electron-builder trava. Windows/SmartScreen exibirá aviso nativo.
+  # O release publica SHA-256 + estado da assinatura; `vars.REQUIRE_CODESIGN=true`
+  # no GitHub Actions ativa o modo obrigatório (falha sem assinatura válida).
   # electron-builder 26: publisherName migrou para signtoolOptions (só p/ assinatura).
 nsis:
   oneClick: false
