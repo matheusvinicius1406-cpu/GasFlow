@@ -41,6 +41,11 @@
   },
   "artifacts": [
     {
+      "name": "GasFlow Desktop Setup 1.4.0.exe",
+      "size_bytes": 182995926,
+      "sha256": "cbfd1db24f2c6ad29b01eb7059ec9fe61378b3a92243555c4dac1543e8627485"
+    },
+    {
       "name": "GasFlowDriver-1.4.0.apk",
       "size_bytes": 53481535,
       "sha256": "9353127308e20b53da22a8fd6ddcf0a8f75ec28777b6f5627f15445fe387604f"
@@ -49,6 +54,11 @@
       "name": "mobile_version.json",
       "size_bytes": 1081,
       "sha256": "0001cb46a74ac875862a2f78cf567a47dae3e1ec4cdcdf212e765776afc6c0e9"
+    },
+    {
+      "name": "stable.json",
+      "size_bytes": 1148,
+      "sha256": "0c48e61d1ea14855a2322150a99622f52b34faa236d697ffaf4a3f84eddb68d4"
     }
   ]
 }
