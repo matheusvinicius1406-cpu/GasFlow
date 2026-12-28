@@ -210,3 +210,60 @@ jobs:
 
           echo "### Release publicado" >> "$GITHUB_STEP_SUMMARY"
           echo "[$TAG]($url) — instalador, blockmap e latest.yml." >> "$GITHUB_STEP_SUMMARY"
+
+      # Integridade e assinatura: publica SHA-256 do instalador e declara o
+      # estado da assinatura Authenticode. Sem certificado confiável o
+      # instalador sai sem assinatura (e o release diz isso); com certificado
+      # válido, publisher e timestamp são verificados. O modo obrigatório só
+      # é ativado por `vars.REQUIRE_CODESIGN=true` (variável do repositório).
+      - name: Publicar SHA-256 e estado da assinatura do instalador
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REQUIRE_CODESIGN: ${{ vars.REQUIRE_CODESIGN }}
+        run: |
+          $exe = Get-ChildItem -Path "release/*.exe" | Select-Object -First 1
+          if (-not $exe) {
+            Write-Error "Instalador .exe não encontrado em release/"
+            exit 1
+          }
+          $hash = (Get-FileHash -Path $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $shaFile = Join-Path $exe.DirectoryName "SHA256SUMS.txt"
+          "$hash *$($exe.Name)" | Set-Content -Path $shaFile -Encoding ascii -NoNewline
+
+          $sig = Get-AuthenticodeSignature -Path $exe.FullName
+          $valid = ($sig.Status -eq 'Valid')
+          $publisher = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { "n/a" }
+          $timestamp = if ($sig.TimeStamperCertificate) { "presente" } else { "ausente" }
+          if ($valid) {
+            $status = "assinado (Authenticode válido)"
+            Write-Host "assinatura: $status | publisher: $publisher | timestamp: $timestamp"
+          } else {
+            $status = "NÃO ASSINADO (Authenticode: $($sig.Status)) — sem certificado confiável"
+            Write-Host "assinatura: $status | publisher: n/a | timestamp: n/a"
+          }
+
+          if ($env:REQUIRE_CODESIGN -eq 'true' -and -not $valid) {
+            Write-Error "modo obrigatório ativo (vars.REQUIRE_CODESIGN=true) e o instalador não tem assinatura Authenticode válida"
+            exit 1
+          }
+
+          gh release upload "$env:TAG" "$shaFile" --clobber
+          $body = gh release view "$env:TAG" --json body --jq '.body'
+          $note = @"
+
+          ---
+          **Integridade e assinatura**
+          - Instalador: `$($exe.Name)`
+          - SHA-256: `$hash`
+          - Assinatura Authenticode: $status
+          - Publisher: $publisher | Timestamp: $timestamp
+          - Verificação local: `Get-FileHash -Algorithm SHA256 "$($exe.Name)"` (PowerShell) ou `sha256sum "$($exe.Name)"`.
+          O SHA-256 confere a integridade do download; não substitui assinatura digital e não remove avisos do Windows/SmartScreen.
+          "@
+          $bodyFile = Join-Path $exe.DirectoryName "release-body.md"
+          "$body$note" | Set-Content -Path $bodyFile -Encoding utf8
+          gh release edit "$env:TAG" --notes-file "$bodyFile"
+          echo "- SHA-256: \`$hash\`" >> $GITHUB_STEP_SUMMARY
+          echo "- Assinatura: $status" >> $GITHUB_STEP_SUMMARY
