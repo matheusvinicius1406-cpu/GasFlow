@@ -143,6 +143,37 @@ class ConversationInfo(BaseModel):
     message_count: int = 0
 
 
+class AgentInfo(BaseModel):
+    name: str
+    description: str
+    version: str
+    intents: List[str]
+    allowed_tools: List[str]
+
+
+class AgentChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=2000)
+    conversation_id: Optional[str] = Field(default=None, max_length=80)
+    customer_codigo: Optional[str] = Field(default=None, max_length=40)
+    approval_id: Optional[str] = Field(default=None, max_length=80)
+    max_tokens: Optional[int] = Field(default=None, ge=1, le=2048)
+
+
+class AgentChatResponse(BaseModel):
+    message: str
+    agent: Optional[str] = None
+    intent: Optional[str] = None
+    status: str
+    requires_confirmation: bool = False
+    approval_id: Optional[str] = None
+    tool_used: Optional[str] = None
+    tools_used: List[str] = Field(default_factory=list)
+    data: Optional[Dict[str, Any]] = None
+    error: Optional[str] = None
+    conversation_id: str
+    flags: List[str] = Field(default_factory=list)
+
+
 class AuditEntry(BaseModel):
     request_id: str
     conversation_id: Optional[str] = None
@@ -972,6 +1003,80 @@ def ai_status(
         return AiStatus(state="unavailable", message="IA temporariamente indisponível.", provider="none")
 
     return AiStatus(state="unavailable", message="IA temporariamente indisponível.", provider="none")
+
+
+# ── Agentes (orquestrador) ─────────────────────────────
+_ai_orchestrator = None
+
+
+def _get_orchestrator():
+    """Orquestrador único do processo, sobre o AIToolExecutor existente."""
+    global _ai_orchestrator
+    if _ai_orchestrator is None:
+        from app.application.ai.orchestrator import AIOrchestrator
+
+        _ai_orchestrator = AIOrchestrator(
+            get_llm_provider(),
+            session_factory=_tool_session_factory,
+        )
+    return _ai_orchestrator
+
+
+@router.get("/agents", response_model=List[AgentInfo])
+def list_agents(_ctx: TenantContext = Depends(require_permission("ai.use"))):
+    """Lista os agentes registrados (allowlist)."""
+    orchestrator = _get_orchestrator()
+    return [
+        AgentInfo(
+            name=spec.name,
+            description=spec.description,
+            version=spec.version,
+            intents=list(spec.intents),
+            allowed_tools=list(spec.allowed_tools),
+        )
+        for spec in orchestrator.agent_registry.list_specs()
+    ]
+
+
+@router.post("/agents/{agent_name}/chat", response_model=AgentChatResponse)
+def agent_chat(
+    agent_name: str,
+    request: AgentChatRequest,
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(require_permission("ai.use")),
+):
+    """Conversa com um agente do orquestrador. Sem acesso direto ao banco."""
+    try:
+        if not _ai_enabled_from_db(db):
+            return AgentChatResponse(
+                message="Inteligência desativada nas configurações.",
+                status="error",
+                error="AI_DISABLED",
+                conversation_id=request.conversation_id or "",
+            )
+        bind_request_context(user_id=ctx.user_id, tenant_id=ctx.tenant_id, module="ai.agent")
+        orchestrator = _get_orchestrator()
+        if not orchestrator.agent_registry.has(agent_name):
+            raise HTTPException(status_code=404, detail="Agente não encontrado")
+        identity = _tool_identity(ctx, conversation_id=request.conversation_id)
+        result = orchestrator.handle(
+            identity,
+            request.message,
+            conversation_id=request.conversation_id,
+            customer_codigo=request.customer_codigo,
+            agent_name=agent_name,
+            approval_id=request.approval_id,
+            max_tokens=request.max_tokens,
+        )
+        payload = result.to_dict()
+        payload.pop("audit", None)
+        payload.pop("llm_called", None)
+        return AgentChatResponse(**payload)
+    except HTTPException:
+        raise
+    except Exception:  # noqa: BLE001 — não vaza detalhe interno
+        logger.exception("ai.agent_chat_failed user=%s tenant=%s", ctx.user_id, ctx.tenant_id)
+        raise HTTPException(status_code=500, detail="AI processing error") from None
 
 
 @router.get("/usage")

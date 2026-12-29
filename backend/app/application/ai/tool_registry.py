@@ -64,6 +64,7 @@ _QUERY_SCHEMAS: Dict[str, Dict[str, Any]] = {
     "get_stock_summary": _obj({}),
     "get_stock_movements": _obj({"product_codigo": _str(), "limit": _int(minimum=1, maximum=100)}, ["product_codigo"]),
     "get_business_metrics": _obj({}),
+    "get_delivery_rules": _obj({}),
 }
 
 _PREP_SCHEMAS: Dict[str, Dict[str, Any]] = {
@@ -91,6 +92,29 @@ _PREP_SCHEMAS: Dict[str, Dict[str, Any]] = {
     "prepare_report": _obj({"days": _int(minimum=1, maximum=365)}),
     "prepare_campaign": _obj({"days_without_order": _int(minimum=1, maximum=730)}),
     "prepare_inventory_replenishment": _obj({}),
+    "prepare_sales_quote": _obj(
+        {
+            "customer_codigo": _str(),
+            "items": {
+                "type": "array",
+                "items": _obj({"product_codigo": _str(), "quantity": _int(minimum=1)}, ["product_codigo", "quantity"]),
+            },
+        },
+        ["customer_codigo", "items"],
+    ),
+}
+
+_CONTROLLED_SCHEMAS: Dict[str, Dict[str, Any]] = {
+    "create_sales_order": _obj(
+        {
+            "client_codigo": _str(),
+            "items": {
+                "type": "array",
+                "items": _obj({"product_codigo": _str(), "quantity": _int(minimum=1)}, ["product_codigo", "quantity"]),
+            },
+        },
+        ["client_codigo", "items"],
+    ),
 }
 
 _PERMISSIONS = {
@@ -102,6 +126,7 @@ _PERMISSIONS = {
     "financial": "finance.read",
     "stock": "inventory.read",
     "business": "ai.use",
+    "delivery_rules": "order.read",
 }
 
 _GROUP_BY_TOOL = {
@@ -126,6 +151,7 @@ _GROUP_BY_TOOL = {
     "get_stock_summary": "stock",
     "get_stock_movements": "stock",
     "get_business_metrics": "business",
+    "get_delivery_rules": "delivery_rules",
 }
 
 _DESCRIPTIONS = {
@@ -159,6 +185,9 @@ _DESCRIPTIONS = {
     "prepare_report": "Monta relatório com números oficiais do backend.",
     "prepare_campaign": "Propõe público de campanha (não envia; exige consentimento).",
     "prepare_inventory_replenishment": "Sugere compra de reposição (não movimenta estoque).",
+    "get_delivery_rules": "Regras comerciais de entrega configuradas (taxa, pedido mínimo, bairros atendidos).",
+    "prepare_sales_quote": "Monta orçamento com produtos, preços, estoque e taxa reais do backend (não grava).",
+    "create_sales_order": "Cria pedido após confirmação; exige aprovação humana registrada.",
 }
 
 
@@ -181,12 +210,24 @@ def _build_specs() -> Dict[str, ToolSpec]:
             name=name,
             description=_DESCRIPTIONS[name],
             category=ToolCategory.PREPARATION,
-            permission="ai.use",
+            permission="order.read" if name in ("prepare_sales_quote",) else "ai.use",
             allowed_roles=_ALL_STAFF,
             input_schema=schema,
             requires_confirmation=True,
             timeout_seconds=20.0,
             max_calls_per_hour=60,
+        )
+    for name, schema in _CONTROLLED_SCHEMAS.items():
+        specs[name] = ToolSpec(
+            name=name,
+            description=_DESCRIPTIONS[name],
+            category=ToolCategory.CONTROLLED_CHANGE,
+            permission="order.create",
+            allowed_roles=_ALL_STAFF,
+            input_schema=schema,
+            requires_confirmation=True,
+            timeout_seconds=20.0,
+            max_calls_per_hour=30,
         )
     return specs
 

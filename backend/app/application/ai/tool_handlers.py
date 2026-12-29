@@ -98,7 +98,16 @@ def get_customer_profile(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any
             receivable_repository=SQLAlchemyReceivableRepository(db, rt.tenant_id),
         )
         profile = uc.execute(codigo) or {}
-        profile.setdefault("customer", _client_payload(client))
+        customer_payload = _client_payload(client)
+        customer_payload.update(
+            {
+                "rua": getattr(client, "rua", None),
+                "numero": getattr(client, "numero", None),
+                "complemento": getattr(client, "complemento", None),
+                "referencia": getattr(client, "referencia", None),
+            }
+        )
+        profile["customer"] = customer_payload
         return profile
 
 
@@ -761,6 +770,191 @@ def prepare_campaign(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
         }
 
 
+def get_delivery_rules(rt: ToolRuntime, _args: Dict[str, Any]) -> Dict[str, Any]:
+    """Regras de entrega configuradas (somente leitura, sem inventar valores)."""
+    from app.application.commerce.config import load_commercial_config
+    from app.application.commerce.rules import ABOVE_4KM_FEE, FREE_DELIVERY_MAX_KM, WATER_MAX_KM
+
+    with rt.session() as db:
+        config = load_commercial_config(db, rt.tenant_id)
+        reason = config.block_reason()
+        return {
+            "ordering_enabled": reason is None,
+            "block_reason": reason,
+            "delivery_fee": config.delivery_fee,
+            "minimum_order": config.minimum_order,
+            "opening_hours": {"start": config.opening_hours_start, "end": config.opening_hours_end},
+            "working_days": config.working_days,
+            "delivery_neighborhoods": config.delivery_neighborhoods,
+            "payment_methods": [m.code for m in config.payment_methods],
+            "distance_rules": {
+                "free_delivery_max_km": float(FREE_DELIVERY_MAX_KM),
+                "above_4km_fee": float(ABOVE_4KM_FEE),
+                "water_max_km": float(WATER_MAX_KM),
+            },
+            "missing_config": list(config.missing_config),
+        }
+
+
+def _commercial_quote(rt: ToolRuntime, client_codigo: str, raw_items: List[Dict[str, Any]]) -> Dict[str, Any]:  # noqa: C901
+    """Calcula orçamento no backend (Decimal). Nunca grava nada."""
+    from decimal import Decimal
+
+    from app.application.commerce.config import load_commercial_config, product_matches_blocked_terms
+    from app.domain.money import ZERO, quantize_money
+    from app.infrastructure.repositories.client_repository import SQLAlchemyClientRepository
+    from app.infrastructure.repositories.inventory_repository import SQLAlchemyInventoryRepository
+    from app.infrastructure.repositories.product_repository import SQLAlchemyProductRepository
+
+    codigo = _ensure(client_codigo, "customer_codigo")
+    if not raw_items:
+        raise ToolExecutionError("MISSING_ARGUMENT", "items é obrigatório")
+
+    with rt.session() as db:
+        config = load_commercial_config(db, rt.tenant_id)
+        block = config.block_reason()
+        if block:
+            raise ToolExecutionError("ORDERING_UNAVAILABLE", block)
+
+        client = SQLAlchemyClientRepository(db, rt.tenant_id).buscar_por_codigo(codigo)
+        if not client:
+            raise ToolExecutionError("CUSTOMER_NOT_FOUND", "Cliente não encontrado")
+        missing_address = [
+            field
+            for field in ("rua", "numero", "bairro")
+            if not str(getattr(client, field, "") or "").strip()
+        ]
+        if missing_address:
+            raise ToolExecutionError(
+                "ADDRESS_INCOMPLETE",
+                "Endereço incompleto. Informe rua, número e bairro.",
+            )
+        if not config.serves_neighborhood(client.bairro):
+            raise ToolExecutionError(
+                "NEIGHBORHOOD_NOT_SERVED",
+                f"Não há entrega configurada para o bairro {client.bairro}.",
+            )
+
+        products = SQLAlchemyProductRepository(db, rt.tenant_id)
+        inventory = SQLAlchemyInventoryRepository(db, rt.tenant_id)
+        lines = []
+        subtotal = ZERO
+        for item in raw_items:
+            product_codigo = _ensure(item.get("product_codigo"), "items.product_codigo")
+            quantity = int(item.get("quantity") or 0)
+            if quantity <= 0:
+                raise ToolExecutionError("INVALID_ARGUMENT", "quantity deve ser > 0")
+            product = products.buscar_por_codigo(product_codigo)
+            if not product or not bool(getattr(product, "ativo", True)):
+                raise ToolExecutionError("PRODUCT_UNAVAILABLE", "Produto indisponível.")
+            if product_matches_blocked_terms(product, config.blocked_product_terms):
+                raise ToolExecutionError("PRODUCT_BLOCKED", f"{product.nome} não está disponível para venda.")
+            stock = inventory.get_by_product(product_codigo)
+            available = 0
+            if stock is not None:
+                raw_avail = getattr(stock, "available_quantity", None)
+                if raw_avail is not None:
+                    available = int(raw_avail)
+                else:
+                    available = max(
+                        0,
+                        int(getattr(stock, "quantity", 0) or 0) - int(getattr(stock, "reserved_quantity", 0) or 0),
+                    )
+            if available < quantity:
+                raise ToolExecutionError(
+                    "OUT_OF_STOCK",
+                    f"Estoque insuficiente para {product.nome}. Disponível: {available}.",
+                )
+            unit_price = quantize_money(Decimal(str(product.preco)))
+            if unit_price <= 0:
+                raise ToolExecutionError("PRICE_NOT_CONFIGURED", f"Preço de {product.nome} não configurado.")
+            line_total = quantize_money(unit_price * quantity)
+            subtotal += line_total
+            lines.append(
+                {
+                    "product_codigo": product.codigo,
+                    "product_name": product.nome,
+                    "quantity": quantity,
+                    "unit_price": float(unit_price),
+                    "line_total": float(line_total),
+                    "stock_available": available,
+                }
+            )
+
+        minimum = Decimal(str(config.minimum_order or 0))
+        if subtotal < minimum:
+            raise ToolExecutionError(
+                "BELOW_MINIMUM_ORDER",
+                f"Pedido mínimo é R$ {minimum:.2f}. Subtotal atual: R$ {subtotal:.2f}.",
+            )
+        delivery_fee = quantize_money(Decimal(str(config.delivery_fee or 0)))
+        total = quantize_money(subtotal + delivery_fee)
+        return {
+            "status": "draft",
+            "customer_codigo": client.codigo,
+            "customer_name": client.nome,
+            "address": {
+                "rua": client.rua,
+                "numero": client.numero,
+                "complemento": getattr(client, "complemento", None),
+                "bairro": client.bairro,
+            },
+            "items": lines,
+            "subtotal": float(subtotal),
+            "delivery_fee": float(delivery_fee),
+            "total": float(total),
+            "payment_methods": [m.code for m in config.payment_methods],
+            "requires_confirmation": True,
+            "warning": "Nenhum pedido foi gravado. Confirme antes de registrar.",
+        }
+
+
+def prepare_sales_quote(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    """Orçamento comercial completo (produtos, estoque, regras de entrega)."""
+    return _commercial_quote(rt, args.get("customer_codigo"), args.get("items") or [])
+
+
+def create_sales_order(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    """Cria o pedido após aprovação humana (risco 2)."""
+    from app.application.order.use_cases import CreateOrderUseCase
+    from app.infrastructure.repositories.client_repository import SQLAlchemyClientRepository
+    from app.infrastructure.repositories.inventory_repository import SQLAlchemyInventoryRepository
+    from app.infrastructure.repositories.order_item_repository import SQLAlchemyOrderItemRepository
+    from app.infrastructure.repositories.order_repository import SQLAlchemyOrderRepository
+    from app.infrastructure.repositories.product_repository import SQLAlchemyProductRepository
+
+    client_codigo = _ensure(args.get("client_codigo"), "client_codigo")
+    raw_items = args.get("items") or []
+    quote = _commercial_quote(rt, client_codigo, raw_items)
+    with rt.session() as db:
+        uc = CreateOrderUseCase(
+            order_repo=SQLAlchemyOrderRepository(db, rt.tenant_id),
+            order_item_repo=SQLAlchemyOrderItemRepository(db, rt.tenant_id),
+            client_repo=SQLAlchemyClientRepository(db, rt.tenant_id),
+            product_repo=SQLAlchemyProductRepository(db, rt.tenant_id),
+            inventory_repo=SQLAlchemyInventoryRepository(db, rt.tenant_id),
+        )
+        order = uc.execute(
+            {
+                "client_codigo": client_codigo,
+                "items": [
+                    {"product_codigo": item["product_codigo"], "quantity": int(item["quantity"])}
+                    for item in raw_items
+                ],
+                "delivery_fee": quote["delivery_fee"],
+                "source": "MANUAL",
+                "notes": "Pedido criado via Agente Comercial (IA) após aprovação humana.",
+            }
+        )
+        return {
+            "status": "created",
+            "order_codigo": order.codigo,
+            "subtotal": float(order.subtotal),
+            "delivery_fee": float(order.delivery_fee),
+            "total": float(order.total),
+        }
+
+
 def prepare_inventory_replenishment(rt: ToolRuntime, _args: Dict[str, Any]) -> Dict[str, Any]:
     from app.infrastructure.repositories.inventory_repository import SQLAlchemyInventoryRepository
 
@@ -819,4 +1013,7 @@ HANDLERS = {
     "prepare_report": prepare_report,
     "prepare_campaign": prepare_campaign,
     "prepare_inventory_replenishment": prepare_inventory_replenishment,
+    "get_delivery_rules": get_delivery_rules,
+    "prepare_sales_quote": prepare_sales_quote,
+    "create_sales_order": create_sales_order,
 }
