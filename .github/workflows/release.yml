@@ -265,5 +265,5 @@ jobs:
           $bodyFile = Join-Path $exe.DirectoryName "release-body.md"
           "$body$note" | Set-Content -Path $bodyFile -Encoding utf8
           gh release edit "$env:TAG" --notes-file "$bodyFile"
-          echo "- SHA-256: \`$hash\`" >> $GITHUB_STEP_SUMMARY
-          echo "- Assinatura: $status" >> $GITHUB_STEP_SUMMARY
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "- SHA-256: ``$hash``"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "- Assinatura: $status"
