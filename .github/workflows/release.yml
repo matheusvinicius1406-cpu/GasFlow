@@ -28,7 +28,7 @@ jobs:
       # ci_gate.py` morre com "No such file or directory" (exit 2) antes de
       # consultar o CI — foi o que reprovou a primeira tag que usou o gate.
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Aguarda CI do commit da tag e confere os 4 jobs de teste
         env:
@@ -46,10 +46,10 @@ jobs:
         working-directory: desktop
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           # Node 24 (e não 20): `build:win` também compila o frontend, e o
           # Vite 8 exige ^20.19 || >=22.12 — mesma versão que o job
@@ -59,7 +59,7 @@ jobs:
           cache-dependency-path: desktop/package-lock.json
 
       - name: Setup Python for bundled backend
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           # 3.14 = o interpretador que roda em campo (`backend/Dockerfile`).
           # O instalador era compilado no 3.12 e usado no 3.14 — o artefato
@@ -93,7 +93,7 @@ jobs:
       # host de binários e derrubou o release sem nada de errado no código. Com
       # o cache, essas dependências passam a vir do cache do Actions.
       - name: Cache do toolchain do electron
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/AppData/Local/electron/Cache
@@ -148,7 +148,7 @@ jobs:
           npx electron-builder --win --publish always
 
       - name: Upload artifacts (backup)
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: gasflow-windows-installer
           path: |
