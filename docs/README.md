@@ -96,6 +96,7 @@ Complementos existentes: [Mapa DDD](architecture/DDD_MAP.md),
 
 - Entregáveis A–H da missão IA2: [reports/MISSION_IA2_INDEX.md](reports/MISSION_IA2_INDEX.md).
 - Relatórios históricos de marcos e evidências: [reports/README.md](reports/README.md).
+- Limpeza técnica e governança de 2026-12-30: [reports/LIMPEZA_REPOSITORIO_2026-12-30.md](reports/LIMPEZA_REPOSITORIO_2026-12-30.md).
 - Auditorias: [audits/](audits/) e [audits/AUDIT_01_PROJECT_COMPLETION/](audits/AUDIT_01_PROJECT_COMPLETION/).
 - Specs de release/produto: [specs/](specs/).
 

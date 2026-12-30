@@ -26,6 +26,7 @@ Ver [MISSION_IA2_INDEX.md](MISSION_IA2_INDEX.md).
 | [GASFLOW_500_FUNCIONALIDADES_BLOQUEIO.md](GASFLOW_500_FUNCIONALIDADES_BLOQUEIO.md) | Bloqueio do inventário das 500 funcionalidades (fonte ausente) |
 | [M2_31_ANDROID_HOMOLOGATION_REPORT.md](M2_31_ANDROID_HOMOLOGATION_REPORT.md) | Homologação Android M2.31 (build/sign-in em nuvem, 1.2.2/vc5) — movido da raiz em 2026-12-30 |
 | [RELATORIO-FINAL-HOMOLOGACAO.md](RELATORIO-FINAL-HOMOLOGACAO.md) | Relatório final de homologação das Ondas 2 a 9 (2026-12-25) — movido de `docs/` em 2026-12-30 |
+| [LIMPEZA_REPOSITORIO_2026-12-30.md](LIMPEZA_REPOSITORIO_2026-12-30.md) | Limpeza técnica, números reconciliados, backups e governança da `main` (2026-12-30) |
 
 ## Outros
 
