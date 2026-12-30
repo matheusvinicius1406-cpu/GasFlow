@@ -1,5 +1,9 @@
 # M2 — Cloudflare: prontidão de código e bloqueio externo
 
+> **Documento histórico (11/11/2026).** Cloudflare foi removido do projeto e
+> não deve ser reintroduzido; este arquivo preserva apenas o contexto da
+> campanha daquela data.
+
 Data: 11/11/2026
 Worktree: `GasFlow-m2-global` (branch `campaign/m2-global-50pct`)
 

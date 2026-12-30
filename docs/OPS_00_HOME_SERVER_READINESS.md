@@ -1,5 +1,8 @@
 # OPS-00 — Home Server Readiness (auditoria somente leitura)
 
+> **Documento histórico (23/10/2026).** Auditoria daquela data; o estado atual
+> do Home Server está em `docs/home-server/` e no `README.md`.
+
 > **Fase:** OPS-00 · **Data:** 2026-10-23 · **Escopo:** auditoria de hardware, rede,
 > Docker e infraestrutura da máquina disponível + diagnóstico + plano. **Sem**
 > alteração de código, sem instalação, sem `compose up`, sem commit/push.

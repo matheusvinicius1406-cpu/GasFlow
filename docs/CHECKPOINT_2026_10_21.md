@@ -1,5 +1,7 @@
 # Checkpoint — 21/10/2026 (identidade visual + app do entregador)
 
+> **Documento histórico.** Registro datado; não representa o estado atual.
+
 Retomada de `docs/CHECKPOINT_2026_10_20.md`. O teste no celular (passos 1–6
 de ontem) **segue pendente** — o aparelho continua fora do `adb devices` — e
 entrou um lote novo fechado hoje: a identidade visual.

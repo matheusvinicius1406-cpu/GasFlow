@@ -1,5 +1,9 @@
 # GasFlow — Status & Plano (documento único)
 
+> **Documento histórico (20/10/2026).** Preserva o painel daquela data; não é o
+> estado atual do projeto. Consulte o `README.md`, o `CHANGELOG.md` e
+> `docs/README.md` para o estado presente.
+
 **Este é o único documento de estado, pendências e decisões do projeto.**
 Substitui os 119 arquivos que existiam em `docs/` até 2026-10-14 (todos apagados; conteúdo recuperável — ver §7).
 

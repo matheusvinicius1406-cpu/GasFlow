@@ -38,7 +38,7 @@
 - Fluxo: login/refresh, rota do dia, aceite/início/chegada/conclusão/falha com `idempotency_key`, comprovante, localização, fila offline persistida com isolamento por `{driverId, tenantId}`, retry exponencial e retenção de localização de 7 dias.
 - Endpoints usados: `/auth/*`, `/driver/deliveries*`, `/driver/me`, `/driver/availability`, `/driver/location`, `/ai/chat`, `/api/v1/mobile/version`, `/ws?token=...`; descoberta via `/.well-known/gasflow-server.json` e pinning de `server_id`.
 - Android: minSdk 24, compile/target 35/34, Hermes, new arch desligada, `arm64-v8a`; permissões de localização sem `ACCESS_BACKGROUND_LOCATION`; keystore de release fora do repo/ignorada.
-- **Limitação confirmada:** o adapter nativo `tracelet` não está instalado no `package.json`; o rastreamento em segundo plano cai no fallback em primeiro plano. Homologação física no Galaxy S10 (Android 12) permanece pendente; o relatório `M2_31_ANDROID_HOMOLOGATION_REPORT.md` cobre build/signin em nuvem da versão 1.2.2/vc5, não teste em dispositivo.
+- **Limitação confirmada:** o adapter nativo `tracelet` não está instalado no `package.json`; o rastreamento em segundo plano cai no fallback em primeiro plano. Homologação física no Galaxy S10 (Android 12) permanece pendente; o relatório [`M2_31_ANDROID_HOMOLOGATION_REPORT.md`](../M2_31_ANDROID_HOMOLOGATION_REPORT.md) cobre build/signin em nuvem da versão 1.2.2/vc5, não teste em dispositivo.
 - Versão `1.2.6` não tem tag Git correspondente; o README ainda lista mobile em 1.2.1.
 
 ## 4. WhatsApp, Agent, Server-app e Relay

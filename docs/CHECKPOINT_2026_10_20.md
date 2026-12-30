@@ -1,5 +1,7 @@
 # Checkpoint — 20/10/2026 (fim do expediente)
 
+> **Documento histórico.** Registro daquela data; não representa o estado atual.
+
 Estado do projeto ao fim de 20/10/2026. Retomar daqui em 21/10.
 
 ## Pronto e commitado

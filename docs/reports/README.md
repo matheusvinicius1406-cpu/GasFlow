@@ -24,6 +24,8 @@ Ver [MISSION_IA2_INDEX.md](MISSION_IA2_INDEX.md).
 | [GASFLOW_INTEGRATION_GAP_AUDIT_2026-12-22.md](GASFLOW_INTEGRATION_GAP_AUDIT_2026-12-22.md) | Auditoria de integração site ↔ operação |
 | [GASFLOW_MISSAO_FINAL_2026-12-23.md](GASFLOW_MISSAO_FINAL_2026-12-23.md) | Relatório final da missão de continuação (deploy, Zrok, bloqueios) |
 | [GASFLOW_500_FUNCIONALIDADES_BLOQUEIO.md](GASFLOW_500_FUNCIONALIDADES_BLOQUEIO.md) | Bloqueio do inventário das 500 funcionalidades (fonte ausente) |
+| [M2_31_ANDROID_HOMOLOGATION_REPORT.md](M2_31_ANDROID_HOMOLOGATION_REPORT.md) | Homologação Android M2.31 (build/sign-in em nuvem, 1.2.2/vc5) — movido da raiz em 2026-12-30 |
+| [RELATORIO-FINAL-HOMOLOGACAO.md](RELATORIO-FINAL-HOMOLOGACAO.md) | Relatório final de homologação das Ondas 2 a 9 (2026-12-25) — movido de `docs/` em 2026-12-30 |
 
 ## Outros
 

@@ -7,15 +7,16 @@ explicitamente "não verificado" em vez de assumir que o recurso existe.
 
 | | |
 |---|---|
-| **Versão documentada** | `1.2.1` (frontend/desktop/mobile em lockstep) |
-| **Branch auditada** | `freebuff/dd4a138224e50a52f4453eaf` (base `main` @ `3a95444`) |
-| **Data da revisão** | 2026-12-06 |
+| **Versão documentada** | `1.4.0` (frontend/desktop/mobile em lockstep; `version.json`) |
+| **Branch oficial** | `main` (única branch permanente) |
+| **Última consolidação** | 2026-12-30 (limpeza técnica do repositório) |
 | **Escopo** | Backend, Frontend, Desktop, Mobile Driver PRO, Home Server, WhatsApp, Agente, Relay, IA, Infra, CI/CD, Docs, Marketing (planejamento) |
 
-> **Regra de leitura.** `docs/STATUS_E_PLANO.md` continua sendo o painel
-> histórico de pendências do projeto. Este índice substitui a antiga
-> pulverização de READMEs por uma documentação organizada por **domínio** e por
-> **público**.
+> **Regra de leitura.** `docs/STATUS_E_PLANO.md`, os checkpoints de outubro e os
+> relatórios de campanhas antigas são **documentos históricos**: preservam o
+> contexto da época e não representam o estado atual. O estado atual vem do
+> código, do `README.md`, do `CHANGELOG.md` e dos relatórios datados mais
+> recentes deste índice.
 
 ---
 
@@ -91,16 +92,29 @@ Complementos existentes: [Mapa DDD](architecture/DDD_MAP.md),
 | [Dados e APIs](marketing/DATA_MODEL_AND_APIS.md) | Entidades, migrations, endpoints, webhooks |
 | [Roadmap](marketing/ROADMAP.md) | M1–M7 com critérios de aceite |
 
-## 5. Relatórios da missão IA2
+## 5. Relatórios, auditorias e missão IA2
 
-Os entregáveis A–H estão em [reports/MISSION_IA2_INDEX.md](reports/MISSION_IA2_INDEX.md).
-Relatórios históricos de marcos ficam em [reports/](reports/README.md); specs de
-release/produto em [specs/](specs/).
+- Entregáveis A–H da missão IA2: [reports/MISSION_IA2_INDEX.md](reports/MISSION_IA2_INDEX.md).
+- Relatórios históricos de marcos e evidências: [reports/README.md](reports/README.md).
+- Auditorias: [audits/](audits/) e [audits/AUDIT_01_PROJECT_COMPLETION/](audits/AUDIT_01_PROJECT_COMPLETION/).
+- Specs de release/produto: [specs/](specs/).
 
-## 6. Documentação histórica e por componente
+## 6. GasFlow AI
 
-- [Status e plano mestre](STATUS_E_PLANO.md)
-- [Checkpoints](CHECKPOINT_2026_10_21.md)
+| Documento | Conteúdo |
+|---|---|
+| [Auditoria e correções 2026-12-30](gasflow-ai/AUDITORIA-CORRECOES-2026-12-30.md) | Persistência de sessões, idempotência, pagamento/parcelamento, privacidade e testes |
+| [Orquestrador e agente comercial 2026-12-29](gasflow-ai/ORQUESTRADOR-AGENTE-COMERCIAL-2026-12-29.md) | Arquitetura do orquestrador, agente `sales`, aprovação humana e custo zero |
+| [Provedores gratuitos 2026-12-30](gasflow-ai/PROVEDORES-GRATUITOS-2026-12-30.md) | Auditoria de provedores free-only, sem cartão e sem fallback pago |
+| [Arquitetura e auditoria da IA](architecture/GASFLOW_AI_ARCHITECTURE.md) | Provedores, custo zero, auditoria, privacidade e limites |
+| [GasFlow AI](architecture/GASFLOW_AI.md) | Providers, tools, prompts e conversas |
+
+Relatórios históricos de IA (Fases 0–2, multi-provedor e homologação de 2026-12-04) ficam em [gasflow-ai/](gasflow-ai/).
+
+## 7. Documentação histórica e por componente
+
+- [Status e plano mestre (histórico, 20/10/2026)](STATUS_E_PLANO.md)
+- [Checkpoints (histórico, 20–21/10/2026)](CHECKPOINT_2026_10_21.md)
 - [Home Server (runbooks e evidências)](home-server/README.md)
 - [Driver PRO](driver-pro/RELATORIO-APRIMORAMENTO-DRIVER.md)
 - [Mobile](mobile/MOBILE-DEPLOY.md)
