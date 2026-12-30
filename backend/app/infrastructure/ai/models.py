@@ -123,6 +123,34 @@ class AIActionModel(Base):
     executed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
 
+class AIAgentSessionModel(Base):
+    """Estado da conversa do orquestrador de agentes, isolado por escopo.
+
+    Persistido no banco porque produção roda múltiplos workers (uvicorn
+    --workers) e um reinício perde estado em memória. A chave única garante
+    isolamento por tenant/usuário/conversa no próprio banco.
+    """
+
+    __tablename__ = "ai_agent_sessions"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "user_id", "conversation_id",
+            name="uq_ai_agent_session_scope",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    user_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    conversation_id: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    state_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False
+    )
+
+
 class AIAuditLogModel(Base):
     __tablename__ = "ai_audit_log"
 

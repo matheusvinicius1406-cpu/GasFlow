@@ -12,6 +12,7 @@ import re
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional, Tuple, cast
 
@@ -136,33 +137,141 @@ class AIOrchestrator:
     def _session_key(identity, conversation_id: str) -> Tuple[str, str, str]:
         return (str(getattr(identity, "tenant_id", "") or ""), str(getattr(identity, "user_id", "") or ""), conversation_id)
 
+    def _load_session(self, key: Tuple[str, str, str]) -> Optional[Dict[str, Any]]:
+        if self.session_factory is None:
+            return self._sessions.get(key)
+        from app.infrastructure.ai.models import AIAgentSessionModel
+
+        db = self.session_factory()
+        try:
+            row = (
+                db.query(AIAgentSessionModel)
+                .filter(
+                    AIAgentSessionModel.tenant_id == key[0],
+                    AIAgentSessionModel.user_id == key[1],
+                    AIAgentSessionModel.conversation_id == key[2],
+                )
+                .first()
+            )
+            if row is None:
+                return None
+            try:
+                data = json.loads(row.state_json or "{}")
+            except (TypeError, ValueError):
+                logger.warning("ai.orchestrator.session_corrupt tenant=%s user=%s", key[0], key[1])
+                return None
+            return data if isinstance(data, dict) else None
+        finally:
+            db.close()
+
+    def _save_session(self, key: Tuple[str, str, str], session: Dict[str, Any]) -> None:
+        if self.session_factory is None:
+            if len(self._sessions) >= MAX_SESSIONS and key not in self._sessions:
+                self._sessions.pop(next(iter(self._sessions)))
+            self._sessions[key] = session
+            return
+
+        from sqlalchemy.exc import IntegrityError
+
+        from app.infrastructure.ai.models import AIAgentSessionModel
+
+        payload = json.dumps(session, ensure_ascii=False, default=str)
+        now = datetime.utcnow()
+        db = self.session_factory()
+        try:
+            row = (
+                db.query(AIAgentSessionModel)
+                .filter(
+                    AIAgentSessionModel.tenant_id == key[0],
+                    AIAgentSessionModel.user_id == key[1],
+                    AIAgentSessionModel.conversation_id == key[2],
+                )
+                .first()
+            )
+            if row is None:
+                db.add(
+                    AIAgentSessionModel(
+                        tenant_id=key[0],
+                        user_id=key[1],
+                        conversation_id=key[2],
+                        state_json=payload,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                )
+                try:
+                    db.commit()
+                except IntegrityError:
+                    db.rollback()
+                    row = (
+                        db.query(AIAgentSessionModel)
+                        .filter(
+                            AIAgentSessionModel.tenant_id == key[0],
+                            AIAgentSessionModel.user_id == key[1],
+                            AIAgentSessionModel.conversation_id == key[2],
+                        )
+                        .first()
+                    )
+                    if row is not None:
+                        row.state_json = payload
+                        row.updated_at = now
+                        db.commit()
+            else:
+                row.state_json = payload
+                row.updated_at = now
+                db.commit()
+        except Exception:  # noqa: BLE001 — falha de persistência não derruba a resposta
+            db.rollback()
+            logger.warning(
+                "ai.orchestrator.session_save_failed tenant=%s user=%s", key[0], key[1], exc_info=True
+            )
+        finally:
+            db.close()
+
+    def _delete_session(self, key: Tuple[str, str, str]) -> None:
+        if self.session_factory is None:
+            self._sessions.pop(key, None)
+            return
+        from app.infrastructure.ai.models import AIAgentSessionModel
+
+        db = self.session_factory()
+        try:
+            db.query(AIAgentSessionModel).filter(
+                AIAgentSessionModel.tenant_id == key[0],
+                AIAgentSessionModel.user_id == key[1],
+                AIAgentSessionModel.conversation_id == key[2],
+            ).delete(synchronize_session=False)
+            db.commit()
+        finally:
+            db.close()
+
     def get_session(
         self,
         conversation_id: str,
         *,
-        tenant_id: Optional[str] = None,
-        user_id: Optional[str] = None,
+        tenant_id: str,
+        user_id: str,
     ) -> Dict[str, Any]:
-        if tenant_id is not None or user_id is not None:
-            key = (tenant_id or "", user_id or "", conversation_id)
-            return self._sessions.setdefault(key, self._new_session())
-        matches = [session for key, session in self._sessions.items() if key[2] == conversation_id]
-        if len(matches) == 1:
-            return matches[0]
-        return self._sessions.setdefault(("", "", conversation_id), self._new_session())
+        """Leitura de sessão sempre com escopo explícito (nunca só conversation_id)."""
+        key = (tenant_id, user_id, conversation_id)
+        session = self._load_session(key)
+        if session is None:
+            session = self._new_session()
+            self._save_session(key, session)
+        else:
+            for name, default in self._new_session().items():
+                session.setdefault(name, default)
+        return session
 
     def clear_session(
         self,
         conversation_id: str,
         *,
-        tenant_id: Optional[str] = None,
-        user_id: Optional[str] = None,
+        tenant_id: str,
+        user_id: str,
     ) -> None:
-        if tenant_id is not None or user_id is not None:
-            self._sessions.pop((tenant_id or "", user_id or "", conversation_id), None)
-            return
-        for key in [k for k in self._sessions if k[2] == conversation_id]:
-            self._sessions.pop(key, None)
+        """Exclusão de sessão sempre com escopo explícito."""
+        self._delete_session((tenant_id, user_id, conversation_id))
 
     @staticmethod
     def _new_session() -> Dict[str, Any]:
@@ -173,6 +282,9 @@ class AIOrchestrator:
             "phone": None,
             "items": {},
             "address": {},
+            "payment_method": None,
+            "payment_timing": None,
+            "installments": None,
             "quote": None,
             "pending_confirmation": False,
             "pending_approval_id": None,
@@ -181,7 +293,7 @@ class AIOrchestrator:
         }
 
     # ── turno ──────────────────────────────────────────────
-    def handle(  # noqa: C901
+    def handle(
         self,
         identity,
         message: str,
@@ -192,12 +304,41 @@ class AIOrchestrator:
         approval_id: Optional[str] = None,
         max_tokens: Optional[int] = None,
     ) -> OrchestratorResult:
-        started = time.monotonic()
         conversation_id = conversation_id or str(uuid.uuid4())
-        session_key = self._session_key(identity, conversation_id)
-        if len(self._sessions) >= MAX_SESSIONS and session_key not in self._sessions:
-            self._sessions.pop(next(iter(self._sessions)))
-        session = self._sessions.setdefault(session_key, self._new_session())
+        key = self._session_key(identity, conversation_id)
+        session = self._load_session(key)
+        if session is None:
+            session = self._new_session()
+        else:
+            for name, default in self._new_session().items():
+                session.setdefault(name, default)
+        try:
+            return self._run_turn(
+                identity,
+                message,
+                session,
+                conversation_id,
+                customer_codigo=customer_codigo,
+                agent_name=agent_name,
+                approval_id=approval_id,
+                max_tokens=max_tokens,
+            )
+        finally:
+            self._save_session(key, session)
+
+    def _run_turn(  # noqa: C901
+        self,
+        identity,
+        message: str,
+        session: Dict[str, Any],
+        conversation_id: str,
+        *,
+        customer_codigo: Optional[str] = None,
+        agent_name: Optional[str] = None,
+        approval_id: Optional[str] = None,
+        max_tokens: Optional[int] = None,
+    ) -> OrchestratorResult:
+        started = time.monotonic()
         if customer_codigo and customer_codigo != session.get("customer_codigo"):
             session["customer_codigo"] = customer_codigo
             session["customer_profile"] = None
@@ -375,7 +516,7 @@ class AIOrchestrator:
         if sanitized_message.blocked:
             return None, None, False, ["privacy_blocked_template"]
 
-        facts_text = json.dumps(outcome.facts or {}, ensure_ascii=False, default=str)
+        facts_text = json.dumps(_minimize_facts(outcome.facts or {}), ensure_ascii=False, default=str)
         sanitized_facts = self.privacy.sanitize(facts_text)
         if sanitized_facts.blocked:
             return None, None, False, ["privacy_blocked_template"]
@@ -432,6 +573,26 @@ class AIOrchestrator:
         )
         result.audit = entry
         return result
+
+
+_SENSITIVE_FACT_KEYS = {
+    "cliente",
+    "endereco",
+    "customer_codigo",
+    "telefone",
+    "opcoes",
+    "protocolo",
+}
+
+
+def _minimize_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
+    """Remove dados pessoais/identificadores antes de enviar fatos ao modelo.
+
+    O modelo precisa apenas dos valores e do estágio do atendimento para
+    formatar a resposta. Nome, endereço, telefone e códigos internos ficam no
+    backend e não saem para provedores gratuitos externos.
+    """
+    return {key: value for key, value in facts.items() if key not in _SENSITIVE_FACT_KEYS}
 
 
 def _normalize_money(raw: str) -> Optional[Decimal]:

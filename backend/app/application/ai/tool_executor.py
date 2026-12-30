@@ -281,8 +281,17 @@ class AIToolExecutor:
         latency = int((time.monotonic() - started) * 1000)
         status = "timeout" if error_code == "AI_TOOL_TIMEOUT" else "error"
         if claim_id is not None:
-            # Libera a chave para permitir retentativa segura após falha.
-            self._release_claim(claim_id, status=status, error_code=error_code, latency_ms=latency)
+            # Falha comum libera a chave. Timeout de operação crítica mantém a
+            # chave presa: o handler pode ter concluído em background e não é
+            # seguro repetizar automaticamente.
+            keep_key = status == "timeout" and int(spec.risk_level) >= 2
+            self._release_claim(
+                claim_id,
+                status=status,
+                error_code=error_code,
+                latency_ms=latency,
+                release_key=not keep_key,
+            )
         else:
             self._record(identity, spec, arguments, status, error_code, idempotency_key, latency)
         if spec.risk_level.value >= 2 and approval_id:
@@ -338,11 +347,14 @@ class AIToolExecutor:
         """Reserva atômica da chave de idempotência antes de executar.
 
         A restrição UNIQUE no banco decide a corrida entre requisições
-        concorrentes. Falhas anteriores liberam a chave para retentativa.
+        concorrentes. Falhas anteriores que liberaram a chave permitem
+        retentativa. Reservas ``in_progress`` abandonadas por encerramento
+        inesperado do processo são recuperadas após o prazo do timeout, exceto
+        quando existe ação crítica já iniciada/concluída (exige reconciliação).
         """
         from sqlalchemy.exc import IntegrityError
 
-        from app.infrastructure.ai.models import AIToolExecutionModel
+        from app.infrastructure.ai.models import AIActionModel, AIToolExecutionModel
 
         risk = int(spec.risk_level)
         db = self._session_factory()
@@ -356,24 +368,83 @@ class AIToolExecutor:
                 .first()
             )
             if existing is not None:
-                if existing.status in ("error", "timeout", "failed", "denied"):
+                stale_after = float(getattr(spec, "timeout_seconds", 20.0) or 20.0) + 60.0
+                age = (datetime.utcnow() - existing.created_at).total_seconds() if existing.created_at else 0.0
+                stale_in_progress = existing.status == "in_progress" and age > stale_after
+                if stale_in_progress:
+                    action = (
+                        db.query(AIActionModel)
+                        .filter(
+                            AIActionModel.tenant_id == identity.tenant_id,
+                            AIActionModel.idempotency_key == key,
+                            AIActionModel.status.in_(("EXECUTING", "EXECUTED", "FAILED")),
+                        )
+                        .first()
+                    )
+                    if action is not None:
+                        # O efeito de negócio pode ter acontecido. Não repetir
+                        # automaticamente: exige reconciliação humana.
+                        return (
+                            ToolExecutionResult(
+                                success=False,
+                                tool=spec.name,
+                                status="denied",
+                                risk_level=risk,
+                                error="AI_EXECUTION_REQUIRES_RECONCILIATION",
+                                message="Execução anterior precisa de reconciliação; não será repetida automaticamente.",
+                                duplicate=True,
+                                execution_id=existing.id,
+                            ),
+                            None,
+                        )
+                    existing.status = "abandoned"
+                    existing.error_code = "STALE_IN_PROGRESS_RECOVERED"
+                    existing.idempotency_key = None
+                    db.commit()
+                    existing = None
+                elif existing.status == "in_progress":
+                    return (
+                        ToolExecutionResult(
+                            success=False,
+                            tool=spec.name,
+                            status="duplicate",
+                            risk_level=risk,
+                            message="execução em andamento",
+                            duplicate=True,
+                            execution_id=existing.id,
+                        ),
+                        None,
+                    )
+                elif existing.status in ("error", "failed", "denied"):
                     db.delete(existing)
                     db.commit()
+                    existing = None
                 else:
-                    in_progress = existing.status == "in_progress"
                     return (
                         ToolExecutionResult(
                             success=existing.status == "success",
                             tool=spec.name,
                             status="duplicate",
                             risk_level=risk,
-                            message=existing.result_summary
-                            or ("execução em andamento" if in_progress else "execução já realizada"),
+                            message=existing.result_summary or "execução já realizada",
                             duplicate=True,
                             execution_id=existing.id,
                         ),
                         None,
                     )
+            if existing is not None:
+                return (
+                    ToolExecutionResult(
+                        success=False,
+                        tool=spec.name,
+                        status="duplicate",
+                        risk_level=risk,
+                        message="execução em andamento",
+                        duplicate=True,
+                        execution_id=existing.id,
+                    ),
+                    None,
+                )
             model = AIToolExecutionModel(
                 tenant_id=identity.tenant_id,
                 user_id=identity.user_id,
@@ -448,6 +519,7 @@ class AIToolExecutor:
         status: str,
         error_code: Optional[str] = None,
         latency_ms: Optional[int] = None,
+        release_key: bool = True,
     ) -> None:
         from app.infrastructure.ai.models import AIToolExecutionModel
 
@@ -459,8 +531,9 @@ class AIToolExecutor:
                 model.error_code = error_code[:80] if error_code else None
                 if latency_ms is not None:
                     model.latency_ms = latency_ms
-                # Libera a chave única para uma retentativa legítima.
-                model.idempotency_key = None
+                if release_key:
+                    # Libera a chave única para uma retentativa legítima.
+                    model.idempotency_key = None
                 db.commit()
         except Exception:  # noqa: BLE001 — auditoria não derruba a resposta
             db.rollback()

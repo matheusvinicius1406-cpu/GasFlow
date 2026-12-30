@@ -2,129 +2,129 @@
 
 ## A. Estado inicial verificado
 
-- Repositório: `C:/Dev/GasFlow`, branch `main`, sincronizada com `origin/main` no momento da leitura.
-- Commit inicial (HEAD): `c6b17c7 feat(ai): orquestrador de agentes e agente de atendimento comercial`.
-- `git status`: limpo, sem alterações locais pendentes.
-- CI: run `52589885208` (GitHub Actions, workflow `CI`) para o commit `c6b17c7` = **failure** no job
-  `Backend (ruff + vulture + pytest)`.
-  - O identificador `#488` citado na auditoria não existe como run da API do GitHub (`404`); o run
-    que corresponde ao commit `c6b17c7` é `52589885208`.
-  - Log da falha: `mypy strict` com exatamente 2 erros:
-    1. `app/application/ai/tool_handlers.py:914` — `Argument 2 to "_commercial_quote" has incompatible type "Any | None"; expected "str"`.
-    2. `app/application/ai/orchestrator/orchestrator.py:244` — `Incompatible types in assignment (expression has type "AgentSpec | None", variable has type "AgentSpec")`.
-- Testes de IA anteriores à mudança: `tests/test_ai*.py` = 332 passed.
-- Demais workflows do commit: `E2E` e `Build & Push Images` = success.
+- Repositório: `C:/Dev/GasFlow`, branch `main`.
+- Base desta rodada: commit `2f04544 fix(ai): isolar sessoes, limpar pedidos e garantir idempotencia/aprovacao`,
+  1 commit à frente de `origin/main` no início da rodada.
+- Commit anterior: `c6b17c7 feat(ai): orquestrador de agentes e agente de atendimento comercial`.
+- CI do commit `c6b17c7`: run `52589885208` (workflow `CI`) falhou no job
+  `Backend (ruff + vulture + pytest)` por 2 erros de `mypy strict` (corrigidos em `2f04544`):
+  1. `tool_handlers.py` — argumento `Any | None` em `_commercial_quote` (esperado `str`).
+  2. `orchestrator.py` — atribuição `AgentSpec | None` para variável `AgentSpec`.
+- A referência `#488` não existe como run da API do GitHub (`404`).
 
-## B. Problemas corrigidos
+## B. Correções realizadas nesta rodada
 
-### B1. mypy strict da CI #488 (run 52589885208)
+### B1. Persistência de sessões entre workers/reinícios
 
-- Causa raiz: dois erros de tipagem reais no código novo do orquestrador/ferramentas.
+- Causa raiz: `docker-compose.prod.yml` usa `uvicorn --workers ${BACKEND_WORKERS:-2}` e as sessões
+  do orquestrador estavam em memória por processo; requisições em outro worker ou após reinício
+  perdiam o carrinho/confirmação.
 - Correção:
-  - `tool_handlers.prepare_sales_quote`: valida `customer_codigo` com `_ensure` e converte para `str`
-    antes de chamar `_commercial_quote`.
-  - `orchestrator.handle`: anota `agent_spec: Optional[AgentSpec]` antes do ramo `if agent_name`.
-- Resultado local: `python -m mypy app` → `Success: no issues found in 423 source files`.
-- Sem `type: ignore` novo, sem afrouxar `mypy.ini`, sem excluir módulos.
+  - Modelo `AIAgentSessionModel` em `ai_agent_sessions`, com unicidade
+    `(tenant_id, user_id, conversation_id)` e `state_json`.
+  - Migração aditiva e reversível `b8e1f2a3c4d5_ai_agent_sessions.py`
+    (`down_revision = f7a8b9c0d1e2`).
+  - `AIOrchestrator` carrega/salva/apaga a sessão no banco quando há `session_factory`; o modo em
+    memória permanece apenas para construção sem banco (testes unitários).
+  - Sessão guarda também `payment_method`, `payment_timing` e `installments`.
+- `get_session`/`clear_session` agora exigem `tenant_id` e `user_id`; a assinatura antiga sem escopo
+  foi removida. Testes que chamavam sem escopo foram atualizados.
 
-### B2. Isolamento de sessões do orquestrador
+### B2. Idempotência durável e recuperação de reservas
 
-- Causa raiz: `AIOrchestrator._sessions` armazenava sessões em um dict global com chave apenas
-  `conversation_id`. Dois tenants (ou dois usuários) com o mesmo `conversation_id` compartilhavam
-  cliente, itens, orçamento e aprovação pendente.
-- Correção (`orchestrator.py`):
-  - Chave de sessão passou a ser `(tenant_id, user_id, conversation_id)`, derivada da identidade
-    autenticada (`ToolIdentity`), nunca do corpo da requisição.
-  - `get_session`/`clear_session` aceitam `tenant_id`/`user_id`; a forma antiga permanece compatível
-    apenas para leitura de uma sessão única pelo `conversation_id`.
-  - Limite de sessões e eviction preservados.
-- Testes: `test_sessions_are_isolated_between_tenants_with_same_conversation_id`,
-  `test_sessions_are_isolated_between_users_of_same_tenant`.
+- Causa raiz: falha de processo podia deixar `ai_tool_executions.status = in_progress` preso; e
+  retentativa após timeout de ferramenta de risco podia repetir efeito externo.
+- Correção em `tool_executor.py`:
+  - Reserva `in_progress` mais antiga que `timeout_seconds + 60s` é marcada `abandoned` e liberada
+    para retentativa, **exceto** quando já existe `AIActionModel` com mesmo tenant/idempotency_key em
+    `EXECUTING/EXECUTED/FAILED`; nesse caso retorna `AI_EXECUTION_REQUIRES_RECONCILIATION`.
+  - Timeout de ferramenta com risco ≥ 2 mantém a chave presa (`release_key=False`), evitando
+    repetição automática do efeito.
+- `AIActionApprovalService.propose` reutiliza proposta existente para mesma chave de idempotência em
+  status ativo (`PENDING_APPROVAL/APPROVED/EXECUTING/EXECUTED`), sem duplicar aprovação pendente.
+- Aprovação continua com transição atômica `APPROVED → EXECUTING` via `UPDATE ... WHERE status`.
 
-### B3. Acúmulo de produtos entre pedidos
+### B3. Paridade de pagamento/parcelamento no orçamento da IA
 
-- Causa raiz: `SalesAgent._clear_pending` limpava apenas orçamento/aprovação. `session["items"]`
-  permanecia com os produtos do pedido anterior e era mesclado no próximo orçamento da mesma sessão.
-- Correção (`sales_agent.py`):
-  - `_clear_pending` limpa quote, confirmação, aprovação, idempotência e assinatura do orçamento.
-  - Novo `_reset_order` limpa também `items` e `address`, usado quando o pedido é criado, quando é
-    duplicado (idempotência) e quando o usuário cancela.
-  - `_quote_flow` invalida o orçamento anterior no início; um novo turno não pode confirmar orçamento
-    velho.
-  - Continuação explícita no mesmo pedido pendente preserva itens e aplica mudança de quantidade,
-    adição e remoção explícita (`remove_items` extraído pelo `IntentRouter`).
-- Testes: dois pedidos independentes na mesma sessão, repetição do mesmo pedido após conclusão,
-  adição explícita sem duplicar, alteração de quantidade, remoção, cancelar e recomeçar.
-
-### B4. Preço e regras de entrega no backend
-
-- `prepare_sales_quote`/`create_sales_order` usam apenas `product.preco` do banco; campos de preço
-  enviados pelo chamador são rejeitados pelo schema (`additionalProperties: false`).
-- `_commercial_quote` passou a aplicar as mesmas regras do pedido público:
-  - loja aberta no horário configurado;
-  - distância real por ruas (OSRM) quando depósito e cliente têm coordenadas;
-  - água bloqueada acima de 2,8 km (pedido misto remove apenas a água);
-  - taxa por distância (até 4 km R$ 0; acima R$ 5);
-  - fallback para a taxa configurada somente quando não há coordenadas de depósito.
-- Teste: `test_caller_supplied_price_fields_are_rejected` (e os testes existentes de preço falso do
-  modelo continuam passando).
-
-### B5. Idempotência e replay de aprovação
-
-- Causa raiz 1: a consulta de idempotência não filtrava tenant e a chave de pedido era derivada só
-  do conteúdo (mesma conversa + mesmos itens = mesma chave para sempre, bloqueando um novo pedido
-  legítimo; e colisão entre tenants).
+- Causa raiz: a IA calculava orçamento só com preço padrão e não aceitava forma de pagamento; o
+  pedido criado podia divergir do checkout oficial em preço por forma de pagamento, parcelas e taxa.
 - Correção:
-  - `_idempotency_key` inclui tenant e um nonce único por orçamento. Repetir a mesma mensagem de
-    orçamento preserva a chave; um pedido concluído e recomeçado gera nova chave.
-  - `AIToolExecutor` reserva a chave atomicamente antes de executar (`status="in_progress"`) usando a
-    restrição `UNIQUE` já existente em `ai_tool_executions`. Requisições concorrentes/repetidas
-    recebem `duplicate`.
-  - Falha/timeout/rejeição liberam a chave para retentativa legítima; execução com sucesso mantém.
-  - Consulta por chave agora filtra `tenant_id`.
-- Causa raiz 2: aprovação podia ser validada sem vínculo com a conversa e sem consumo atômico.
-- Correção (`action_service.py`, `tool_executor.py`):
-  - `validate_for_execution` verifica `conversation_id` da proposta quando presente
-    (`ACTION_CONVERSATION_MISMATCH`).
-  - Transição atômica `APPROVED → EXECUTING` via `UPDATE ... WHERE status='APPROVED'`; replay ou
-    execução concorrente falha com `ACTION_NOT_APPROVED`.
-- Testes: retentativa após falha, chave por tenant, aprovação vinculada à conversa, replay bloqueado,
-  aprovação por usuário sem permissão negada.
+  - `IntentRouter` extrai `payment_method` (PIX/DINHEIRO/DEBITO/CREDITO), `payment_timing`
+    (antecipado → `PREPAID`) e `installments` (1/2, “2x”, “duas vezes”).
+  - `SalesAgent` mantém os campos na sessão, reenvia no orçamento e na criação, inclui no hash do
+    orçamento e limpa no reset; códigos `PAYMENT_RULE_VIOLATION`, `WATER_DISTANCE_BLOCKED`,
+    `LOCATION_REQUIRED`, `ROUTE_UNAVAILABLE` e `INVALID_LOCATION` são tratados como rejeição.
+  - `_commercial_quote` reutiliza as funções oficiais de `app/application/commerce/rules.py`
+    (`validate_payment_choice`, `payment_method_canonical`, `unit_price_for_payment`,
+    `split_installments`), devolve `payment_method`, `payment_timing`, `installments` e
+    `installments_amount`.
+  - `create_sales_order` usa o preço unitário **já calculado no backend** (igual ao checkout
+    público: `accept_item_price=True` com itens validados) e grava `payment_method`,
+    `payment_timing` e `installments` no pedido.
+- Sem tabela paralela de preços/pagamento; fonte única continua `commerce/rules.py`.
+
+### B4. Privacidade: fatos mínimos ao provedor externo
+
+- Causa raiz: `_render_with_llm` enviava `outcome.facts` completo ao LLM, incluindo nome do cliente,
+  endereço, telefone e códigos internos; o regex do `privacy_guard` não cobre chaves JSON como
+  `"cliente"`/`"endereco"`.
+- Correção: `_minimize_facts` remove `cliente`, `endereco`, `customer_codigo`, `telefone`, `opcoes`
+  e `protocolo` antes de serializar os fatos para o modelo. O backend continua com os dados
+  completos para montar a resposta determinística e gravar o pedido.
 
 ## C. Segurança — evidência dos testes
 
-- Sessões: tenant diferente e usuário diferente com o mesmo `conversation_id` recebem estados
-  separados (`items`, `quote`, `customer_codigo`).
-- Ferramentas continuam tenant-scoped via `ToolRuntime`; a chave de idempotência não vaza execução
-  de outro tenant (`AI_IDEMPOTENCY_CONFLICT`).
-- Aprovação: tenant + usuário dono + ferramenta + hash dos argumentos + conversa + estado + prazo.
-  Aprovador sem permissão recebe `ACTION_APPROVER_NOT_ALLOWED`; ação aprovada executa uma única vez.
-- Privacidade/custo: nenhum provedor novo foi integrado; nenhuma chamada externa foi feita nos
-  testes; `PolicyGate` de custo zero permanece intacto.
+- Sessões persistidas: tenant e usuário diferentes com o mesmo `conversation_id` recebem estados
+  separados (`items`, `quote`, `customer_codigo`), inclusive após novo `AIOrchestrator`.
+- Reinício: novo orquestrador com o mesmo `session_factory` recupera carrinho/confirmação; aprovação
+  emitida antes do reinício é executada por instância nova.
+- Ferramentas continuam tenant-scoped via `ToolRuntime`; idempotência não vaza execução de outro
+  tenant (`AI_IDEMPOTENCY_CONFLICT`).
+- Aprovação: tenant + usuário dono + ferramenta + hash dos argumentos + conversa + estado + prazo;
+  teste concorrente com duas threads executa o handler uma única vez.
+- Reserva abandonada: retentativa recupera a chave; se já há ação crítica iniciada/concluída, exige
+  reconciliação e não reexecuta.
+- Privacidade: teste confirma que nome, rua, telefone e código do cliente não aparecem nas mensagens
+  enviadas ao provedor scriptado; apenas totais/itens/estágio.
+- Nenhum provedor novo integrado; nenhuma chamada externa nos testes; `PolicyGate` de custo zero
+  intacto.
 
 ## D. Provedores gratuitos
 
-Ver `docs/gasflow-ai/PROVEDORES-GRATUITOS-2026-12-30.md`.
+Ver `docs/gasflow-ai/PROVEDORES-GRATUITOS-2026-12-30.md`. Nenhum provedor novo foi integrado.
+Tentativa de revalidação online nesta data falhou (ferramentas de busca/leitura web indisponíveis);
+limites e termos oficiais permanecem **não revalidados** e os provedores condicionais continuam
+bloqueados por padrão.
 
 ## E. Testes e comandos executados
 
 | Verificação | Comando | Resultado |
 |---|---|---|
 | mypy strict | `backend/.venv-ci/Scripts/python.exe -m mypy app` | 0 erros em 423 arquivos |
-| Ruff (IA + teste novo) | `python -m ruff check app/application/ai app/presentation/api/ai.py tests/test_ai_isolation_and_orders.py` | All checks passed |
+| Ruff (IA + testes + migração) | `python -m ruff check app/application/ai app/infrastructure/ai app/presentation/api/ai.py tests/test_ai_isolation_and_orders.py tests/test_ai_orchestrator_sales.py migrations/versions/b8e1f2a3c4d5_ai_agent_sessions.py` | All checks passed |
 | Vulture | `python -m vulture app --min-confidence 80` | zero findings |
-| Testes focados IA (novos + orquestrador + tools + segurança) | `pytest tests/test_ai_isolation_and_orders.py tests/test_ai_orchestrator_sales.py tests/test_ai_tools_phase2.py tests/test_ai_security_fixes.py tests/test_ai_operational_boundaries.py -q` | 84 passed |
-| Suíte de IA completa | `pytest tests/test_ai*.py -q` | 332 passed |
+| Testes de IA + alinhamento de schema | `pytest tests/test_ai*.py tests/test_migrations_schema_alignment.py -q` | 345 passed |
+| Suíte completa do backend | `pytest tests/ -q` | 3580 passed, 41 skipped, 3 warnings (0:15:36) |
+| Migração up/down/up | `alembic upgrade head` → `downgrade f7a8b9c0d1e2` → `upgrade head` em SQLite temporário | tabela some no downgrade e volta no upgrade |
 
-Observação: a suíte completa do backend e a CI remota não foram executadas nesta entrega; a CI será
-reavaliada no push do commit.
+Observação: na primeira execução da suíte completa, o único erro foi
+`test_p45_retirement.py::test_alembic_upgrade_retires_p45_and_downgrade_restores`, que fixava o
+head antigo `f7a8b9c0d1e2`. O teste passou a comparar com o head atual do script Alembic; a suíte
+completa foi repetida do zero com 3580 passed.
 
 ## F. Limitações e pendências
 
-- Sessões do orquestrador continuam em memória do processo (limite 500), agora isoladas por tenant e
-  usuário. Reinício do processo perde o estado; persistência em banco não foi feita para não alterar
-  o modelo de dados nesta rodada.
+- Retenção/limpeza automática de `ai_agent_sessions` antigas não foi implementada nesta rodada;
+  a tabela cresce por conversa e deve receber política de expurgo (ex.: job/TTL) antes de volume alto.
+- Sessão persistida contém dados do orçamento (incluindo nome/endereço do cliente) no banco do
+  tenant; o acesso é isolado por tenant/usuário, mas o expurgo e a política de retenção precisam
+  ser definidos.
+- Fatos enviados ao LLM foram minimizados, mas o texto bruto da última mensagem do usuário ainda
+  passa pelo `privacy_guard` (regex) e pode conter PII digitada pelo próprio cliente.
 - Aprovação humana continua via `POST /ai/actions/{id}/approve` (sem aprovação pelo próprio modelo).
-- Fluxo de WhatsApp/agente não foi alterado; o endpoint `POST /ai/agents/{agent}/chat` já passa a
-  identidade autenticada e se beneficia do isolamento.
-- Alterações de produção: nenhuma.
+- Finalização de pedido `EXECUTED`/`FAILED` após falha de ferramenta de risco continua dependendo
+  de reconciliação; não há rotina automática de varredura de ações presas em `EXECUTING`.
+- Fluxo de WhatsApp/agente não foi alterado nesta rodada; herda isolamento e persistência do
+  orquestrador quando usa o mesmo `session_factory`.
+- Termos/limites oficiais dos provedores gratuitos não foram revalidados online nesta data.
+- Alterações de produção: nenhuma. Migração é aditiva e reversível, ainda não aplicada em produção.

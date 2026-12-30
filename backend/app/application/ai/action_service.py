@@ -102,6 +102,23 @@ class AIActionApprovalService:
         now = datetime.utcnow()
         db = self._session_factory()
         try:
+            if idempotency_key:
+                existing = (
+                    db.query(AIActionModel)
+                    .filter(
+                        AIActionModel.tenant_id == identity.tenant_id,
+                        AIActionModel.idempotency_key == idempotency_key,
+                        AIActionModel.status.in_(
+                            ("PENDING_APPROVAL", "APPROVED", "EXECUTING", "EXECUTED")
+                        ),
+                    )
+                    .order_by(AIActionModel.created_at.asc())
+                    .first()
+                )
+                if existing is not None:
+                    # Repetição não cria uma segunda proposta para o mesmo
+                    # orçamento/chave de idempotência.
+                    return ActionView.from_model(existing)
             model = AIActionModel(
                 id=action_id,
                 tenant_id=identity.tenant_id,

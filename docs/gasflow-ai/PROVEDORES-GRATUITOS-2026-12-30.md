@@ -1,5 +1,10 @@
 # GasFlow AI — Auditoria de Provedores Gratuitos (30/12/2026)
 
+> **Nota de revalidação (30/12/2026):** a tentativa de consultar as páginas oficiais
+> nesta data falhou porque as ferramentas de busca/leitura web estavam indisponíveis. Os limites,
+> preços e termos abaixo são a classificação conservadora da rodada anterior; **nenhum deles foi
+> revalidado online agora**. Provedores condicionais continuam bloqueados por padrão.
+
 ## 1. Escopo e fontes
 
 - Repositório obrigatório analisado: `https://github.com/RitOnchain/awesome-free-ai-apis`

@@ -309,6 +309,7 @@ def test_sqlite_boot_migration_retires_p45_with_backup(tmp_path: Path, monkeypat
 def test_alembic_upgrade_retires_p45_and_downgrade_restores(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     from alembic import command
     from alembic.config import Config
+    from alembic.script import ScriptDirectory
 
     db_path = tmp_path / "alembic-p45.db"
     url = f"sqlite:///{db_path.as_posix()}"
@@ -317,6 +318,7 @@ def test_alembic_upgrade_retires_p45_and_downgrade_restores(tmp_path: Path, monk
     monkeypatch.setenv("GASFLOW_SQLITE_SYNCHRONOUS", "OFF")
     cfg = Config(str(ALEMBIC_INI))
     cfg.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
+    expected_head = ScriptDirectory.from_config(cfg).get_current_head()
 
     command.upgrade(cfg, "c4d5e6f7a8b9")
     engine = create_engine(url)
@@ -344,7 +346,7 @@ def test_alembic_upgrade_retires_p45_and_downgrade_restores(tmp_path: Path, monk
         command.upgrade(cfg, "head")
         with engine.connect() as conn:
             head = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            assert head == "f7a8b9c0d1e2"
+            assert head == expected_head
             assert bool(_product(conn, "000003")["ativo"]) is False
             assert bool(_product(conn, "P450X")["ativo"]) is True
             assert conn.execute(text("SELECT quantity FROM inventory WHERE product_codigo = '000003'")).scalar_one() == 4

@@ -796,7 +796,15 @@ def get_delivery_rules(rt: ToolRuntime, _args: Dict[str, Any]) -> Dict[str, Any]
         }
 
 
-def _commercial_quote(rt: ToolRuntime, client_codigo: str, raw_items: List[Dict[str, Any]]) -> Dict[str, Any]:  # noqa: C901
+def _commercial_quote(  # noqa: C901
+    rt: ToolRuntime,
+    client_codigo: str,
+    raw_items: List[Dict[str, Any]],
+    *,
+    payment_method: Optional[str] = None,
+    payment_timing: Optional[str] = None,
+    installments: Optional[int] = None,
+) -> Dict[str, Any]:
     """Calcula orçamento no backend (Decimal). Nunca grava nada."""
     from decimal import Decimal
 
@@ -812,11 +820,17 @@ def _commercial_quote(rt: ToolRuntime, client_codigo: str, raw_items: List[Dict[
 
     with rt.session() as db:
         from app.application.commerce.rules import (
+            PaymentRuleError,
             RouteUnavailableError,
             StreetRouteClient,
             apply_water_distance_rule,
             delivery_fee_for_distance,
+            is_water_product,
+            payment_method_canonical,
             resolve_depot_coordinates,
+            split_installments,
+            unit_price_for_payment,
+            validate_payment_choice,
         )
         from app.application.commerce.config import now_in_timezone
 
@@ -866,7 +880,26 @@ def _commercial_quote(rt: ToolRuntime, client_codigo: str, raw_items: List[Dict[
                 raise ToolExecutionError("PRODUCT_BLOCKED", f"{product.nome} não está disponível para venda.")
             resolved.append((product, quantity))
 
-        # 2. Regras reais de distância/entrega (mesma fonte do pedido público).
+        # 2. Regras reais de pagamento/parcelamento (mesma fonte do checkout).
+        enabled_codes = [m.code for m in config.payment_methods]
+        payment_choice: Optional[Dict[str, Any]] = None
+        canonical_method: Optional[str] = None
+        if payment_method not in (None, ""):
+            try:
+                payment_choice = validate_payment_choice(
+                    payment_timing,
+                    payment_method,
+                    installments=installments,
+                    is_water_only=all(is_water_product(p) for p, _ in resolved),
+                    enabled_codes=enabled_codes,
+                )
+            except PaymentRuleError as exc:
+                raise ToolExecutionError("PAYMENT_RULE_VIOLATION", str(exc)) from exc
+            canonical_method = payment_method_canonical(payment_method, enabled_codes)
+            if canonical_method is None:
+                raise ToolExecutionError("PAYMENT_RULE_VIOLATION", "Forma de pagamento indisponível.")
+
+        # 3. Regras reais de distância/entrega (mesma fonte do pedido público).
         warnings: List[str] = []
         depot = resolve_depot_coordinates()
         if depot is None:
@@ -930,7 +963,20 @@ def _commercial_quote(rt: ToolRuntime, client_codigo: str, raw_items: List[Dict[
                     "OUT_OF_STOCK",
                     f"Estoque insuficiente para {product.nome}. Disponível: {available}.",
                 )
-            unit_price = quantize_money(Decimal(str(product.preco)))
+            if payment_choice is not None and canonical_method is not None:
+                try:
+                    unit_price = quantize_money(
+                        unit_price_for_payment(
+                            product,
+                            method=canonical_method,
+                            installments=int(payment_choice["installments"]),
+                            is_water=is_water_product(product),
+                        )
+                    )
+                except PaymentRuleError as exc:
+                    raise ToolExecutionError("PAYMENT_RULE_VIOLATION", str(exc)) from exc
+            else:
+                unit_price = quantize_money(Decimal(str(product.preco)))
             if unit_price <= 0:
                 raise ToolExecutionError("PRICE_NOT_CONFIGURED", f"Preço de {product.nome} não configurado.")
             line_total = quantize_money(unit_price * quantity)
@@ -954,6 +1000,10 @@ def _commercial_quote(rt: ToolRuntime, client_codigo: str, raw_items: List[Dict[
             )
         delivery_fee = quantize_money(Decimal(str(delivery_fee)))
         total = quantize_money(subtotal + delivery_fee)
+        chosen_installments = int(payment_choice["installments"]) if payment_choice else 1
+        installment_amount = None
+        if chosen_installments > 1:
+            installment_amount = float(split_installments(total, chosen_installments)[0])
         return {
             "status": "draft",
             "customer_codigo": client.codigo,
@@ -968,7 +1018,11 @@ def _commercial_quote(rt: ToolRuntime, client_codigo: str, raw_items: List[Dict[
             "subtotal": float(subtotal),
             "delivery_fee": float(delivery_fee),
             "total": float(total),
-            "payment_methods": [m.code for m in config.payment_methods],
+            "payment_methods": enabled_codes,
+            "payment_method": canonical_method,
+            "payment_timing": payment_choice["timing"] if payment_choice else None,
+            "installments": chosen_installments,
+            "installments_amount": installment_amount,
             "warnings": warnings,
             "requires_confirmation": True,
             "warning": "Nenhum pedido foi gravado. Confirme antes de registrar.",
@@ -976,9 +1030,16 @@ def _commercial_quote(rt: ToolRuntime, client_codigo: str, raw_items: List[Dict[
 
 
 def prepare_sales_quote(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
-    """Orçamento comercial completo (produtos, estoque, regras de entrega)."""
+    """Orçamento comercial completo (produtos, estoque, entrega e pagamento)."""
     client_codigo = _ensure(args.get("customer_codigo"), "customer_codigo")
-    return _commercial_quote(rt, str(client_codigo), args.get("items") or [])
+    return _commercial_quote(
+        rt,
+        str(client_codigo),
+        args.get("items") or [],
+        payment_method=args.get("payment_method"),
+        payment_timing=args.get("payment_timing"),
+        installments=args.get("installments"),
+    )
 
 
 def create_sales_order(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -992,7 +1053,14 @@ def create_sales_order(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
 
     client_codigo = _ensure(args.get("client_codigo"), "client_codigo")
     raw_items = args.get("items") or []
-    quote = _commercial_quote(rt, client_codigo, raw_items)
+    quote = _commercial_quote(
+        rt,
+        str(client_codigo),
+        raw_items,
+        payment_method=args.get("payment_method"),
+        payment_timing=args.get("payment_timing"),
+        installments=args.get("installments"),
+    )
     with rt.session() as db:
         uc = CreateOrderUseCase(
             order_repo=SQLAlchemyOrderRepository(db, rt.tenant_id),
@@ -1000,15 +1068,25 @@ def create_sales_order(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
             client_repo=SQLAlchemyClientRepository(db, rt.tenant_id),
             product_repo=SQLAlchemyProductRepository(db, rt.tenant_id),
             inventory_repo=SQLAlchemyInventoryRepository(db, rt.tenant_id),
+            # Preço unitário vem do orçamento calculado no backend (já
+            # validado por promoção/pagamento/parcelamento), nunca do cliente.
+            accept_item_price=True,
         )
         order = uc.execute(
             {
                 "client_codigo": client_codigo,
                 "items": [
-                    {"product_codigo": item["product_codigo"], "quantity": int(item["quantity"])}
-                    for item in raw_items
+                    {
+                        "product_codigo": item["product_codigo"],
+                        "quantity": int(item["quantity"]),
+                        "unit_price": item["unit_price"],
+                    }
+                    for item in quote["items"]
                 ],
                 "delivery_fee": quote["delivery_fee"],
+                "payment_method": quote.get("payment_method"),
+                "payment_timing": quote.get("payment_timing"),
+                "installments": quote.get("installments") or 1,
                 "source": "MANUAL",
                 "notes": "Pedido criado via Agente Comercial (IA) após aprovação humana.",
             }
@@ -1019,6 +1097,10 @@ def create_sales_order(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
             "subtotal": float(order.subtotal),
             "delivery_fee": float(order.delivery_fee),
             "total": float(order.total),
+            "payment_method": order.payment_method,
+            "payment_timing": order.payment_timing,
+            "installments": order.installments,
+            "installments_amount": quote.get("installments_amount"),
         }
 
 

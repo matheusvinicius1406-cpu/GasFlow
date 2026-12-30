@@ -111,6 +111,9 @@ class SalesAgent:
             session["phone"] = entities["phone"]
         if entities.get("address"):
             session.setdefault("address", {}).update(entities["address"])
+        for field_name in ("payment_method", "payment_timing", "installments"):
+            if entities.get(field_name) is not None:
+                session[field_name] = entities[field_name]
 
         # Um novo orçamento invalida a confirmação anterior. O usuário precisa
         # ver e confirmar o orçamento atualizado.
@@ -322,11 +325,18 @@ class SalesAgent:
                 tools_used=tools_used,
             )
 
-        # 4. Orçamento calculado pelo backend.
+        # 4. Orçamento calculado pelo backend (preço/pagamento/entrega).
+        quote_args: Dict[str, Any] = {"customer_codigo": customer_codigo, "items": resolved_items}
+        if session.get("payment_method"):
+            quote_args["payment_method"] = session["payment_method"]
+            if session.get("payment_timing"):
+                quote_args["payment_timing"] = session["payment_timing"]
+            if session.get("installments") is not None:
+                quote_args["installments"] = session["installments"]
         quote_res = self._call(
             identity,
             "prepare_sales_quote",
-            {"customer_codigo": customer_codigo, "items": resolved_items},
+            quote_args,
             tools_used,
             conversation_id,
         )
@@ -339,6 +349,11 @@ class SalesAgent:
                 "BELOW_MINIMUM_ORDER",
                 "ADDRESS_INCOMPLETE",
                 "ORDERING_UNAVAILABLE",
+                "PAYMENT_RULE_VIOLATION",
+                "WATER_DISTANCE_BLOCKED",
+                "LOCATION_REQUIRED",
+                "ROUTE_UNAVAILABLE",
+                "INVALID_LOCATION",
             }:
                 return SalesOutcome(
                     status="rejected",
@@ -374,6 +389,11 @@ class SalesAgent:
             "taxa_entrega": quote.get("delivery_fee"),
             "total": quote.get("total"),
             "formas_pagamento": quote.get("payment_methods"),
+            "pagamento": {
+                "metodo": quote.get("payment_method"),
+                "momento": quote.get("payment_timing"),
+                "parcelas": quote.get("installments"),
+            },
             "regras": {
                 "pedido_minimo": rules.get("minimum_order"),
                 "bairros_atendidos": rules.get("delivery_neighborhoods"),
@@ -409,6 +429,16 @@ class SalesAgent:
             + f"\nSubtotal: {_brl(quote.get('subtotal'))}"
             + f"\nTaxa de entrega: {_brl(quote.get('delivery_fee'))}"
             + f"\nTotal: {_brl(quote.get('total'))}"
+            + (
+                f"\nPagamento: {quote.get('payment_method')}"
+                + (
+                    f" em {quote.get('installments')}x de {_brl(quote.get('installments_amount'))}"
+                    if int(quote.get("installments") or 1) > 1
+                    else ""
+                )
+                if quote.get("payment_method")
+                else ""
+            )
             + f"\nEndereço: {addr}"
             + "\nConfirma o pedido? (responda 'confirmo' ou 'cancelar')"
         )
@@ -472,11 +502,17 @@ class SalesAgent:
             identity.tenant_id, conversation_id, quote, "legacy"
         )
         session["pending_idempotency_key"] = idempotency_key
+        order_args: Dict[str, Any] = {"client_codigo": customer_codigo, "items": items}
+        if quote.get("payment_method"):
+            order_args["payment_method"] = quote.get("payment_method")
+            if quote.get("payment_timing"):
+                order_args["payment_timing"] = quote.get("payment_timing")
+            order_args["installments"] = int(quote.get("installments") or 1)
         result = self._tools.execute(
             identity,
             self._spec,
             "create_sales_order",
-            {"client_codigo": customer_codigo, "items": items},
+            order_args,
             conversation_id=conversation_id,
             approval_id=approval_id,
             idempotency_key=idempotency_key,
@@ -603,6 +639,9 @@ class SalesAgent:
         cls._clear_pending(session)
         session["items"] = {}
         session["address"] = {}
+        session["payment_method"] = None
+        session["payment_timing"] = None
+        session["installments"] = None
 
     @staticmethod
     def _tool_error(intent, result, tools_used) -> SalesOutcome:
@@ -631,6 +670,9 @@ def _quote_signature(quote: Dict[str, Any]) -> str:
                 f"{i.get('product_codigo')}:{i.get('quantity')}" for i in (quote.get("items") or [])
             ),
             str(quote.get("total") or ""),
+            str(quote.get("payment_method") or ""),
+            str(quote.get("payment_timing") or ""),
+            str(quote.get("installments") or 1),
         ]
     )
     return sha256(payload.encode("utf-8")).hexdigest()[:32]

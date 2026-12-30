@@ -219,7 +219,7 @@ def test_two_independent_orders_do_not_share_products(session_factory):
     _create_order(orch, operator, conv, "Quero 2 P13")
 
     # Sessão limpa após o pedido concluído.
-    session = orch.get_session(conv)
+    session = orch.get_session(conv, tenant_id="t1", user_id="u1")
     assert session["items"] == {}
     assert session["quote"] is None
     assert session["pending_confirmation"] is False
@@ -508,3 +508,330 @@ def test_idempotency_key_is_tenant_scoped(session_factory):
     )
     assert other.success is False
     assert other.error == "AI_IDEMPOTENCY_CONFLICT"
+
+
+# ── 6. persistência entre reinício/workers e privacidade ────
+
+
+def test_session_survives_orchestrator_restart(session_factory):
+    seed_environment(session_factory)
+    operator = _identity()
+    conv = "conv-restart"
+
+    first = make_orchestrator(session_factory)
+    first.handle(operator, "Quero 2 P13", customer_codigo="000001", conversation_id=conv)
+
+    # Nova instância simula outro worker/reinício: o estado vem do banco.
+    second = make_orchestrator(session_factory)
+    session = second.get_session(conv, tenant_id="t1", user_id="u1")
+    assert session["items"] == {"p13": 2}
+    assert session["pending_confirmation"] is True
+
+    pending = second.handle(operator, "confirmo", conversation_id=conv)
+    assert pending.status == "awaiting_approval"
+    second.approval_manager.approve(pending.approval_id, approver=ADMIN)
+
+    third = make_orchestrator(session_factory)
+    created = third.handle(
+        operator, "confirmo", conversation_id=conv, approval_id=pending.approval_id
+    )
+    assert created.status == "created"
+
+    from app.infrastructure.ai.models import AIAgentSessionModel
+
+    db = session_factory()
+    try:
+        rows = db.query(AIAgentSessionModel).all()
+        assert len(rows) == 1
+        assert rows[0].tenant_id == "t1"
+        assert rows[0].user_id == "u1"
+    finally:
+        db.close()
+
+
+def test_persisted_sessions_keep_tenant_and_user_isolation(session_factory):
+    seed_environment(session_factory)
+    orch = make_orchestrator(session_factory)
+    conv = "conv-db-scope"
+    orch.handle(_identity(tenant_id="t1", user_id="u1"), "Quero 2 P13", customer_codigo="000001", conversation_id=conv)
+
+    other = orch.get_session(conv, tenant_id="t2", user_id="u1")
+    assert other["items"] == {}
+    assert other["quote"] is None
+    assert other["customer_codigo"] is None
+
+
+def test_llm_receives_minimized_facts_without_customer_pii(session_factory):
+    seed_environment(session_factory)
+    provider = ScriptedProvider(content="Total R$ 250,00. Confirma?")
+    orch = make_orchestrator(session_factory, provider)
+    result = orch.handle(_identity(), "Quero 2 P13", customer_codigo="000001", conversation_id="conv-priv")
+    assert result.status == "awaiting_confirmation"
+    assert provider.calls
+    sent = "\n".join(m.content for m in provider.calls[-1]["messages"])
+    assert "Cliente Sintetico" not in sent
+    assert "Rua A" not in sent
+    assert "5511999999999" not in sent
+    assert "000001" not in sent
+    assert "250" in sent
+
+
+# ── 7. idempotência: reservas abandonadas e reconciliação ───
+
+
+def _insert_stale_claim(session_factory, *, key: str, tenant_id: str = "t1") -> int:
+    from datetime import datetime, timedelta
+
+    from app.infrastructure.ai.models import AIToolExecutionModel
+
+    db = session_factory()
+    try:
+        row = AIToolExecutionModel(
+            tenant_id=tenant_id,
+            user_id="u1",
+            tool_name="write_thing",
+            category="QUERY",
+            risk_level=0,
+            status="in_progress",
+            idempotency_key=key,
+            created_at=datetime.utcnow() - timedelta(hours=1),
+        )
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+        return int(row.id)
+    finally:
+        db.close()
+
+
+def test_stale_in_progress_claim_is_recovered_for_retry(session_factory):
+    calls = {"n": 0}
+
+    def handler(_rt, args):
+        calls["n"] += 1
+        return {"value": args["value"]}
+
+    executor = _executor_with_spec(session_factory, _spec("write_thing"), handler)
+    stale_id = _insert_stale_claim(session_factory, key="idem-stale")
+
+    result = executor.execute(_identity(), "write_thing", {"value": "x"}, idempotency_key="idem-stale")
+    assert result.success is True
+    assert calls["n"] == 1
+
+    from app.infrastructure.ai.models import AIToolExecutionModel
+
+    db = session_factory()
+    try:
+        old = db.get(AIToolExecutionModel, stale_id)
+        assert old.status == "abandoned"
+        assert old.idempotency_key is None
+    finally:
+        db.close()
+
+
+def test_stale_claim_with_started_critical_action_requires_reconciliation(session_factory):
+    from datetime import datetime
+
+    from app.infrastructure.ai.models import AIActionModel
+
+    calls = {"n": 0}
+    executor = _executor_with_spec(
+        session_factory,
+        _spec("write_thing", category=ToolCategory.CONTROLLED_CHANGE),
+        lambda _rt, args: calls.__setitem__("n", calls["n"] + 1) or {"value": args["value"]},
+    )
+    _insert_stale_claim(session_factory, key="idem-reconcile")
+    db = session_factory()
+    try:
+        db.add(
+            AIActionModel(
+                id="action-reconcile",
+                tenant_id="t1",
+                user_id="u1",
+                tool_name="write_thing",
+                risk_level=2,
+                status="EXECUTING",
+                idempotency_key="idem-reconcile",
+                created_at=datetime.utcnow(),
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    result = executor.execute(_identity(), "write_thing", {"value": "x"}, idempotency_key="idem-reconcile")
+    assert result.success is False
+    assert result.error == "AI_EXECUTION_REQUIRES_RECONCILIATION"
+    assert calls["n"] == 0
+
+
+def test_concurrent_approval_execution_runs_handler_once(tmp_path):
+    import threading
+    import time
+
+    engine = create_engine(
+        f"sqlite:///{tmp_path.as_posix()}/concurrent.db",
+        connect_args={"check_same_thread": False, "timeout": 30},
+    )
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    calls = {"n": 0}
+
+    def handler(_rt, args):
+        calls["n"] += 1
+        time.sleep(0.1)
+        return {"written": args["value"]}
+
+    try:
+        spec = _spec("write_thing", category=ToolCategory.CONTROLLED_CHANGE)
+        registry = AIToolRegistry(specs={spec.name: spec}, handlers={spec.name: handler})
+        actions = AIActionApprovalService(factory)
+        executor = AIToolExecutor(registry=registry, session_factory=factory, actions=actions)
+
+        proposed = executor.execute(_identity(), "write_thing", {"value": "abc"})
+        actions.approve(proposed.approval_id, approver=ADMIN)
+
+        results = []
+
+        def run():
+            results.append(
+                executor.execute(
+                    _identity(), "write_thing", {"value": "abc"}, approval_id=proposed.approval_id
+                )
+            )
+
+        threads = [threading.Thread(target=run) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        assert calls["n"] == 1
+        assert sum(1 for r in results if r.success) == 1
+        assert sum(1 for r in results if not r.success) == 1
+    finally:
+        engine.dispose()
+
+
+# ── 8. paridade de pagamento/parcelamento com o checkout oficial ──
+
+
+def _seed_card_payment(session_factory) -> None:
+    from app.infrastructure.repositories.product_model import ProductModel
+
+    db = session_factory()
+    try:
+        db.add(PaymentMethodRecord(id="pm-card", tenant_id="t1", code="CREDITO", name="Crédito", enabled=True))
+        product = db.query(ProductModel).filter_by(tenant_id="t1", codigo="000101").one()
+        product.cartao_habilitado = True
+        product.preco_cartao_1x = 125.0
+        product.preco_cartao_2x = 130.0
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_ai_quote_matches_official_checkout_for_card_2x(session_factory):
+    from decimal import Decimal
+
+    from app.application.order.public_order_service import PublicOrderService
+
+    seed_environment(session_factory)
+    _seed_card_payment(session_factory)
+    orch = make_orchestrator(session_factory)
+    operator = _identity()
+
+    result = orch.handle(
+        operator,
+        "Quero 2 P13 no crédito em 2x",
+        customer_codigo="000001",
+        conversation_id="conv-card",
+    )
+    assert result.status == "awaiting_confirmation"
+    assert result.data["payment_method"] == "CREDITO"
+    assert result.data["installments"] == 2
+    assert result.data["subtotal"] == 260.0
+    assert result.data["total"] == 270.0
+    assert result.data["installments_amount"] == 135.0
+
+    # Mesmo cálculo pelo fluxo oficial de checkout.
+    db = session_factory()
+    try:
+        service = PublicOrderService(db, tenant_id="t1")
+        response, _replayed = service.create_order(
+            {
+                "customer": {
+                    "nome": "Cliente Sintetico",
+                    "telefone": "5511999999999",
+                    "rua": "Rua A",
+                    "numero": "10",
+                    "bairro": "Centro",
+                },
+                "items": [{"product_codigo": "000101", "quantity": 2}],
+                "payment_method": "CREDITO",
+                "payment_timing": "ON_DELIVERY",
+                "installments": 2,
+            },
+            idempotency_key="parity-card-2x",
+        )
+    finally:
+        db.close()
+    assert Decimal(str(response["subtotal"])) == Decimal(str(result.data["subtotal"]))
+    assert Decimal(str(response["delivery_fee"])) == Decimal(str(result.data["delivery_fee"]))
+    assert Decimal(str(response["total"])) == Decimal(str(result.data["total"]))
+    assert response["installments"] == result.data["installments"]
+    assert Decimal(str(response["installments_amount"])) == Decimal(str(result.data["installments_amount"]))
+
+
+def test_ai_order_snapshots_payment_fields_and_card_price(session_factory):
+    from app.infrastructure.repositories.order_item_model import OrderItemModel
+    from app.infrastructure.repositories.order_model import OrderModel
+
+    seed_environment(session_factory)
+    _seed_card_payment(session_factory)
+    orch = make_orchestrator(session_factory)
+    operator = _identity()
+    conv = "conv-card-order"
+
+    orch.handle(operator, "Quero 2 P13 no crédito em 2x", customer_codigo="000001", conversation_id=conv)
+    pending = orch.handle(operator, "confirmo", conversation_id=conv)
+    orch.approval_manager.approve(pending.approval_id, approver=ADMIN)
+    created = orch.handle(operator, "confirmo", conversation_id=conv, approval_id=pending.approval_id)
+    assert created.status == "created"
+    assert created.data["total"] == 270.0
+    assert created.data["payment_method"] == "CREDITO"
+    assert created.data["installments"] == 2
+
+    db = session_factory()
+    try:
+        order = db.query(OrderModel).one()
+        assert order.payment_method == "CREDITO"
+        assert order.payment_timing == "ON_DELIVERY"
+        assert order.installments == 2
+        assert float(order.total) == 270.0
+        item = db.query(OrderItemModel).one()
+        assert float(item.unit_price) == 130.0
+    finally:
+        db.close()
+
+
+def test_ai_quote_rejects_water_installments_and_prepaid_card(session_factory):
+    seed_environment(session_factory)
+    _seed_card_payment(session_factory)
+    orch = make_orchestrator(session_factory)
+    operator = _identity()
+
+    water = orch.handle(
+        operator, "Quero 1 água no crédito em 2x", customer_codigo="000001", conversation_id="conv-water-2x"
+    )
+    assert water.status == "rejected"
+    assert water.error == "PAYMENT_RULE_VIOLATION"
+
+    prepaid = orch.handle(
+        operator,
+        "Quero 1 P13 no crédito antecipado",
+        customer_codigo="000001",
+        conversation_id="conv-prepaid-card",
+    )
+    assert prepaid.status == "rejected"
+    assert prepaid.error == "PAYMENT_RULE_VIOLATION"

@@ -126,6 +126,7 @@ class IntentRouter:
             entities["address"] = address
         if phone:
             entities["phone"] = phone
+        entities.update(extract_payment(norm))
 
         if _is_cancel(norm):
             return RouteDecision(INTENT_SALES_CANCEL, 0.9, entities, flags)
@@ -168,6 +169,36 @@ def _is_confirm(norm: str) -> bool:
 
 def _is_cancel(norm: str) -> bool:
     return any(re.search(rf"\b{re.escape(term)}\b", norm) for term in _CANCEL_WORDS)
+
+
+def extract_payment(norm: str) -> Dict[str, object]:
+    """Forma de pagamento, momento e parcelas citados explicitamente."""
+    method: Optional[str] = None
+    for candidate, pattern in (
+        ("DEBITO", re.compile(r"\b(?:debito|cartao\s+de\s+debito)\b")),
+        ("CREDITO", re.compile(r"\b(?:credito|cartao)\b")),
+        ("PIX", re.compile(r"\bpix\b")),
+        ("DINHEIRO", re.compile(r"\b(?:dinheiro|cash|em\s+especie)\b")),
+    ):
+        if pattern.search(norm):
+            method = candidate
+            break
+    if method is None:
+        return {}
+    result: Dict[str, object] = {"payment_method": method}
+    if re.search(r"\b(?:antecipad[oa]|prepago|pre-pago|prepaid|pago\s+antecipadamente)\b", norm):
+        result["payment_timing"] = "PREPAID"
+    installments: Optional[int] = None
+    match = re.search(r"\b(?:em\s+)?([12])\s*(?:x|vezes)\b", norm)
+    if match:
+        installments = int(match.group(1))
+    elif re.search(r"\b(?:duas?|dois)\s+vezes\b", norm):
+        installments = 2
+    elif re.search(r"\bparcelad[oa]\s+em\s+2\b", norm):
+        installments = 2
+    if installments is not None:
+        result["installments"] = installments
+    return result
 
 
 def extract_removals(norm: str) -> List[str]:

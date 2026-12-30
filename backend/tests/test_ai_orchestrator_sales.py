@@ -313,7 +313,7 @@ def test_divergent_stock_blocks_quote(session_factory):
     assert "Estoque insuficiente" in result.message
     assert result.requires_confirmation is False
     assert result.data is None
-    assert orch.get_session("conv-stock")["quote"] is None
+    assert orch.get_session("conv-stock", tenant_id="t1", user_id="u1")["quote"] is None
 
 
 def test_neighborhood_not_served_is_refused(session_factory):
@@ -418,7 +418,7 @@ def test_confirmation_requires_human_approval_and_prevents_duplicate_order(sessi
     conv = "conv-confirm"
 
     orch.handle(operator, "Quero 2 P13", customer_codigo="000001", conversation_id=conv)
-    session = orch.get_session(conv)
+    session = orch.get_session(conv, tenant_id="t1", user_id="u1")
     idempotency_key = session["pending_idempotency_key"]
     assert idempotency_key
 
@@ -506,10 +506,10 @@ def test_cancel_clears_pending_quote(session_factory):
     seed_environment(session_factory)
     orch = make_orchestrator(session_factory, ScriptedProvider())
     orch.handle(_identity(), "Quero 1 P13", customer_codigo="000001", conversation_id="conv-cancel")
-    assert orch.get_session("conv-cancel")["pending_confirmation"] is True
+    assert orch.get_session("conv-cancel", tenant_id="t1", user_id="u1")["pending_confirmation"] is True
     result = orch.handle(_identity(), "cancelar", conversation_id="conv-cancel")
     assert result.status == "cancelled"
-    assert orch.get_session("conv-cancel")["pending_confirmation"] is False
+    assert orch.get_session("conv-cancel", tenant_id="t1", user_id="u1")["pending_confirmation"] is False
 
 
 # ── 6. provedor, cota e custo zero ──────────────────────────
