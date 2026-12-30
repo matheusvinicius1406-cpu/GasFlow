@@ -609,11 +609,25 @@ def test_execution_audit_records_turn_and_tool_without_message_content(session_f
         db.close()
 
 
-def test_router_registry_has_only_sales_agent_initially():
+def test_router_registry_has_all_mission_agents():
     registry = default_agent_registry()
     specs = registry.list_specs()
-    assert [spec.name for spec in specs] == ["sales"]
-    assert "create_sales_order" in specs[0].allowed_tools
-    assert "execute_sql" not in specs[0].allowed_tools
-    assert registry.for_intent("sales.quote") is specs[0]
-    assert registry.for_intent("finance.report") is None
+    names = [spec.name for spec in specs]
+    assert "sales" in names
+    assert "supervisor" in names
+    assert "support" in names
+    assert "orders" in names
+    assert "inventory" in names
+    assert "finance" in names
+    assert "logistics" in names
+    assert "drivers" in names
+    assert "manager" in names
+    assert "procurement" in names
+    assert "voice" in names
+    assert len(names) == 11
+    sales = registry.get("sales")
+    assert "create_sales_order" in sales.allowed_tools
+    assert "execute_sql" not in sales.allowed_tools
+    assert registry.for_intent("sales.quote") is sales
+    finance = registry.get("finance")
+    assert registry.for_intent("finance.report") is finance
