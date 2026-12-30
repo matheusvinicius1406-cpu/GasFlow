@@ -56,6 +56,9 @@ def apply_security_headers(response: Response) -> Response:
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["X-XSS-Protection"] = "1; mode=block"
+    # Desliga recursos de navegador que o produto nǜo usa; microfone e
+    # geolocaliza��ǜo ficam restritos �� pr��pria origem (voz/entregas).
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(self), geolocation=(self), payment=(), usb=()"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Content-Security-Policy"] = SPA_CSP if _is_html_response(response) else API_CSP
 

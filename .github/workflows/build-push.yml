@@ -1,5 +1,8 @@
 name: Build & Push Images
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]

@@ -149,3 +149,7 @@ docs/reports/**/*.apk
 
 # Backup local da limpeza do repositório (não versionar)
 /.cleanup-backup/
+
+# Perfil privado de seguranca (Security Master): nunca versionar este arquivo.
+# Os relatorios sanitizados exigidos ficam em docs/security-master/.
+/SECURITY-PROFILE.md
