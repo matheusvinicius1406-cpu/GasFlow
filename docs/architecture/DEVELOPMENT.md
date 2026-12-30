@@ -40,6 +40,47 @@ cd whatsapp && npm ci && npm run build && npm run dev
 - **Migrations:** sempre nova revisão; um único head.
 - **Flags:** mudança de risco entra atrás de flag com default seguro.
 
+## Assinatura de commits (SSH)
+
+A partir de 2026-12-30 o checkout oficial em `main` assina commits com uma
+chave SSH **exclusiva para assinatura Git** (`commit.gpgsign=true`,
+`gpg.format=ssh`). Ela é separada das chaves de aplicativo (assinatura do
+GasFlow Server, keystore Android e certificados de atualização); nunca reutilize
+uma chave de aplicativo para assinar commits.
+
+- **Chave privada:** `~/.ssh/id_ed25519_gasflow_signing` (fora do repositório;
+  nunca commitar nem colar em issues/relatórios).
+- **Chave pública:** cadastrada na conta GitHub como *Signing Key* com o título
+  `GasFlow commit signing 2026-12-30`.
+- **Allowed signers local:** `~/.ssh/gasflow_allowed_signers`, usado por
+  `gpg.ssh.allowedSignersFile` para verificação local.
+
+Configuração local do clone (não é global da máquina):
+
+```bash
+git config --local gpg.format ssh
+git config --local user.signingkey ~/.ssh/id_ed25519_gasflow_signing.pub
+git config --local commit.gpgsign true
+git config --local gpg.ssh.allowedSignersFile ~/.ssh/gasflow_allowed_signers
+```
+
+Em outro clone ou máquina, copie a chave privada com permissão `600`, crie o
+`allowed_signers` com o e-mail e a chave pública, rode os comandos acima e
+cadastre a chave pública no GitHub. Para conferir:
+
+```bash
+git log --show-signature -1   # deve mostrar "Good \"git\" signature"
+git cat-file commit HEAD | grep -A2 '^gpgsig'
+```
+
+O GitHub só mostra o selo *Verified* depois que a chave pública está cadastrada
+como Signing Key na conta. A exigência de commits assinados na proteção da
+`main` **não** foi ativada: primeiro é preciso confirmar que o processo funciona
+para o proprietário e para commits de automação (Dependabot). Se a chave for
+perdida, gere outra (`ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_gasflow_signing`),
+adicione a pública ao GitHub e atualize `user.signingkey`/`allowedSignersFile`.
+Não reescreva commits antigos para assiná-los.
+
 ## Gates antes de PR
 
 ```bash
