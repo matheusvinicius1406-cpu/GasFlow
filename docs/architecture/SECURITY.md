@@ -42,10 +42,13 @@ Documento de referência para a postura de segurança do GasFlow. Complementa
 |---|---|---|
 | P1 | Instalador Windows de releases anteriores **sem assinatura de código** (documentado em `docs/STATUS_E_PLANO.md`, item D3) | Assinar o executável (certificado EV/OV) |
 | P2 | `mobile/android/app/debug.keystore` versionado | É a keystore de *debug* padrão do Android; ainda assim, remover do repositório e gerar localmente |
-| P2 | `desktop/dist` compilado versionado | Revisar origem de `src/` e passar a versionar fonte |
 | P2 | Três prefixos de rota | Inventário de endpoints e depreciação formal |
 | P2 | Dependência de canal não oficial (Baileys) | Manter caminho Cloud API oficial; já existe adapter |
 | P3 | Sem SAST/DAST além de Trivy | Adicionar Semgrep/Bandit ao CI |
+
+> **Resolvido em 2026-12-30:** `desktop/dist` deixou de ser versionado; o build
+> é gerado a partir de `desktop/src` por `npm run build` (e por `npm start` e
+> `npm test`).
 
 ## LGPD — princípios aplicados
 

@@ -57,15 +57,14 @@ flowchart LR
 
 Ver [AUTO_UPDATES.md](AUTO_UPDATES.md).
 
-## Risco de repositório (P2)
+## `desktop/dist/` (resolvido em 2026-12-30)
 
-O diretório `desktop/dist` é **versionado** (`!.gitignore` explícito: "os fontes
-do main não existem no repo, apenas dist/"). Isso significa que o código-fonte
-compilado do processo principal é o artefato de verdade — difícil de revisar e
-sujeito a divergência com `src/`. Está registrado no
-[Relatório A](../reports/A_AUDITORIA_GLOBAL.md). **Não foi alterado** nesta
-missão, pois remover `dist/` quebraria o build atual até que a origem de `src/`
-seja confirmada.
+Os fontes do processo principal ficam em `desktop/src/main/*.ts` e
+`desktop/src/preload/index.ts`. O `desktop/dist/` é artefato gerado por
+`npm run build` e não é mais versionado; `npm start` e `npm test` fazem o build
+antes de executar. O risco P2 registrado no
+[Relatório A](../reports/A_AUDITORIA_GLOBAL.md) foi resolvido na limpeza
+técnica do repositório (30/12/2026).
 
 ## Modo central
 

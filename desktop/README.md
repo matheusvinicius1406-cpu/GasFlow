@@ -68,8 +68,8 @@ Scripts:
 | --- | --- |
 | `npm run typecheck` | tsc do main process |
 | `npm test` | testes unitários (ai-service, agent-bridge, wa, assistant) |
-| `npm run build` | typecheck + tsc |
-| `npm start` | sobe tudo e abre a janela |
+| `npm run build` | typecheck + tsc (gera `desktop/dist/`) |
+| `npm start` | build + abre a janela |
 | `npm run dist` | build de tudo (agent, whatsapp, frontend, desktop) + NSIS |
 
 ## Configuração (`%APPDATA%/gasflow-desktop/settings.json`)
@@ -142,18 +142,17 @@ via `ALTER TABLE ... ADD COLUMN` (idempotente, não perde dados); a versão
  aplicada fica em `_schema_version`. Se um dia divergirem, **o Alembic é a
 fonte de verdade** — o `init_db` é o plano B.
 
-## Sobre `desktop/dist/` versionado
+## Sobre `desktop/dist/`
 
 Os **fontes do main process vivem em `desktop/src/main/*.ts`** (e o preload em
-`desktop/src/preload/index.ts`) — a Onda 4 da auditoria migrou o antigo
-`dist/main/*.js` compilado para TypeScript. O `dist/` é **artefato de build
-versionado**: o Electron carrega `dist/main/index.js` direto, e `npm run build`
-regenera o `dist/` a partir dos fontes.
+`desktop/src/preload/index.ts`). O `dist/` é **artefato de build não
+versionado**: o Electron carrega `dist/main/index.js`, e `npm run build`
+gera o `dist/` a partir dos fontes. `npm start` e `npm test` fazem o build
+antes de executar.
 
-Alterações no main process são feitas **nos `.ts` de `src/`**, nunca no `dist/`
-(scripts de pre-commit não reescrevem o `dist/`). Testes de fumaça em
-`desktop/tests/` cobrem updater, config e preload; `npm run typecheck` roda
-sobre `src/`.
+Alterações no main process são feitas **nos `.ts` de `src/`**, nunca no `dist/`.
+Testes de fumaça em `desktop/tests/` cobrem updater, config e preload;
+`npm run typecheck` roda sobre `src/`.
 
 ## Arquitetura / decisões
 

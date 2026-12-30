@@ -67,9 +67,9 @@ desktop/tsconfig.tsbuildinfo
 Thumbs.db
 
 # Build
-# (build/ e desktop/dist não são ignorados: icon.ico e o main process compilado
-#  são versionados — os fontes do main não existem no repo, apenas dist/)
-!desktop/dist/
+# desktop/build guarda ícones-fonte (versionados); desktop/dist é gerado por
+# `npm run build` a partir de desktop/src e não é versionado.
+desktop/dist/
 
 # PyInstaller output (backend standalone do desktop) — regenerável via spec
 backend/build/
@@ -105,10 +105,6 @@ whatsapp/export/
 
 # Agent build output (compilado de agent/src pelo build:win; nao versionar)
 agent/dist/
-
-# Artefatos residuais do electron-builder (runs falhas deixam win-unpacked em dist/)
-desktop/dist/win-unpacked/
-desktop/dist/builder-debug.yml
 
 # Legado da raiz do workspace (fora do git por tamanho/sensibilidade;
 # recuperar o conteúdo nos commits 2026-10-14 de data/ e _legado_raiz/)
@@ -150,3 +146,6 @@ docs/reports/**/*.apk
 
 # Artefatos locais de release (APK/instalador)
 /dist-release/
+
+# Backup local da limpeza do repositório (não versionar)
+/.cleanup-backup/

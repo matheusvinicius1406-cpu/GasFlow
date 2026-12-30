@@ -7,9 +7,9 @@
   "main": "dist/main/index.js",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsx --test tests/*.test.ts",
+    "test": "npm run build && tsx --test tests/*.test.ts",
     "build": "npm run typecheck && tsc -p tsconfig.json",
-    "start": "electron .",
+    "start": "npm run build && electron .",
     "build:win": "npm run build && npm run build --prefix ../agent && npm run build --prefix ../whatsapp && npm run build --prefix ../frontend && electron-builder --win",
     "dist": "npm run build && npm run build --prefix ../agent && npm run build --prefix ../whatsapp && npm run build --prefix ../frontend && electron-builder --win"
   },
