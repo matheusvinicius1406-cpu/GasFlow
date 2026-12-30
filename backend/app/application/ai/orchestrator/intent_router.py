@@ -73,6 +73,10 @@ _CONFIRM_WORDS = (
     "ok",
 )
 _CANCEL_WORDS = ("cancelar", "cancela", "nao quero", "desisti", "esquece", "deixa pra la")
+_REMOVE_RE = re.compile(
+    r"\b(?:remova|remover|remove|tira|tirar|retire|retirar|exclua|excluir|sem)"
+    r"(?:\s+(?:o|a|os|as|um|uma|de|do|da))?\s*$"
+)
 _QUOTE_HINTS = ("pedido", "orcamento", "comprar", "quero", "preciso", "manda", "mande", "entrega")
 
 
@@ -115,6 +119,9 @@ class IntentRouter:
         phone = extract_phone(message)
         if items:
             entities["items"] = items
+        removals = extract_removals(norm)
+        if removals:
+            entities["remove_items"] = removals
         if address:
             entities["address"] = address
         if phone:
@@ -161,6 +168,17 @@ def _is_confirm(norm: str) -> bool:
 
 def _is_cancel(norm: str) -> bool:
     return any(re.search(rf"\b{re.escape(term)}\b", norm) for term in _CANCEL_WORDS)
+
+
+def extract_removals(norm: str) -> List[str]:
+    """Produtos que o usuário pediu explicitamente para remover do pedido."""
+    removals: List[str] = []
+    for key, pattern in _PRODUCT_PATTERNS:
+        for match in pattern.finditer(norm):
+            prefix = norm[max(0, match.start() - 25) : match.start()]
+            if _REMOVE_RE.search(prefix) and key not in removals:
+                removals.append(key)
+    return removals
 
 
 def extract_items(norm: str) -> List[Dict[str, object]]:  # noqa: C901

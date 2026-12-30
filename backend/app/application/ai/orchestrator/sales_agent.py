@@ -6,6 +6,7 @@ orçamento no backend e pede confirmação. A criação do pedido é uma ação 
 risco 2: vira proposta pendente de aprovação humana (nunca grava direto).
 """
 
+import uuid
 from dataclasses import dataclass, field
 from decimal import Decimal
 from hashlib import sha256
@@ -111,12 +112,20 @@ class SalesAgent:
         if entities.get("address"):
             session.setdefault("address", {}).update(entities["address"])
 
+        # Um novo orçamento invalida a confirmação anterior. O usuário precisa
+        # ver e confirmar o orçamento atualizado.
+        session["pending_confirmation"] = False
+        session["quote"] = None
+
         items_state: Dict[str, int] = session.setdefault("items", {})
         for item in entities.get("items") or []:
             key = item.get("product_key")
             qty = int(item.get("quantity") or 0)
             if key in _PRODUCT_LABEL:
                 items_state[key] = qty if qty > 0 else items_state.get(key, 0)
+        for key in entities.get("remove_items") or []:
+            if key in _PRODUCT_LABEL:
+                items_state.pop(key, None)
 
         # 1. Cliente (telefone/código) — nunca vem do modelo.
         customer_codigo = session.get("customer_codigo")
@@ -342,10 +351,20 @@ class SalesAgent:
             return self._tool_error(decision.intent, quote_res, tools_used)
 
         quote = quote_res.data or {}
+        signature = _quote_signature(quote)
+        if session.get("quote_signature") == signature and session.get("pending_idempotency_key"):
+            # Mesmo orçamento repetido: preserva a chave e a proposta pendente
+            # para não gerar aprovações duplicadas.
+            idempotency_key = session["pending_idempotency_key"]
+        else:
+            idempotency_key = _idempotency_key(
+                identity.tenant_id, conversation_id, quote, uuid.uuid4().hex
+            )
+            session["pending_approval_id"] = None
         session["quote"] = quote
+        session["quote_signature"] = signature
         session["pending_confirmation"] = True
-        session["pending_approval_id"] = None
-        session["pending_idempotency_key"] = _idempotency_key(conversation_id, quote)
+        session["pending_idempotency_key"] = idempotency_key
 
         facts = {
             "cliente": customer_name,
@@ -449,7 +468,9 @@ class SalesAgent:
                 tools_used=tools_used,
             )
 
-        idempotency_key = session.get("pending_idempotency_key") or _idempotency_key(conversation_id, quote)
+        idempotency_key = session.get("pending_idempotency_key") or _idempotency_key(
+            identity.tenant_id, conversation_id, quote, "legacy"
+        )
         session["pending_idempotency_key"] = idempotency_key
         result = self._tools.execute(
             identity,
@@ -485,7 +506,7 @@ class SalesAgent:
                 use_llm=False,
             )
         if result.duplicate:
-            self._clear_pending(session)
+            self._reset_order(session)
             return SalesOutcome(
                 status="duplicate",
                 intent="sales.confirm",
@@ -497,7 +518,7 @@ class SalesAgent:
             )
         if result.success:
             data = result.data or {}
-            self._clear_pending(session)
+            self._reset_order(session)
             return SalesOutcome(
                 status="created",
                 intent="sales.confirm",
@@ -560,7 +581,7 @@ class SalesAgent:
         )
 
     def _cancel(self, session) -> SalesOutcome:
-        self._clear_pending(session)
+        self._reset_order(session)
         return SalesOutcome(
             status="cancelled",
             intent="sales.cancel",
@@ -574,6 +595,14 @@ class SalesAgent:
         session["pending_confirmation"] = False
         session["pending_approval_id"] = None
         session["pending_idempotency_key"] = None
+        session["quote_signature"] = None
+
+    @classmethod
+    def _reset_order(cls, session) -> None:
+        """Encerra o pedido atual: nada de itens antigos no próximo pedido."""
+        cls._clear_pending(session)
+        session["items"] = {}
+        session["address"] = {}
 
     @staticmethod
     def _tool_error(intent, result, tools_used) -> SalesOutcome:
@@ -594,10 +623,9 @@ class SalesAgent:
         )
 
 
-def _idempotency_key(conversation_id: Optional[str], quote: Dict[str, Any]) -> str:
+def _quote_signature(quote: Dict[str, Any]) -> str:
     payload = "|".join(
         [
-            str(conversation_id or ""),
             str(quote.get("customer_codigo") or ""),
             ",".join(
                 f"{i.get('product_codigo')}:{i.get('quantity')}" for i in (quote.get("items") or [])
@@ -605,4 +633,20 @@ def _idempotency_key(conversation_id: Optional[str], quote: Dict[str, Any]) -> s
             str(quote.get("total") or ""),
         ]
     )
-    return "sales:" + sha256(payload.encode("utf-8")).hexdigest()[:32]
+    return sha256(payload.encode("utf-8")).hexdigest()[:32]
+
+
+def _idempotency_key(tenant_id: str, conversation_id: Optional[str], quote: Dict[str, Any], nonce: str) -> str:
+    payload = "|".join(
+        [
+            str(tenant_id or ""),
+            str(conversation_id or ""),
+            str(quote.get("customer_codigo") or ""),
+            ",".join(
+                f"{i.get('product_codigo')}:{i.get('quantity')}" for i in (quote.get("items") or [])
+            ),
+            str(quote.get("total") or ""),
+            str(nonce),
+        ]
+    )
+    return "sales:" + sha256(payload.encode("utf-8")).hexdigest()[:48]

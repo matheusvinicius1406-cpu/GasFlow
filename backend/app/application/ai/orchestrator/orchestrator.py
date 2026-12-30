@@ -13,9 +13,9 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, cast
 
-from app.application.ai.orchestrator.agents import AgentRegistry, default_agent_registry
+from app.application.ai.orchestrator.agents import AgentRegistry, AgentSpec, default_agent_registry
 from app.application.ai.orchestrator.approval_manager import ApprovalManager
 from app.application.ai.orchestrator.context_builder import OrchestratorContextBuilder
 from app.application.ai.orchestrator.execution_audit import ExecutionAudit
@@ -122,15 +122,47 @@ class AIOrchestrator:
         self.audit = audit or ExecutionAudit(session_factory=session_factory)
         self.privacy = privacy_guard or AIPrivacyGuard()
         self.router = IntentRouter(self.privacy)
-        self._sessions: Dict[str, Dict[str, Any]] = session_store if session_store is not None else {}
+        # Sessões isoladas por (tenant, usuário, conversation_id). Conhecer o
+        # conversation_id de outro tenant/usuário não dá acesso ao estado.
+        self._sessions: Dict[Tuple[str, str, str], Dict[str, Any]] = (
+            cast(Dict[Tuple[str, str, str], Dict[str, Any]], session_store)
+            if session_store is not None
+            else {}
+        )
         self._sales_agent = SalesAgent(self.tool_executor, self.agent_registry.get("sales"))
 
     # ── sessão ─────────────────────────────────────────────
-    def get_session(self, conversation_id: str) -> Dict[str, Any]:
-        return self._sessions.setdefault(conversation_id, self._new_session())
+    @staticmethod
+    def _session_key(identity, conversation_id: str) -> Tuple[str, str, str]:
+        return (str(getattr(identity, "tenant_id", "") or ""), str(getattr(identity, "user_id", "") or ""), conversation_id)
 
-    def clear_session(self, conversation_id: str) -> None:
-        self._sessions.pop(conversation_id, None)
+    def get_session(
+        self,
+        conversation_id: str,
+        *,
+        tenant_id: Optional[str] = None,
+        user_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        if tenant_id is not None or user_id is not None:
+            key = (tenant_id or "", user_id or "", conversation_id)
+            return self._sessions.setdefault(key, self._new_session())
+        matches = [session for key, session in self._sessions.items() if key[2] == conversation_id]
+        if len(matches) == 1:
+            return matches[0]
+        return self._sessions.setdefault(("", "", conversation_id), self._new_session())
+
+    def clear_session(
+        self,
+        conversation_id: str,
+        *,
+        tenant_id: Optional[str] = None,
+        user_id: Optional[str] = None,
+    ) -> None:
+        if tenant_id is not None or user_id is not None:
+            self._sessions.pop((tenant_id or "", user_id or "", conversation_id), None)
+            return
+        for key in [k for k in self._sessions if k[2] == conversation_id]:
+            self._sessions.pop(key, None)
 
     @staticmethod
     def _new_session() -> Dict[str, Any]:
@@ -145,6 +177,7 @@ class AIOrchestrator:
             "pending_confirmation": False,
             "pending_approval_id": None,
             "pending_idempotency_key": None,
+            "quote_signature": None,
         }
 
     # ── turno ──────────────────────────────────────────────
@@ -161,9 +194,10 @@ class AIOrchestrator:
     ) -> OrchestratorResult:
         started = time.monotonic()
         conversation_id = conversation_id or str(uuid.uuid4())
-        if len(self._sessions) >= MAX_SESSIONS and conversation_id not in self._sessions:
+        session_key = self._session_key(identity, conversation_id)
+        if len(self._sessions) >= MAX_SESSIONS and session_key not in self._sessions:
             self._sessions.pop(next(iter(self._sessions)))
-        session = self._sessions.setdefault(conversation_id, self._new_session())
+        session = self._sessions.setdefault(session_key, self._new_session())
         if customer_codigo and customer_codigo != session.get("customer_codigo"):
             session["customer_codigo"] = customer_codigo
             session["customer_profile"] = None
@@ -222,6 +256,7 @@ class AIOrchestrator:
 
         # 3. Roteamento de intenção e agente.
         decision = self.router.route(text, session)
+        agent_spec: Optional[AgentSpec]
         if agent_name:
             try:
                 agent_spec = self.agent_registry.get(agent_name)

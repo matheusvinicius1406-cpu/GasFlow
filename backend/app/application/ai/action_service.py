@@ -218,6 +218,7 @@ class AIActionApprovalService:
         identity: ToolIdentity,
         spec: ToolSpec,
         arguments: Dict[str, Any],
+        conversation_id: Optional[str] = None,
     ) -> None:
         from app.infrastructure.ai.models import AIActionModel
 
@@ -237,6 +238,27 @@ class AIActionApprovalService:
                 raise ActionError("ACTION_ARGUMENTS_CHANGED", "Os argumentos mudaram após a aprovação", 409)
             if model.user_id and model.user_id != identity.user_id:
                 raise ActionError("ACTION_OWNER_MISMATCH", "A ação pertence a outro usuário", 403)
+            if model.conversation_id and model.conversation_id != conversation_id:
+                raise ActionError(
+                    "ACTION_CONVERSATION_MISMATCH",
+                    "A ação aprovada pertence a outra conversa/sessão",
+                    409,
+                )
+            # Consumo atômico: só uma execução pode passar de APPROVED para
+            # EXECUTING. Repetição/replay ou execução concorrente perde a corrida.
+            claimed = (
+                db.query(AIActionModel)
+                .filter(
+                    AIActionModel.id == action_id,
+                    AIActionModel.tenant_id == identity.tenant_id,
+                    AIActionModel.status == "APPROVED",
+                )
+                .update({"status": "EXECUTING"}, synchronize_session=False)
+            )
+            if claimed != 1:
+                db.rollback()
+                raise ActionError("ACTION_NOT_APPROVED", "Ação já está em execução ou concluída", 409)
+            db.commit()
         finally:
             db.close()
 

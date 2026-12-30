@@ -811,10 +811,24 @@ def _commercial_quote(rt: ToolRuntime, client_codigo: str, raw_items: List[Dict[
         raise ToolExecutionError("MISSING_ARGUMENT", "items é obrigatório")
 
     with rt.session() as db:
+        from app.application.commerce.rules import (
+            RouteUnavailableError,
+            StreetRouteClient,
+            apply_water_distance_rule,
+            delivery_fee_for_distance,
+            resolve_depot_coordinates,
+        )
+        from app.application.commerce.config import now_in_timezone
+
         config = load_commercial_config(db, rt.tenant_id)
         block = config.block_reason()
         if block:
             raise ToolExecutionError("ORDERING_UNAVAILABLE", block)
+        if not config.is_open_at(now_in_timezone(config.timezone)):
+            raise ToolExecutionError(
+                "ORDERING_UNAVAILABLE",
+                "A loja está fechada neste horário. Tente novamente no horário de funcionamento.",
+            )
 
         client = SQLAlchemyClientRepository(db, rt.tenant_id).buscar_por_codigo(codigo)
         if not client:
@@ -837,8 +851,9 @@ def _commercial_quote(rt: ToolRuntime, client_codigo: str, raw_items: List[Dict[
 
         products = SQLAlchemyProductRepository(db, rt.tenant_id)
         inventory = SQLAlchemyInventoryRepository(db, rt.tenant_id)
-        lines = []
-        subtotal = ZERO
+
+        # 1. Resolve produtos e quantidades (sem confiar em preço do chamador).
+        resolved: List[Any] = []
         for item in raw_items:
             product_codigo = _ensure(item.get("product_codigo"), "items.product_codigo")
             quantity = int(item.get("quantity") or 0)
@@ -849,6 +864,56 @@ def _commercial_quote(rt: ToolRuntime, client_codigo: str, raw_items: List[Dict[
                 raise ToolExecutionError("PRODUCT_UNAVAILABLE", "Produto indisponível.")
             if product_matches_blocked_terms(product, config.blocked_product_terms):
                 raise ToolExecutionError("PRODUCT_BLOCKED", f"{product.nome} não está disponível para venda.")
+            resolved.append((product, quantity))
+
+        # 2. Regras reais de distância/entrega (mesma fonte do pedido público).
+        warnings: List[str] = []
+        depot = resolve_depot_coordinates()
+        if depot is None:
+            try:
+                from app.application.settings.settings_service import SettingsService
+
+                svc = SettingsService(db, rt.tenant_id)
+                depot_lat = svc.get_value("commerce.depot_latitude")
+                depot_lng = svc.get_value("commerce.depot_longitude")
+                if depot_lat is not None and depot_lng is not None:
+                    depot = (float(depot_lat), float(depot_lng))
+            except Exception:  # noqa: BLE001 — sem coordenadas cai na taxa configurada
+                depot = None
+
+        if depot is not None:
+            client_lat = getattr(client, "lat", None)
+            client_lng = getattr(client, "lng", None)
+            if client_lat is None or client_lng is None:
+                raise ToolExecutionError(
+                    "LOCATION_REQUIRED",
+                    "Informe a localização (latitude/longitude) do endereço de entrega.",
+                )
+            try:
+                distance_km = StreetRouteClient().route_distance_km(
+                    depot, (float(client_lat), float(client_lng))
+                )
+            except RouteUnavailableError as exc:
+                raise ToolExecutionError("ROUTE_UNAVAILABLE", str(exc)) from exc
+            except (TypeError, ValueError) as exc:
+                raise ToolExecutionError("INVALID_LOCATION", "Localização de entrega inválida.") from exc
+            kept, water_warnings = apply_water_distance_rule(distance_km, resolved)
+            warnings.extend(water_warnings)
+            if not kept:
+                raise ToolExecutionError(
+                    "WATER_DISTANCE_BLOCKED",
+                    "Água não está disponível para entregas acima de 2,8 km. "
+                    "Remova o item ou escolha outro endereço.",
+                )
+            resolved = kept
+            delivery_fee = delivery_fee_for_distance(distance_km)
+        else:
+            delivery_fee = Decimal(str(config.delivery_fee or 0))
+
+        lines = []
+        subtotal = ZERO
+        for product, quantity in resolved:
+            product_codigo = product.codigo
             stock = inventory.get_by_product(product_codigo)
             available = 0
             if stock is not None:
@@ -887,7 +952,7 @@ def _commercial_quote(rt: ToolRuntime, client_codigo: str, raw_items: List[Dict[
                 "BELOW_MINIMUM_ORDER",
                 f"Pedido mínimo é R$ {minimum:.2f}. Subtotal atual: R$ {subtotal:.2f}.",
             )
-        delivery_fee = quantize_money(Decimal(str(config.delivery_fee or 0)))
+        delivery_fee = quantize_money(Decimal(str(delivery_fee)))
         total = quantize_money(subtotal + delivery_fee)
         return {
             "status": "draft",
@@ -904,6 +969,7 @@ def _commercial_quote(rt: ToolRuntime, client_codigo: str, raw_items: List[Dict[
             "delivery_fee": float(delivery_fee),
             "total": float(total),
             "payment_methods": [m.code for m in config.payment_methods],
+            "warnings": warnings,
             "requires_confirmation": True,
             "warning": "Nenhum pedido foi gravado. Confirme antes de registrar.",
         }
@@ -911,7 +977,8 @@ def _commercial_quote(rt: ToolRuntime, client_codigo: str, raw_items: List[Dict[
 
 def prepare_sales_quote(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
     """Orçamento comercial completo (produtos, estoque, regras de entrega)."""
-    return _commercial_quote(rt, args.get("customer_codigo"), args.get("items") or [])
+    client_codigo = _ensure(args.get("customer_codigo"), "customer_codigo")
+    return _commercial_quote(rt, str(client_codigo), args.get("items") or [])
 
 
 def create_sales_order(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:

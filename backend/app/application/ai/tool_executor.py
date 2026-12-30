@@ -111,26 +111,25 @@ class AIToolExecutor:
         if self._hourly_calls(identity, name) >= spec.max_calls_per_hour:
             return self._fail(name, int(spec.risk_level), "AI_TOOL_RATE_LIMITED", "limite por hora excedido")
 
+        claim_id: Optional[int] = None
         if idempotency_key:
-            previous = self._find_by_idempotency(idempotency_key)
-            if previous is not None:
-                return ToolExecutionResult(
-                    success=previous.status == "success",
-                    tool=name,
-                    status="duplicate",
-                    risk_level=int(spec.risk_level),
-                    message=previous.result_summary or "execução já realizada",
-                    duplicate=True,
-                    execution_id=previous.id,
-                )
+            duplicate, claim_id = self._claim_idempotency(identity, spec, arguments, idempotency_key)
+            if duplicate is not None:
+                return duplicate
 
         approval_response = self._approval_gate(
             identity, spec, arguments, conversation_id, approval_id, idempotency_key
         )
         if approval_response is not None:
+            if claim_id is not None:
+                self._release_claim(
+                    claim_id,
+                    status=approval_response.status,
+                    error_code=approval_response.error,
+                )
             return approval_response
 
-        return self._invoke(identity, spec, arguments, approval_id, idempotency_key)
+        return self._invoke(identity, spec, arguments, approval_id, idempotency_key, claim_id=claim_id)
 
     # ── autorização ─────────────────────────────────────
     def _authorization_error(self, identity: ToolIdentity, spec) -> Optional[ToolExecutionResult]:
@@ -177,7 +176,13 @@ class AIToolExecutor:
                 message="Ação proposta. Exige aprovação humana antes de executar.",
             )
         try:
-            self.actions.validate_for_execution(approval_id, identity=identity, spec=spec, arguments=arguments)
+            self.actions.validate_for_execution(
+                approval_id,
+                identity=identity,
+                spec=spec,
+                arguments=arguments,
+                conversation_id=conversation_id,
+            )
         except ActionError as exc:
             return self._fail(spec.name, int(spec.risk_level), exc.code, exc.message)
         return None
@@ -190,9 +195,13 @@ class AIToolExecutor:
         arguments: Dict[str, Any],
         approval_id: Optional[str],
         idempotency_key: Optional[str],
+        *,
+        claim_id: Optional[int] = None,
     ) -> ToolExecutionResult:
         handler = self.registry.handlers().get(spec.handler_key)
         if handler is None:
+            if claim_id is not None:
+                self._release_claim(claim_id, status="denied", error_code="AI_TOOL_NOT_WIRED")
             return self._fail(spec.name, int(spec.risk_level), "AI_TOOL_NOT_WIRED", "handler não implementado")
 
         runtime = ToolRuntime(identity, self._session_factory)
@@ -209,6 +218,7 @@ class AIToolExecutor:
                 started,
                 "AI_TOOL_TIMEOUT",
                 "A ferramenta excedeu o tempo limite.",
+                claim_id=claim_id,
             )
         except ToolExecutionError as exc:
             return self._invoke_failed(
@@ -220,6 +230,7 @@ class AIToolExecutor:
                 started,
                 exc.code,
                 exc.message,
+                claim_id=claim_id,
             )
         except Exception:  # noqa: BLE001 — erro de domínio vira resultado seguro
             logger.warning("ai.tool_failed tool=%s", spec.name, exc_info=True)
@@ -232,11 +243,14 @@ class AIToolExecutor:
                 started,
                 "AI_TOOL_ERROR",
                 "Não foi possível concluir a consulta.",
+                claim_id=claim_id,
             )
 
         latency = int((time.monotonic() - started) * 1000)
         summary = _summarize_data(data)
-        execution_id = self._record(identity, spec, arguments, "success", None, idempotency_key, latency, data)
+        execution_id = self._record(
+            identity, spec, arguments, "success", None, idempotency_key, latency, data, existing_id=claim_id
+        )
         if spec.risk_level.value >= 2 and approval_id:
             self.actions.mark_executed(approval_id, summary=summary)
 
@@ -261,10 +275,16 @@ class AIToolExecutor:
         started: float,
         error_code: str,
         message: str,
+        *,
+        claim_id: Optional[int] = None,
     ) -> ToolExecutionResult:
         latency = int((time.monotonic() - started) * 1000)
         status = "timeout" if error_code == "AI_TOOL_TIMEOUT" else "error"
-        self._record(identity, spec, arguments, status, error_code, idempotency_key, latency)
+        if claim_id is not None:
+            # Libera a chave para permitir retentativa segura após falha.
+            self._release_claim(claim_id, status=status, error_code=error_code, latency_ms=latency)
+        else:
+            self._record(identity, spec, arguments, status, error_code, idempotency_key, latency)
         if spec.risk_level.value >= 2 and approval_id:
             self.actions.mark_failed(approval_id, error_code=error_code)
         return ToolExecutionResult(
@@ -308,12 +328,143 @@ class AIToolExecutor:
         finally:
             db.close()
 
-    def _find_by_idempotency(self, key: str):
+    def _claim_idempotency(
+        self,
+        identity: ToolIdentity,
+        spec,
+        arguments: Dict[str, Any],
+        key: str,
+    ) -> tuple[Optional[ToolExecutionResult], Optional[int]]:
+        """Reserva atômica da chave de idempotência antes de executar.
+
+        A restrição UNIQUE no banco decide a corrida entre requisições
+        concorrentes. Falhas anteriores liberam a chave para retentativa.
+        """
+        from sqlalchemy.exc import IntegrityError
+
+        from app.infrastructure.ai.models import AIToolExecutionModel
+
+        risk = int(spec.risk_level)
+        db = self._session_factory()
+        try:
+            existing = (
+                db.query(AIToolExecutionModel)
+                .filter(
+                    AIToolExecutionModel.tenant_id == identity.tenant_id,
+                    AIToolExecutionModel.idempotency_key == key,
+                )
+                .first()
+            )
+            if existing is not None:
+                if existing.status in ("error", "timeout", "failed", "denied"):
+                    db.delete(existing)
+                    db.commit()
+                else:
+                    in_progress = existing.status == "in_progress"
+                    return (
+                        ToolExecutionResult(
+                            success=existing.status == "success",
+                            tool=spec.name,
+                            status="duplicate",
+                            risk_level=risk,
+                            message=existing.result_summary
+                            or ("execução em andamento" if in_progress else "execução já realizada"),
+                            duplicate=True,
+                            execution_id=existing.id,
+                        ),
+                        None,
+                    )
+            model = AIToolExecutionModel(
+                tenant_id=identity.tenant_id,
+                user_id=identity.user_id,
+                conversation_id=identity.conversation_id,
+                tool_name=spec.name,
+                category=spec.category.value,
+                risk_level=risk,
+                status="in_progress",
+                arguments_hash=arguments_hash(arguments),
+                idempotency_key=key,
+                created_at=datetime.utcnow(),
+            )
+            db.add(model)
+            db.commit()
+            db.refresh(model)
+            return None, int(model.id)
+        except IntegrityError:
+            db.rollback()
+            existing = (
+                db.query(AIToolExecutionModel)
+                .filter(
+                    AIToolExecutionModel.tenant_id == identity.tenant_id,
+                    AIToolExecutionModel.idempotency_key == key,
+                )
+                .first()
+            )
+            if existing is not None:
+                return (
+                    ToolExecutionResult(
+                        success=existing.status == "success",
+                        tool=spec.name,
+                        status="duplicate",
+                        risk_level=risk,
+                        message=existing.result_summary or "execução já em andamento",
+                        duplicate=True,
+                        execution_id=existing.id,
+                    ),
+                    None,
+                )
+            return (
+                ToolExecutionResult(
+                    success=False,
+                    tool=spec.name,
+                    status="denied",
+                    risk_level=risk,
+                    error="AI_IDEMPOTENCY_CONFLICT",
+                    message="Conflito de chave de idempotência.",
+                ),
+                None,
+            )
+        except Exception:  # noqa: BLE001 — fail-closed
+            db.rollback()
+            logger.warning("ai.idempotency_claim_failed tool=%s", spec.name, exc_info=True)
+            return (
+                ToolExecutionResult(
+                    success=False,
+                    tool=spec.name,
+                    status="denied",
+                    risk_level=risk,
+                    error="AI_IDEMPOTENCY_UNAVAILABLE",
+                    message="Não foi possível reservar a chave de idempotência.",
+                ),
+                None,
+            )
+        finally:
+            db.close()
+
+    def _release_claim(
+        self,
+        claim_id: int,
+        *,
+        status: str,
+        error_code: Optional[str] = None,
+        latency_ms: Optional[int] = None,
+    ) -> None:
         from app.infrastructure.ai.models import AIToolExecutionModel
 
         db = self._session_factory()
         try:
-            return db.query(AIToolExecutionModel).filter(AIToolExecutionModel.idempotency_key == key).first()
+            model = db.get(AIToolExecutionModel, claim_id)
+            if model is not None:
+                model.status = status
+                model.error_code = error_code[:80] if error_code else None
+                if latency_ms is not None:
+                    model.latency_ms = latency_ms
+                # Libera a chave única para uma retentativa legítima.
+                model.idempotency_key = None
+                db.commit()
+        except Exception:  # noqa: BLE001 — auditoria não derruba a resposta
+            db.rollback()
+            logger.warning("ai.idempotency_release_failed claim=%s", claim_id, exc_info=True)
         finally:
             db.close()
 
@@ -327,11 +478,22 @@ class AIToolExecutor:
         idempotency_key: Optional[str],
         latency_ms: int,
         data: Optional[Dict[str, Any]] = None,
+        *,
+        existing_id: Optional[int] = None,
     ) -> Optional[int]:
         from app.infrastructure.ai.models import AIToolExecutionModel
 
         db = self._session_factory()
         try:
+            if existing_id is not None:
+                claimed = db.get(AIToolExecutionModel, existing_id)
+                if claimed is not None:
+                    claimed.status = status
+                    claimed.error_code = error_code
+                    claimed.result_summary = _summarize_data(data) if data is not None else None
+                    claimed.latency_ms = latency_ms
+                    db.commit()
+                    return int(claimed.id)
             model = AIToolExecutionModel(
                 tenant_id=identity.tenant_id,
                 user_id=identity.user_id,
