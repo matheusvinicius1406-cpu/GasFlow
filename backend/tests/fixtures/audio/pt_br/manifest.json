@@ -1,0 +1,44 @@
+[
+    {
+        "id":  "pedido_botijao",
+        "file":  "pedido_botijao.wav",
+        "text":  "Olá, boa tarde. Quero pedir um botijão de gás de treze quilos para a rua das flores, número cento e vinte, no bairro centro.",
+        "voice":  "Microsoft Maria Desktop",
+        "synthetic":  true
+    },
+    {
+        "id":  "preco_botijao",
+        "file":  "preco_botijao.wav",
+        "text":  "Qual é o preço do botijão de gás de treze quilos?",
+        "voice":  "Microsoft Maria Desktop",
+        "synthetic":  true
+    },
+    {
+        "id":  "entrega_hoje",
+        "file":  "entrega_hoje.wav",
+        "text":  "Preciso de um botijão de gás. Vocês entregam hoje?",
+        "voice":  "Microsoft Maria Desktop",
+        "synthetic":  true
+    },
+    {
+        "id":  "atendente_humano",
+        "file":  "atendente_humano.wav",
+        "text":  "Quero falar com um atendente humano, por favor.",
+        "voice":  "Microsoft Maria Desktop",
+        "synthetic":  true
+    },
+    {
+        "id":  "confirmar_endereco",
+        "file":  "confirmar_endereco.wav",
+        "text":  "Pode confirmar o endereço? Rua das Flores, cento e vinte.",
+        "voice":  "Microsoft Maria Desktop",
+        "synthetic":  true
+    },
+    {
+        "id":  "pedido_repetido",
+        "file":  "pedido_repetido.wav",
+        "text":  "Quero dois botijões de gás de treze quilos e um de quarenta e cinco quilos.",
+        "voice":  "Microsoft Maria Desktop",
+        "synthetic":  true
+    }
+]

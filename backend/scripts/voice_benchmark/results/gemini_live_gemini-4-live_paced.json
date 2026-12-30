@@ -1,0 +1,43 @@
+{
+  "mode": "gemini-live",
+  "provider": "Google Gemini Live API (BidiGenerateContent v1beta)",
+  "classification": "FREE_SANDBOX_ONLY",
+  "synthetic_only": true,
+  "timestamp_utc": "2026-12-30T19:04:05Z",
+  "model": "gemini-4-live",
+  "ws_endpoint": "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
+  "turns": [
+    {
+      "fixture": "preco_botijao",
+      "reference": "Qual é o preço do botijão de gás de treze quilos?",
+      "model": "gemini-4-live",
+      "voice": "Kore",
+      "paced": true,
+      "vad_mode": "manual_activity",
+      "chunk_bytes": 3200,
+      "chunk_delay_s": 0.1,
+      "input_audio_seconds": 4.565,
+      "setup_s": 0.918,
+      "send_s": 4.981,
+      "receive_s": 30.186,
+      "first_audio_after_input_ms": null,
+      "total_turn_s": 35.167,
+      "total_latency_from_send_start_s": 36.085,
+      "output_audio_bytes": 0,
+      "output_audio_seconds": 0.0,
+      "output_rtf": null,
+      "input_transcription": "",
+      "input_wer": {
+        "wer": 1.0,
+        "ref_words": 11,
+        "hyp_words": 0,
+        "edits": 11
+      },
+      "reply_text": "",
+      "interrupted": false,
+      "tool_calls": [],
+      "tool_results": [],
+      "error": "REALTIME_TIMEOUT"
+    }
+  ]
+}

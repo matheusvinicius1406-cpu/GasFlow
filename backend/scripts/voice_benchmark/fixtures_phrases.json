@@ -1,0 +1,26 @@
+[
+  {
+    "id": "pedido_botijao",
+    "text": "Olá, boa tarde. Quero pedir um botijão de gás de treze quilos para a rua das flores, número cento e vinte, no bairro centro."
+  },
+  {
+    "id": "preco_botijao",
+    "text": "Qual é o preço do botijão de gás de treze quilos?"
+  },
+  {
+    "id": "entrega_hoje",
+    "text": "Preciso de um botijão de gás. Vocês entregam hoje?"
+  },
+  {
+    "id": "atendente_humano",
+    "text": "Quero falar com um atendente humano, por favor."
+  },
+  {
+    "id": "confirmar_endereco",
+    "text": "Pode confirmar o endereço? Rua das Flores, cento e vinte."
+  },
+  {
+    "id": "pedido_repetido",
+    "text": "Quero dois botijões de gás de treze quilos e um de quarenta e cinco quilos."
+  }
+]

@@ -1,0 +1,65 @@
+{
+  "mode": "gemini-live-tool",
+  "provider": "Google Gemini Live API (BidiGenerateContent v1beta)",
+  "classification": "FREE_SANDBOX_ONLY",
+  "synthetic_only": true,
+  "timestamp_utc": "2026-12-30T19:03:21Z",
+  "model": "gemini-live-1",
+  "note": "Handler de ferramenta é stub determinístico; allowlist/policy reais são cobertas por testes com AIOrchestrator.",
+  "turn": {
+    "fixture": "entrega_hoje",
+    "reference": "Preciso de um botijão de gás. Vocês entregam hoje?",
+    "model": "gemini-live-1",
+    "voice": "Kore",
+    "paced": false,
+    "vad_mode": "manual_activity",
+    "chunk_bytes": 3200,
+    "chunk_delay_s": 0.0,
+    "input_audio_seconds": 5.718,
+    "setup_s": 0.941,
+    "send_s": 0.237,
+    "receive_s": 22.297,
+    "first_audio_after_input_ms": 1994.27,
+    "total_turn_s": 22.534,
+    "total_latency_from_send_start_s": 23.664,
+    "output_audio_bytes": 975360,
+    "output_audio_seconds": 20.32,
+    "output_rtf": 1.097,
+    "input_transcription": "Preciso de um botijão de gás. Vocês entregam hoje?",
+    "input_wer": {
+      "wer": 0.0,
+      "ref_words": 9,
+      "hyp_words": 9,
+      "edits": 0
+    },
+    "reply_text": "Com certeza. Para eu confirmar a entrega hoje, você poderia me informar o seu bairro ou endereço? Assim já consulto as taxas e o prazo para você.As entregas no mesmo dia vão até às dezoito horas, com taxa de dez reais, ou grátis até dois quilômetros. Você poderia me informar seu endereço para eu confirmar o prazo?",
+    "interrupted": false,
+    "tool_calls": [
+      {
+        "id": "fc_3179476914812738395",
+        "name": "get_delivery_rules",
+        "args": {}
+      },
+      {
+        "id": "fc_3179476914812735944",
+        "name": "get_product_information",
+        "args": {
+          "query": "botijão de gás"
+        }
+      }
+    ],
+    "tool_results": [
+      {
+        "name": "get_delivery_rules",
+        "args": {}
+      },
+      {
+        "name": "get_product_information",
+        "args": {
+          "query": "botijão de gás"
+        }
+      }
+    ],
+    "error": null
+  }
+}

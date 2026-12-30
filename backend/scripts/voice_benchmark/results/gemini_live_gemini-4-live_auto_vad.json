@@ -1,0 +1,43 @@
+{
+  "mode": "gemini-live",
+  "provider": "Google Gemini Live API (BidiGenerateContent v1beta)",
+  "classification": "FREE_SANDBOX_ONLY",
+  "synthetic_only": true,
+  "timestamp_utc": "2026-12-30T19:04:54Z",
+  "model": "gemini-4-live",
+  "ws_endpoint": "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
+  "turns": [
+    {
+      "fixture": "preco_botijao",
+      "reference": "Qual é o preço do botijão de gás de treze quilos?",
+      "model": "gemini-4-live",
+      "voice": "Kore",
+      "paced": true,
+      "vad_mode": "automatic",
+      "chunk_bytes": 3200,
+      "chunk_delay_s": 0.1,
+      "input_audio_seconds": 4.565,
+      "setup_s": 2.085,
+      "send_s": 4.951,
+      "receive_s": 7.967,
+      "first_audio_after_input_ms": 201.28,
+      "total_turn_s": 12.918,
+      "total_latency_from_send_start_s": 15.193,
+      "output_audio_bytes": 376320,
+      "output_audio_seconds": 7.84,
+      "output_rtf": 1.016,
+      "input_transcription": "Qual é o preço do botijão de gás de 13 kg?",
+      "input_wer": {
+        "wer": 0.1818,
+        "ref_words": 11,
+        "hyp_words": 11,
+        "edits": 2
+      },
+      "reply_text": "O botijão de 13 kg está saindo por cento e vinte reais, mais a taxa de entrega. Qual é o seu endereço?",
+      "interrupted": false,
+      "tool_calls": [],
+      "tool_results": [],
+      "error": null
+    }
+  ]
+}
