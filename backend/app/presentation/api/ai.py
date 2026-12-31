@@ -22,7 +22,7 @@ import logging
 import time
 import uuid
 from datetime import datetime
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Query
 from app.presentation.dependencies import get_tenant_context, require_permission
 from app.domain.security.models import TenantContext
 from pydantic import BaseModel, Field
@@ -788,8 +788,11 @@ def list_conversations(db: Session = Depends(get_db), ctx: TenantContext = Depen
 
 
 @router.get("/audit")
-def get_audit_log(limit: int = 50, ctx: TenantContext = Depends(get_tenant_context)):
-    """Get AI audit log."""
+def get_audit_log(
+    limit: int = Query(default=50, ge=1, le=500),
+    ctx: TenantContext = Depends(require_permission("ai.use")),
+):
+    """Get AI audit log (exige `ai.use` e limita o tamanho da consulta)."""
     engine = _get_engine(ctx.tenant_id)
     return engine.get_audit_log(limit=limit)
 
@@ -904,6 +907,19 @@ def _ai_settings_from_db(db: Session) -> AiSettingsOut:
         global_daily_limit=settings.ai_global_daily_limit,
         user_daily_limit=settings.ai_user_daily_limit,
     )
+
+
+@router.get("/catalog")
+def ai_catalog(_ctx: TenantContext = Depends(require_permission("ai.use"))):
+    """Catálogo centralizado de provedores e modelos (missão §4).
+
+    Consolida classificação, capacidades, disponibilidade, limites e situação
+    de cada provedor/modelo. Somente leitura; nunca expõe chaves.
+    """
+    from app.application.ai.provider_catalog_service import ProviderCatalogService
+
+    service = ProviderCatalogService()
+    return service.snapshot()
 
 
 @router.get("/providers")
@@ -1093,6 +1109,56 @@ def ai_usage(ctx: TenantContext = Depends(require_permission("ai.use"))):
     if is_admin:
         return quota.snapshot(tenant_id=ctx.tenant_id)
     return quota.snapshot(tenant_id=ctx.tenant_id, user_id=ctx.user_id)
+
+
+@router.get("/status")
+def ai_ecosystem_status(_ctx: TenantContext = Depends(require_permission("ai.use"))):
+    """Status administrativo do ecossistema GasFlow AI (agentes, provedores)."""
+    orchestrator = _get_orchestrator()
+    from app.application.ai.provider_catalog_service import ProviderCatalogService
+    from app.application.ai.provider_factory import build_provider_profiles
+
+    catalog = ProviderCatalogService(build_provider_profiles()).snapshot()
+    agents = [
+        {"name": s.name, "intents": list(s.intents), "tools": len(s.allowed_tools)}
+        for s in orchestrator.agent_registry.list_specs()
+    ]
+    return {
+        "agents": agents,
+        "agent_count": len(agents),
+        "provider_count": catalog.get("summary", {}).get("total_providers", 0),
+        "model_count": catalog.get("summary", {}).get("total_models", 0),
+        "providers": catalog.get("providers", []),
+        "models": catalog.get("models", []),
+    }
+
+
+@router.post("/reconcile")
+def ai_reconcile(
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(require_permission("admin.*")),
+):
+    """Reconcilia ações de IA presas em EXECUTING (admin)."""
+    from app.application.ai.reconciliation_service import AIReconciliationService
+
+    svc = AIReconciliationService(db)
+    return svc.reconcile_stale_executing(tenant_id=ctx.tenant_id)
+
+
+@router.post("/retention/purge")
+def ai_retention_purge(
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(require_permission("admin.*")),
+    older_than_days: int = 30,
+):
+    """Expurgo de sessões/logs antigos (admin)."""
+    from app.application.ai.retention_service import AIRetentionService
+
+    svc = AIRetentionService(db)
+    return {
+        "sessions": svc.purge_sessions(older_than_days=older_than_days, tenant_id=ctx.tenant_id),
+        "audit": svc.purge_audit_logs(older_than_days=max(older_than_days, 90), tenant_id=ctx.tenant_id),
+    }
 
 
 @router.post("/test", response_model=AiTestResponse)

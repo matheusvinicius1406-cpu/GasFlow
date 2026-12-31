@@ -25,6 +25,7 @@ from app.application.ai.orchestrator.intent_router import (
     IntentRouter,
 )
 from app.application.ai.orchestrator.policy_gate import PolicyGate
+from app.application.ai.orchestrator.generic_agent import GenericAgent
 from app.application.ai.orchestrator.sales_agent import SalesAgent, SalesOutcome
 from app.application.ai.orchestrator.tool_executor import AgentToolExecutor
 from app.application.ai.privacy_guard import AIPrivacyGuard
@@ -131,6 +132,11 @@ class AIOrchestrator:
             else {}
         )
         self._sales_agent = SalesAgent(self.tool_executor, self.agent_registry.get("sales"))
+        self._agent_handlers: Dict[str, Any] = {"sales": self._sales_agent}
+        for _spec in self.agent_registry.list_specs():
+            if _spec.name == "sales":
+                continue
+            self._agent_handlers[_spec.name] = GenericAgent(self.tool_executor, _spec, self.llm)
 
     # ── sessão ─────────────────────────────────────────────
     @staticmethod
@@ -419,7 +425,7 @@ class AIOrchestrator:
         else:
             agent_spec = self.agent_registry.for_intent(decision.intent)
 
-        if agent_spec is None or decision.intent == INTENT_GENERAL:
+        if agent_spec is None or (decision.intent == INTENT_GENERAL and not agent_name):
             return self._finish(
                 identity,
                 OrchestratorResult(
@@ -437,12 +443,14 @@ class AIOrchestrator:
 
         # 4. Execução do agente (ferramentas autorizadas apenas).
         try:
-            outcome: SalesOutcome = self._sales_agent.handle(
+            handler = self._agent_handlers.get(agent_spec.name, self._sales_agent)
+            outcome: SalesOutcome = handler.handle(
                 identity,
                 session,
                 decision,
                 conversation_id=conversation_id,
                 approval_id=approval_id,
+                user_message=text,
             )
         except Exception:  # noqa: BLE001 — erro inesperado vira erro controlado
             logger.exception("ai.orchestrator.agent_failed agent=%s", agent_spec.name)

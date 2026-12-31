@@ -84,6 +84,7 @@ class SalesAgent:
         *,
         conversation_id: Optional[str] = None,
         approval_id: Optional[str] = None,
+        user_message: Optional[str] = None,  # noqa: ARG002
     ) -> SalesOutcome:
         tools_used: List[str] = []
         if decision.intent == "sales.cancel":

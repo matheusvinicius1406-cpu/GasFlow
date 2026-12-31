@@ -12,6 +12,8 @@ import asyncio
 import hmac
 import os
 from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Optional
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -30,6 +32,7 @@ from app.presentation.api.finance.finance import router as finance_router
 from app.presentation.api.ai import router as ai_router
 from app.presentation.api.whatsapp.gateway import router as whatsapp_gateway_router
 from app.presentation.api.audio import router as audio_router
+from app.presentation.api.voice_call_ws import router as voice_call_router
 from app.presentation.api.automation import router as automation_router
 from app.presentation.api.core.auth import router as auth_router
 from app.presentation.api.logistics.delivery_ops import router as delivery_ops_router
@@ -78,6 +81,22 @@ from app.core.metrics import MetricsMiddleware, render_metrics
 
 # Setup structured logging
 logger = setup_logging(settings.log_level)
+
+
+def _resolve_spa_file(dist: Path, full_path: str) -> Optional[Path]:
+    """Resolve a file inside the SPA dist root, blocking traversal/symlink escape.
+
+    Usa ``Path.is_relative_to`` (n��o compara��ǜo de prefixo textual): um
+    diret��rio irm��o como ``dist-backup/secret.txt`` compartilha o prefixo
+    ``dist`` mas nǜo pertence ao build.
+    """
+    if not full_path:
+        return None
+    root = dist.resolve()
+    candidate = (root / full_path).resolve()
+    if not candidate.is_relative_to(root):
+        return None
+    return candidate if candidate.is_file() else None
 
 
 def _iniciar_ws_listener():
@@ -391,6 +410,7 @@ _root_api_routers = [
     ai_router,
     whatsapp_gateway_router,
     audio_router,
+    voice_call_router,
     automation_router,
     auth_router,
     delivery_ops_router,
@@ -489,13 +509,18 @@ if _frontend_dist and _Path(_frontend_dist).is_dir():
         "/payments/webhook",
     )
 
+    def _spa_path_excluded(path: str) -> bool:
+        # Exclui o prefixo exato ou subcaminhos (`/api`, `/api/...`), nunca
+        # prefixos parciais como `/apiX` (que poderiam escapar da regra).
+        return any(path == prefix or path.startswith(prefix + "/") for prefix in _spa_nav_exclude)
+
     @app.middleware("http")
     async def _spa_navigation_fallback(request: Request, call_next):
         accept = (request.headers.get("accept") or "").lower()
         if (
             request.method == "GET"
             and "text/html" in accept
-            and not request.url.path.startswith(_spa_nav_exclude)
+            and not _spa_path_excluded(request.url.path)
             and (_dist / "index.html").is_file()
         ):
             # Este middleware é mais externo que o de cabeçalhos de segurança:
@@ -513,8 +538,8 @@ if _frontend_dist and _Path(_frontend_dist).is_dir():
             from fastapi import HTTPException as _HTTPException
 
             raise _HTTPException(status_code=404, detail="Not Found")
-        candidate = (_dist / full_path).resolve()
+        candidate = _resolve_spa_file(_dist, full_path)
         # segurança: nunca servir fora de dist/
-        if full_path and candidate.is_file() and str(candidate).startswith(str(_dist.resolve())):
+        if candidate is not None:
             return _FileResponse(candidate)
         return _FileResponse(_dist / "index.html")

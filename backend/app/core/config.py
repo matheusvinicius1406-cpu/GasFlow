@@ -252,13 +252,47 @@ class Settings(BaseModel):
     hf_timeout: int = int(os.getenv("HF_TIMEOUT", "30"))
 
     # ── Speech-to-Text / Text-to-Speech ─────────────────────
-    # STT: mock | whisper (CLI). TTS: mock | piper (CLI).
+    # STT: mock | whisper (CLI) | faster_whisper (local, biblioteca Python).
+    # TTS: mock | piper (CLI) | piper_local (in-process) | kokoro (ONNX local).
     stt_provider: str = os.getenv("STT_PROVIDER", "mock")
     tts_provider: str = os.getenv("TTS_PROVIDER", "mock")
     whisper_model: str = os.getenv("WHISPER_MODEL", "base")
     piper_voice: str = os.getenv("PIPER_VOICE", "pt_BR-faber-medium")
     piper_executable: str = os.getenv("PIPER_EXECUTABLE", "/usr/local/bin/piper")
     piper_models_dir: str = os.getenv("PIPER_MODELS_DIR", "/models")
+
+    # Faster-Whisper local (CPU por padrão; sem transferência de áudio para a nuvem).
+    faster_whisper_model: str = os.getenv("FASTER_WHISPER_MODEL", "base")
+    faster_whisper_compute_type: str = os.getenv("FASTER_WHISPER_COMPUTE_TYPE", "int8")
+    faster_whisper_cpu_threads: int = int(os.getenv("FASTER_WHISPER_CPU_THREADS", "2"))
+    faster_whisper_ffmpeg: str = os.getenv("FASTER_WHISPER_FFMPEG", "ffmpeg")
+
+    # Kokoro 82M ONNX local (Apache-2.0; vozes pt-BR pf_dora, pm_alex, pm_santa).
+    kokoro_model_path: str = os.getenv("KOKORO_MODEL_PATH", "/models/kokoro/kokoro-v1.0.onnx")
+    kokoro_voices_path: str = os.getenv("KOKORO_VOICES_PATH", "/models/kokoro/voices-v1.0.bin")
+    kokoro_voice: str = os.getenv("KOKORO_VOICE", "pf_dora")
+    kokoro_speed: float = float(os.getenv("KOKORO_SPEED", "1.0"))
+
+    # ── Voz em tempo real (Gemini Live — classificado FREE_SANDBOX_ONLY) ──
+    # Default DESLIGADO. Exige opt-in explícito de duas flags para evitar que
+    # áudio real de cliente chegue ao nível gratuito (dados usados pelo Google
+    # para melhorar produtos). Só dados sintéticos em sandbox.
+    gemini_live_enabled: bool = env_flag("GEMINI_LIVE_ENABLED", False)
+    gemini_live_allow_sandbox: bool = env_flag("GEMINI_LIVE_ALLOW_SANDBOX", False)
+    gemini_live_model: str = os.getenv("GEMINI_LIVE_MODEL", "gemini-live-1").strip()
+    gemini_live_voice: str = os.getenv("GEMINI_LIVE_VOICE", "Kore").strip()
+    # Código de idioma do áudio falado (ex.: pt-BR). Sem ele, vozes pré-definidas
+    # assumem condicionamento en-US e podem sobrepor o sotaque do prompt.
+    gemini_live_language_code: str = os.getenv("GEMINI_LIVE_LANGUAGE_CODE", "pt-BR").strip()
+    gemini_live_timeout_seconds: float = float(os.getenv("GEMINI_LIVE_TIMEOUT_SECONDS", "30"))
+    # VAD manual (activityStart/activityEnd) para turnos fechados. Medido em
+    # 2026-12-30: gemini-live-1 OK; gemini-4-live deu timeout com VAD manual e
+    # funcionou com VAD automático — use false se optar por gemini-4-live.
+    gemini_live_manual_activity: bool = env_flag("GEMINI_LIVE_MANUAL_ACTIVITY", True)
+    gemini_live_ws_url: str = os.getenv(
+        "GEMINI_LIVE_WS_URL",
+        "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
+    ).strip()
 
     # ── PIX PSP ──────────────────────────────────────────────
     # Provedor de pagamentos PIX: mock (default) | gerencianet | pagseguro |

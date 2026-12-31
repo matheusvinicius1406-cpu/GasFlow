@@ -108,7 +108,7 @@ class IntentRouter:
     def __init__(self, privacy_guard: Optional[AIPrivacyGuard] = None) -> None:
         self._privacy = privacy_guard or AIPrivacyGuard()
 
-    def route(self, message: str, session: Optional[Dict] = None) -> RouteDecision:
+    def route(self, message: str, session: Optional[Dict] = None) -> RouteDecision:  # noqa: C901
         session = session or {}
         norm = normalize(message)
         flags = self._privacy.detect_injection(message)
@@ -147,7 +147,38 @@ class IntentRouter:
         if items or _has_quote_hint(norm) or address:
             return RouteDecision(INTENT_SALES_QUOTE, 0.85 if items else 0.6, entities, flags)
 
+        domain_intent = _domain_intent(norm)
+        if domain_intent:
+            return RouteDecision(domain_intent, 0.7, entities, flags)
+
         return RouteDecision(INTENT_GENERAL, 0.3, entities, flags)
+
+
+_DOMAIN_INTENTS: Tuple[Tuple[str, re.Pattern], ...] = (
+    ("inventory.low_stock", re.compile(r"\b(?:estoque\s+baixo|falta\s+de\s+estoque|sem\s+estoque|produtos?\s+em\s+falta)\b")),
+    ("inventory.query", re.compile(r"\b(?:estoque|inventario|saldo\s+de\s+produto)\b")),
+    ("inventory.replenish", re.compile(r"\b(?:reposicao|repor\s+estoque|abastecimento)\b")),
+    ("finance.summary", re.compile(r"\b(?:financeiro|faturamento|recebimentos?|a\s+receber|contas\s+a\s+receber|caixa)\b")),
+    ("finance.report", re.compile(r"\b(?:relatorio\s+financeiro|fechamento)\b")),
+    ("logistics.routes", re.compile(r"\b(?:rota|rotas|rota\s+otimizada|planejar\s+entregas?)\b")),
+    ("logistics.deliveries", re.compile(r"\b(?:entregas?\s+pendentes?|agenda\s+de\s+entregas?|logistica)\b")),
+    ("drivers.deliveries", re.compile(r"\b(?:minhas\s+entregas?|entregas?\s+atribuidas?|sou\s+entregador)\b")),
+    ("drivers.status", re.compile(r"\b(?:status\s+do\s+entregador|entregadores?\s+online)\b")),
+    ("manager.metrics", re.compile(r"\b(?:indicadores?|metricas?|desempenho|gargalo|tendencias?|como\s+estao\s+as\s+vendas)\b")),
+    ("manager.report", re.compile(r"\b(?:relatorio\s+gerencial|resumo\s+gerencial|resumo\s+do\s+dia)\b")),
+    ("procurement.replenish", re.compile(r"\b(?:sugestao\s+de\s+compra|sugerir\s+compra|o\s+que\s+comprar|lista\s+de\s+compras)\b")),
+    ("orders.status", re.compile(r"\b(?:status\s+do\s+pedido|situacao\s+do\s+pedido|acompanhar\s+pedido|onde\s+esta\s+meu\s+pedido)\b")),
+    ("orders.query", re.compile(r"\b(?:consultar\s+pedidos?|buscar\s+pedidos?|ultimos\s+pedidos?)\b")),
+    ("support.complaint", re.compile(r"\b(?:reclamacao|reclamar|problema\s+com\s+o\s+pedido|atendente\s+humano|falar\s+com\s+uma\s+pessoa)\b")),
+    ("support.followup", re.compile(r"\b(?:acompanhar\s+solicitacao|meu\s+atendimento|historico\s+do\s+cliente)\b")),
+)
+
+
+def _domain_intent(norm: str) -> Optional[str]:
+    for intent, pattern in _DOMAIN_INTENTS:
+        if pattern.search(norm):
+            return intent
+    return None
 
 
 def _bare_quantity(norm: str) -> Optional[int]:

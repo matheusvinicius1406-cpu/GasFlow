@@ -241,6 +241,15 @@ def test_auth_config_fica_cifrado_e_nunca_volta_pela_api(client, admin_token, mo
     assert "auth_config" not in res.json()
     assert "senha-unica-987" not in res.text
 
+    # Isolamento entre módulos (GFS-SEC-017): não deixar integração cifrada
+    # com chave efêmera no banco de teste para os próximos arquivos.
+    db = SessionLocal()
+    try:
+        db.query(IntegrationModel).filter(IntegrationModel.id == integ_id).delete()
+        db.commit()
+    finally:
+        db.close()
+
 
 def test_import_rejects_invalid_token(client, admin_token):
     integ = _mk_integration(client, admin_token)

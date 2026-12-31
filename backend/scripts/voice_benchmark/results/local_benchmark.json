@@ -1,0 +1,240 @@
+{
+  "mode": "local",
+  "engine": "cpu",
+  "synthetic_only": true,
+  "timestamp_utc": "2026-12-30T19:12:58Z",
+  "whisper_model": "base",
+  "piper_voice": "pt_BR-faber-medium",
+  "stt": {
+    "provider": "faster-whisper-base",
+    "available": true,
+    "fixtures": [
+      {
+        "id": "pedido_botijao",
+        "audio_seconds": 11.876,
+        "latency_s": 2.721,
+        "rtf": 0.229,
+        "transcript": "Olá, boa tarde! Quero pedir um botijão de gas de 13 kg para a rua das flores, número 120 no bairro centro.",
+        "reference": "Olá, boa tarde. Quero pedir um botijão de gás de treze quilos para a rua das flores, número cento e vinte, no bairro centro.",
+        "error": null,
+        "confidence": 0.6928,
+        "wer": 0.25,
+        "ref_words": 24,
+        "hyp_words": 22,
+        "edits": 6
+      },
+      {
+        "id": "preco_botijao",
+        "audio_seconds": 4.565,
+        "latency_s": 2.353,
+        "rtf": 0.516,
+        "transcript": "Qual é o preço do botijão de gas de 13 kg?",
+        "reference": "Qual é o preço do botijão de gás de treze quilos?",
+        "error": null,
+        "confidence": 0.731,
+        "wer": 0.2727,
+        "ref_words": 11,
+        "hyp_words": 11,
+        "edits": 3
+      },
+      {
+        "id": "entrega_hoje",
+        "audio_seconds": 5.718,
+        "latency_s": 2.317,
+        "rtf": 0.405,
+        "transcript": "Preciso de um botijão de gas. Vocês entregam hoje.",
+        "reference": "Preciso de um botijão de gás. Vocês entregam hoje?",
+        "error": null,
+        "confidence": 0.6578,
+        "wer": 0.1111,
+        "ref_words": 9,
+        "hyp_words": 9,
+        "edits": 1
+      },
+      {
+        "id": "atendente_humano",
+        "audio_seconds": 4.691,
+        "latency_s": 1.977,
+        "rtf": 0.422,
+        "transcript": "Quero falar com um atendente humano, por favor.",
+        "reference": "Quero falar com um atendente humano, por favor.",
+        "error": null,
+        "confidence": 0.7277,
+        "wer": 0.0,
+        "ref_words": 8,
+        "hyp_words": 8,
+        "edits": 0
+      },
+      {
+        "id": "confirmar_endereco",
+        "audio_seconds": 6.666,
+        "latency_s": 2.097,
+        "rtf": 0.315,
+        "transcript": "Pode confirmar o endereço. Rua das Flores, 120.",
+        "reference": "Pode confirmar o endereço? Rua das Flores, cento e vinte.",
+        "error": null,
+        "confidence": 0.5998,
+        "wer": 0.3,
+        "ref_words": 10,
+        "hyp_words": 8,
+        "edits": 3
+      },
+      {
+        "id": "pedido_repetido",
+        "audio_seconds": 6.179,
+        "latency_s": 2.345,
+        "rtf": 0.38,
+        "transcript": "Quero dois botijões de gas de 13 kg e um de 45 kg.",
+        "reference": "Quero dois botijões de gás de treze quilos e um de quarenta e cinco quilos.",
+        "error": null,
+        "confidence": 0.7412,
+        "wer": 0.4667,
+        "ref_words": 15,
+        "hyp_words": 13,
+        "edits": 7
+      }
+    ],
+    "model_load_s": 2.114,
+    "warmup_s": 2.516,
+    "summary": {
+      "fixtures": 6,
+      "total_audio_seconds": 39.695,
+      "avg_latency_s": 2.302,
+      "max_latency_s": 2.721,
+      "avg_rtf": 0.378,
+      "avg_wer": 0.2334
+    }
+  },
+  "tts_piper_local": {
+    "provider": "piper-local-pt_BR-faber-medium",
+    "available": true,
+    "texts": [
+      {
+        "name": "curto",
+        "chars": 37,
+        "latency_s": 0.327,
+        "audio_seconds": 3.158,
+        "rtf": 0.103,
+        "audio_bytes": 139308,
+        "error": null
+      },
+      {
+        "name": "medio",
+        "chars": 97,
+        "latency_s": 0.762,
+        "audio_seconds": 6.223,
+        "rtf": 0.122,
+        "audio_bytes": 274476,
+        "error": null
+      },
+      {
+        "name": "longo",
+        "chars": 202,
+        "latency_s": 1.928,
+        "audio_seconds": 11.378,
+        "rtf": 0.169,
+        "audio_bytes": 501804,
+        "error": null
+      }
+    ],
+    "model_load_s": 4.241,
+    "warmup_s": 0.24,
+    "summary": {
+      "texts": 3,
+      "avg_latency_s": 1.005,
+      "avg_rtf": 0.132
+    }
+  },
+  "roundtrip": {
+    "tts_provider": "piper-local-pt_BR-faber-medium",
+    "stt_provider": "faster-whisper-base",
+    "cases": [
+      {
+        "reference": "Olá! Aqui é o atendimento do GasFlow.",
+        "synthesized_audio_seconds": 3.158,
+        "tts_latency_s": 0.55,
+        "stt_latency_s": 2.989,
+        "total_s": 3.539,
+        "pipeline_rtf": 1.121,
+        "transcript": "Olá, aqui é o atendimento do Gas Flow.",
+        "error": null,
+        "wer": 0.2857,
+        "ref_words": 7,
+        "hyp_words": 8,
+        "edits": 2
+      },
+      {
+        "reference": "O botijão de treze quilos custa cem reais, e a entrega é grátis até dois quilômetros do depósito.",
+        "synthesized_audio_seconds": 6.223,
+        "tts_latency_s": 1.496,
+        "stt_latency_s": 3.508,
+        "total_s": 5.004,
+        "pipeline_rtf": 0.804,
+        "transcript": "O botijão de 13 quilos custa 100 reais e a entrega é gratis até 2 km do depósito.",
+        "error": null,
+        "wer": 0.2778,
+        "ref_words": 18,
+        "hyp_words": 18,
+        "edits": 5
+      },
+      {
+        "reference": "Entendi o seu pedido: um botijão de gás de treze quilos para a rua das flores, número cento e vinte, no bairro centro. Posso confirmar o endereço e o horário de entrega antes de registrar a solicitação?",
+        "synthesized_audio_seconds": 11.378,
+        "tts_latency_s": 2.144,
+        "stt_latency_s": 3.688,
+        "total_s": 5.832,
+        "pipeline_rtf": 0.513,
+        "transcript": "Entendi o seu pedido, um butijão de gas de 13 quilos para a rua das flores, número 120 no bairro centro. Posso confirmar o endereço e o oralho de entrega antes de registrar a solicitação?",
+        "error": null,
+        "wer": 0.1892,
+        "ref_words": 37,
+        "hyp_words": 35,
+        "edits": 7
+      }
+    ],
+    "summary": {
+      "cases": 3,
+      "avg_tts_rtf": 0.201,
+      "avg_stt_rtf": 0.611,
+      "avg_total_rtf": 0.812,
+      "avg_wer": 0.2509
+    }
+  },
+  "tts_kokoro": {
+    "provider": "kokoro-pf_dora",
+    "available": true,
+    "texts": [
+      {
+        "name": "curto",
+        "chars": 37,
+        "latency_s": 3.903,
+        "audio_seconds": 2.325,
+        "rtf": 1.678,
+        "error": null
+      },
+      {
+        "name": "medio",
+        "chars": 97,
+        "latency_s": 9.157,
+        "audio_seconds": 5.973,
+        "rtf": 1.533,
+        "error": null
+      },
+      {
+        "name": "longo",
+        "chars": 202,
+        "latency_s": 18.999,
+        "audio_seconds": 11.669,
+        "rtf": 1.628,
+        "error": null
+      }
+    ],
+    "model_load_s": 21.689,
+    "warmup_s": 4.784,
+    "summary": {
+      "texts": 3,
+      "avg_latency_s": 10.686,
+      "avg_rtf": 1.613
+    }
+  }
+}

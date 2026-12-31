@@ -1,0 +1,1 @@
+"""Telefonia — ponte entre canal de voz (Asterisk chan_websocket / SIP) e o agente de voz."""

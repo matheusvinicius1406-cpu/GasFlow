@@ -16,7 +16,7 @@ POST /auth/challenge/{id}/revoke — QR Challenge revoke (admin)
 """
 
 import logging
-from fastapi import APIRouter, HTTPException, Depends, Request
+from fastapi import APIRouter, HTTPException, Depends, Query, Request
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 from typing import Optional
@@ -126,10 +126,21 @@ class RefreshResponse(BaseModel):
 class CreateUserRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=100)
     email: str = Field(..., min_length=5, max_length=200)
-    password: str = Field(..., min_length=6, max_length=200)
+    password: str = Field(..., min_length=8, max_length=200)
     display_name: str = ""
     role: str = "OPERATOR"
     tenant_id: Optional[str] = None  # defaults to caller's tenant
+
+    @field_validator("password")
+    @classmethod
+    def password_policy(cls, v: str) -> str:
+        """Alinha a criação de usuário à política mínima de 8+ chars.
+
+        Exige ao menos uma letra e um dígito (mantém compatibilidade com a
+        política de senha temporária e com fixtures existentes)."""
+        if not (any(c.isalpha() for c in v) and any(c.isdigit() for c in v)):
+            raise ValueError("password must contain at least one letter and one digit")
+        return v
 
 
 class CreateTenantRequest(BaseModel):
@@ -323,7 +334,10 @@ async def list_roles(_ctx: TenantContext = Depends(get_tenant_context)):
 
 
 @router.get("/audit")
-async def get_audit(ctx: TenantContext = Depends(require_admin), limit: int = 50):
+async def get_audit(
+    ctx: TenantContext = Depends(require_admin),
+    limit: int = Query(default=50, ge=1, le=500),
+):
     auth = get_auth_service()
     records = auth.get_audit_log(ctx.tenant_id, limit)
     return {

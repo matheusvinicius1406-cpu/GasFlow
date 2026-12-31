@@ -59,6 +59,7 @@ _OPERATIONAL_ENV_KEYS = (
     "GASFLOW_SERVICE_KEY",
     "GRAFANA_ADMIN_PASSWORD",
     "INTEGRATION_AGENT_LEASE_SECONDS",
+    "INTEGRATION_ALLOW_PRIVATE_NETWORK",
     "INTEGRATION_AUTH_CONFIG_KEY",
     "INTEGRATION_AUTH_CONFIG_PREVIOUS_KEYS",
     "LOG_LEVEL",
@@ -115,6 +116,10 @@ for _key in _AI_CREDENTIAL_ENV_KEYS:
 _TEST_ADMIN_PASSWORD = "test_password_123"
 os.environ["ADMIN_PASSWORD"] = _TEST_ADMIN_PASSWORD
 os.environ["ENVIRONMENT"] = "test"
+# Test-connection usa um servidor HTTP local (127.0.0.1) como fixture: o
+# bloqueio anti-SSRF de rede privada continua ligado por padrão e é liberado
+# apenas neste ambiente de teste hermético.
+os.environ["INTEGRATION_ALLOW_PRIVATE_NETWORK"] = "1"
 # In-process backends only: no Redis, no approval-queue worker during tests.
 os.environ["REALTIME_BACKEND"] = "memory"
 os.environ["RATE_LIMIT_MODE"] = "memory"

@@ -1,0 +1,19 @@
+{
+  "mode": "gemini-live-interrupt",
+  "provider": "Google Gemini Live API (BidiGenerateContent v1beta)",
+  "classification": "FREE_SANDBOX_ONLY",
+  "synthetic_only": true,
+  "timestamp_utc": "2026-12-30T19:03:52Z",
+  "model": "gemini-live-1",
+  "result": {
+    "setup_s": 0.937,
+    "barge_in_send_s": 2.749,
+    "interrupt_delay_s": 1.2,
+    "interrupted_event_received": true,
+    "reply_text": "Nas cidades grandes, a entrega de gás começa",
+    "input_transcription": "",
+    "output_audio_bytes": 108960,
+    "error": null,
+    "note": "Evento interrupted depende de VAD do servidor; resultado reportado como medido."
+  }
+}

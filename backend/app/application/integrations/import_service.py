@@ -621,20 +621,50 @@ class IntegrationImportService:
             headers["Cookie"] = cookie
         return auth, headers
 
+    async def _fetch_with_redirect_guard(self, url: str, auth, headers: Dict[str, str]):
+        """GET com validação anti-SSRF a cada hop de redirecionamento.
+
+        Credenciais/headers da integração só são enviados ao mesmo origin da
+        URL configurada; um redirecionamento para outro host não os recebe.
+        """
+        import httpx
+        from urllib.parse import urljoin, urlsplit
+        from app.core.outbound_url import assert_safe_outbound_url
+
+        def _origin(u: str):
+            p = urlsplit(u)
+            return (p.scheme.lower(), (p.hostname or "").lower(), p.port)
+
+        base_origin = _origin(url)
+        current = url
+        async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
+            for _ in range(4):
+                assert_safe_outbound_url(current)
+                same_origin = _origin(current) == base_origin
+                resp = await client.get(
+                    current,
+                    headers=headers if same_origin else None,
+                    auth=auth if same_origin else None,
+                )
+                if resp.status_code not in (301, 302, 303, 307, 308):
+                    return resp
+                location = resp.headers.get("location")
+                if not location:
+                    return resp
+                current = urljoin(current, location)
+        raise RuntimeError("too many redirects")
+
     async def test_connection(self, integration: IntegrationModel) -> Dict[str, Any]:
         """Busca a página de pedidos e extrai cabeçalhos de tabelas (preview).
 
         Extração completa roda no agente Node; aqui apenas validamos
         conectividade + presença de candidatos a tabela de pedidos.
         """
-        import httpx
-
         url = self._orders_url(integration)
         auth, headers = self._auth_for(integration)
 
         try:
-            async with httpx.AsyncClient(timeout=15, follow_redirects=True, auth=auth) as client:
-                resp = await client.get(url, headers=headers)
+            resp = await self._fetch_with_redirect_guard(url, auth, headers)
             resp.raise_for_status()
         except Exception as e:  # noqa: BLE001
             return {

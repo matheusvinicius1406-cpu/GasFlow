@@ -537,11 +537,10 @@ class TestCloudApiWebhookEndpoint:
 
     @pytest.fixture
     def app_client(self, monkeypatch):
-        # Secret obrigatório (fail-closed) — setado direto no módulo pois o
-        # handler lê o global em tempo de chamada.
+        # Secret obrigatório (fail-closed) — o handler lê o ambiente por request.
         import app.presentation.api.whatsapp.cloud_webhook as webhook_module
 
-        monkeypatch.setattr(webhook_module, "APP_SECRET", "test-webhook-secret")
+        monkeypatch.setenv("WHATSAPP_CLOUD_API_APP_SECRET", "test-webhook-secret")
         test_app = FastAPI()
         test_app.include_router(webhook_module.router)
         with TestClient(test_app) as c:
@@ -550,7 +549,7 @@ class TestCloudApiWebhookEndpoint:
     def test_missing_secret_fails_closed(self, monkeypatch):
         import app.presentation.api.whatsapp.cloud_webhook as webhook_module
 
-        monkeypatch.setattr(webhook_module, "APP_SECRET", "")
+        monkeypatch.delenv("WHATSAPP_CLOUD_API_APP_SECRET", raising=False)
         test_app = FastAPI()
         test_app.include_router(webhook_module.router)
         with TestClient(test_app) as client:
@@ -624,7 +623,7 @@ class TestCloudApiWebhookEndpoint:
     def test_verify_subscription_handshake(self, monkeypatch):
         import app.presentation.api.whatsapp.cloud_webhook as webhook_module
 
-        monkeypatch.setattr(webhook_module, "VERIFY_TOKEN", "verify-token")
+        monkeypatch.setenv("WHATSAPP_CLOUD_API_VERIFY_TOKEN", "verify-token")
         test_app = FastAPI()
         test_app.include_router(webhook_module.router)
         with TestClient(test_app) as client:

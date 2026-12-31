@@ -21,13 +21,14 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.application.integrations.import_service import (
     IntegrationError,
     IntegrationImportService,
 )
+from app.core.outbound_url import OutboundUrlError, validate_outbound_url_syntax
 from app.core.credential_cipher import (
     CredentialCipherError,
     decrypt_auth_config,
@@ -64,6 +65,14 @@ class IntegrationCreateRequest(BaseModel):
     selectors: Optional[Dict[str, str]] = None
     sync_interval_minutes: int = Field(default=5, ge=1, le=1440)
 
+    @field_validator("base_url")
+    @classmethod
+    def _validate_base_url(cls, v: str) -> str:
+        try:
+            return validate_outbound_url_syntax(v)
+        except OutboundUrlError as exc:
+            raise ValueError(str(exc)) from exc
+
 
 class IntegrationUpdateRequest(BaseModel):
     name: Optional[str] = Field(default=None, max_length=100)
@@ -76,6 +85,16 @@ class IntegrationUpdateRequest(BaseModel):
     selectors: Optional[Dict[str, str]] = None
     sync_interval_minutes: Optional[int] = Field(default=None, ge=1, le=1440)
     is_active: Optional[bool] = None
+
+    @field_validator("base_url")
+    @classmethod
+    def _validate_base_url(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return v
+        try:
+            return validate_outbound_url_syntax(v)
+        except OutboundUrlError as exc:
+            raise ValueError(str(exc)) from exc
 
 
 class ImportOrderRequest(BaseModel):
