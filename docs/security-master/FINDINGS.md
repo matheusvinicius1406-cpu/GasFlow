@@ -266,9 +266,9 @@ sanitizados.
 
 - **Severidade / Prioridade / CVSS:** Média / P2 / sem CVSS específico (risco de
   cadeia de suprimentos; não foi executada varredura de CVE).
-- **Status:** Aberto / Não testado.
+- **Status:** Parcialmente corrigido — Trivy bloqueante no CI; CVE de `ws` no serviço WhatsApp corrigida (`8.23.4`); backend pip-audit/locks pendentes.
 - **Componente / commit:** `backend/requirements.txt`, `backend/requirements-dev.txt`,
-  `.github/workflows/ci.yml`; frontend/whatsapp/mobile/agent possuem lockfiles.
+  `.github/workflows/ci.yml`, `whatsapp/package.json`, `whatsapp/package-lock.json`; frontend/whatsapp/mobile/agent possuem lockfiles.
 - **Evidência sanitizada:** `fastapi`, `uvicorn[standard]`, `psycopg2-binary`,
   `pydantic`, `python-dotenv`, `httpx`, `alembic`, `bcrypt`, `reportlab`, `qrcode`,
   `Pillow`, `redis`, `tzdata`, `ortools` sem versão fixa; sem hashes de artefato;
@@ -283,11 +283,15 @@ sanitizados.
 - **Correção proposta:** fixar versões (constraints/lock com hashes), adicionar
   job de SCA (pip-audit/Trivy para imagens, npm audit/audit-ci nos serviços Node),
   gitleaks/Semgrep, Dependabot/Renovate com revisão, gerar SBOM no build.
-- **Teste:** nesta missão apenas inspeção de manifests; nenhum CVE confirmado ou
-  descartado.
-- **Risco residual:** desconhecido até executar SCA com acesso à rede/registro.
-- **Decisão do proprietário:** aprovar inclusão de SCA bloqueante no CI e
-  política de atualização.
+- **Teste:** Trivy bloqueante no CI executou em imagens backend/frontend/whatsapp/agent;
+  em 31/12/2026 detectou 4 CVEs HIGH em `ws@8.23.1` no serviço WhatsApp
+  (CVE-2026-162250/251/252/253), corrigidas com override/lock `ws@8.23.4`.
+  Restante da matriz SCA (pip-audit, locks com hash no backend, gitleaks/Semgrep,
+  SBOM) pendente.
+- **Risco residual:** dependências backend sem lock/hash e demais serviços ainda
+  dependem do Trivy de imagem no CI; npm audit local apontou 8 moderadas no
+  WhatsApp (sem HIGH/CRITICAL no Trivy após a correção).
+- **Decisão do proprietário:** manter SCA bloqueante no CI e política de atualização.
 
 ---
 

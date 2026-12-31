@@ -77,9 +77,11 @@ Executados a partir de `C:\Dev\GasFlow\backend` com
 - **Nenhum teste E2E de frontend/desktop/mobile** foi executado nesta missão.
 - **Nenhum teste de carga/doS**, pentest externo, fuzzing ou avaliação adversarial
   de prompt injection foi executado.
-- **SCA de dependências** (`pip-audit`, `npm audit`, Trivy, Gitleaks, Semgrep) não
-  foi executado: ferramentas ausentes no venv de CI e sem validação de rede nesta
-  janela; nenhum CVE foi confirmado ou descartado.
+- **SCA de dependências**: o job Trivy do CI (imagens backend/frontend/whatsapp/agent,
+  CRITICAL/HIGH, `ignore-unfixed`) executou em 31/12/2026 e detectou 4 CVEs HIGH
+  em `ws@8.23.1` no WhatsApp, corrigidas para `ws@8.23.4`. `pip-audit`, locks
+  com hash no backend, Gitleaks e Semgrep continuam não executados; `npm audit`
+  local no WhatsApp reportou 8 moderadas após a correção.
 - **Produção/Home Server**: sem acesso a containers, banco, backups, Caddy, Zrok,
   Cloudflare, DNS, portas ou firewall; nenhuma verificação de configuração real
   de produção foi feita. `ENVIRONMENT=production`, `DEBUG=false`, segredos fortes,
