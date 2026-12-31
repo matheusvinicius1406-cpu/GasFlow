@@ -12,10 +12,10 @@ O repositório foi consolidado em `main` sem reescrita de histórico, force-push
 `reset --hard` ou descarte de trabalho. A branch temporária
 `consolidation/global-2026-12-30` foi integrada pelo PR #132 (merge commit
 `658944d`), o PR foi mesclado e a branch local/remota excluída; um worktree extra
-limpo e sem branch foi removido. Todos os PRs do repositório estão `MERGED` (54)
+limpo e sem branch foi removido. Todos os PRs do repositório estão `MERGED` (55)
 ou `CLOSED` (78), com 0 PRs abertos. A `main` contém oito commits de consolidação
-(segurança, IA, voz, telefonia, docs e correções finais) mais o merge commit
-`658944d`.
+(segurança, IA, voz, telefonia, docs e correções finais) integrados pelo merge
+`658944d` (PR #132) e os commits de documentação final integrados pelo PR #133.
 
 Correções de segurança desta missão: GFS-SEC-016 (webhook WhatsApp Cloud com
 segredo/verify token dinâmicos e limite de corpo de 256 KiB) e GFS-SEC-017
@@ -38,14 +38,14 @@ em ambiente algum.
   `gasflow-97384814ed4c`) em `d5fb51c` detached, sem branch e com status limpo.
 - PR #132 aberto, `MERGEABLE`/`CLEAN`, com CI inicial verde em `2a25332`.
 
-## 3. Auditoria de PRs (132 no total)
+## 3. Auditoria de PRs (133 no total após o PR #133)
 
 | Categoria | Quantidade | Decisão |
 |---|---:|---|
 | A — Integrado diretamente | 53 | PRs históricos já presentes na `main` via merge (inclui Dependabot mesclados) |
-| B/C — Revisado/corrigido/integrado | 1 (#132) | revisado, corrigido (GFS-SEC-016/017, CVEs `ws`) e mesclado em 31/12/2026 |
+| B/C — Revisado/corrigido/integrado | 2 (#132, #133) | #132 corrigiu GFS-SEC-016/017 e CVEs `ws`; #133 integrou os relatórios finais (somente docs) |
 | D — Não integrar | 78 | fechados sem merge (Dependabot fechados e PRs paralelos substituídos) |
-| **Total** | **132** | 54 MERGED no GitHub, 78 CLOSED, 0 OPEN |
+| **Total** | **133** | 55 MERGED no GitHub, 78 CLOSED, 0 OPEN |
 
 Detalhamento por PR em `docs/engineering/PR-REVIEW-REGISTER.md`.
 
@@ -63,7 +63,11 @@ Detalhamento por PR em `docs/engineering/PR-REVIEW-REGISTER.md`.
 - Exclusão de `origin/consolidation/global-2026-12-30` e da branch local
   homônima (`git branch -d` confirmou integração total).
 - Remoção do worktree extra limpo (`git worktree remove` + `git worktree prune`).
-- Push normal deste relatório e dos documentos finais direto em `origin/main`.
+- O push direto do commit de documentação em `main` foi rejeitado pela proteção
+  do repositório (exige PR e 9 checks verdes), sem force-push. O commit foi
+  enviado por push normal à branch temporária `docs/consolidation-report-20261231`
+  e integrado pelo PR #133, com CI/E2E verdes; a branch temporária foi excluída
+  após o merge e a `main` local foi fast-forwardada.
 
 ## 5. Correções de segurança aplicadas
 
@@ -140,6 +144,7 @@ estavam. Nenhuma mudança de escopo funcional foi introduzida.
 | `git diff --check` | sem erros de whitespace |
 | `git check-ignore -v SECURITY-PROFILE.md .env backend/.env` | todos ignorados (`SECURITY-PROFILE.md`, `.env`) |
 | CI da `main` pós-merge (`658944d`, runs `52967507267` CI + `52967507085` E2E + `52967507077` Build & Push) | **todos verdes**: Backend 3663 passed, 41 skipped, 0 failed; Frontend, WhatsApp, Driver, Agent, Desktop, Migrations e Trivy success; playwright success; imagens buildadas/enviadas ao GHCR |
+| PR #133 (documentação final) | checks de CI e E2E verdes antes do merge; branch temporária excluída após o merge |
 
 Limitações: `pip-audit`, Gitleaks, Semgrep, SBOM, npm audit bloqueante e testes
 E2E locais de frontend/desktop/mobile não foram executados nesta máquina; E2E
@@ -198,7 +203,7 @@ homologado”: os gates e pendências acima permanecem sob decisão do propriet�
 | 1 | Branch oficial única `main` local e remota | Atendido | `git branch -a` → `* main`, `origin/main`; `origin/HEAD -> origin/main` |
 | 2 | Nenhuma branch alternativa remota/local restante | Atendido | `consolidation/global-2026-12-30` excluída local e remotamente após merge |
 | 3 | PR #132 revisado, corrigido e integrado | Atendido | PR `MERGED` em 31/12/2026; merge commit `658944d` |
-| 4 | Nenhum PR aberto restante | Atendido | 132 PRs: 54 MERGED, 78 CLOSED, 0 OPEN |
+| 4 | Nenhum PR aberto restante | Atendido | 133 PRs: 55 MERGED, 78 CLOSED, 0 OPEN |
 | 5 | Histórico preservado, sem force-push/reset/clean destrutivo | Atendido | Push normal; `git branch -d` confirmou merge; log contém os 8 commits |
 | 6 | Worktree extra tratado sem perda de trabalho | Atendido | Worktree em `d5fb51c` estava limpo/detached; removido com `git worktree remove` |
 | 7 | GFS-SEC-016 corrigido e testado | Atendido | `cloud_webhook.py`, 13 testes do webhook + 5 de `test_report_fixes` |
@@ -214,4 +219,4 @@ homologado”: os gates e pendências acima permanecem sob decisão do propriet�
 | 17 | Serviço WhatsApp validado após correção de CVE | Atendido | `npm run typecheck` + `npm test` 198 passed; Trivy verde |
 | 18 | Nenhum segredo/dado privado commitado | Atendido | `git status` limpo; `git check-ignore` confirma `.env*` e `SECURITY-PROFILE.md` ignorados |
 | 19 | Documentos obrigatórios criados/atualizados | Atendido | `GLOBAL-CONSOLIDATION-REPORT.md`, `PR-REVIEW-REGISTER.md`, `BRANCH-CONSOLIDATION.md`, docs de segurança/SSD |
-| 20 | CI da `main` verificada após integração | Atendido | Runs `52967507267` (CI), `52967507085` (E2E) e `52967507077` (Build & Push) verdes em `658944d`; commit final de docs enviado por push normal com CI acompanhada |
+| 20 | CI da `main` verificada após integração | Atendido | Runs `52967507267` (CI), `52967507085` (E2E) e `52967507077` (Build & Push) verdes em `658944d`; PR #133 (docs) com CI/E2E verdes antes do merge |

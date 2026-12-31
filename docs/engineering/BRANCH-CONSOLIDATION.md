@@ -22,6 +22,7 @@ worktree `gasflow-97384814ed4c`) em `d5fb51c` (detached, sem branch própria,
 |---|---|---|---|
 | `origin/main` | `d5fb51c` | não | preservada; recebeu o merge do PR #132 |
 | `origin/consolidation/global-2026-12-30` | `2a25332` (depois `a19cfa9`) | sim | usada no PR #132 e excluída após o merge |
+| `origin/docs/consolidation-report-20261231` | criada a partir de `main` | sim (docs finais) | usada no PR #133 porque a proteção da `main` rejeitou push direto; excluída após o merge |
 | `origin/HEAD` | `origin/main` | não | referência simbólica preservada |
 
 ## 3. Commits exclusivos preservados e integrados
@@ -49,6 +50,11 @@ histórico (push normal, sem force-push):
   41 skipped, Frontend, WhatsApp, Driver, Agent, Desktop, Migrations, playwright,
   Trivy).
 - A `main` local foi fast-forwardada para `origin/main` (`658944d`).
+- O push normal do commit final de documentação direto em `main` foi rejeitado
+  pela proteção do repositório (exige PR e 9 checks verdes). Sem force-push, o
+  commit foi enviado à branch temporária `docs/consolidation-report-20261231` e
+  integrado pelo PR #133, com CI/E2E verdes; a `main` local foi fast-forwardada
+  após o merge.
 
 ## 5. Branches e worktrees excluídos
 
@@ -56,6 +62,7 @@ histórico (push normal, sem force-push):
   `git push origin --delete consolidation/global-2026-12-30` após o merge.
 - `consolidation/global-2026-12-30` local excluída com `git branch -d` (o Git
   confirmou que estava totalmente integrada: `was a19cfa9`).
+- `origin/docs/consolidation-report-20261231` excluída após o merge do PR #133.
 - Worktree extra (detached, limpo) removido com `git worktree remove` e
   `git worktree prune`.
 
@@ -75,5 +82,5 @@ $ git status --short --branch
 ```
 
 Somente `main` local e `origin/main` permanecem. Nenhum commit exclusivo foi
-perdido; os commits de documentação final desta consolidação são enviados em
-push normal diretamente a `origin/main`.
+perdido; os commits de documentação final foram integrados via PR #133 e a
+branch temporária foi excluída após o merge.

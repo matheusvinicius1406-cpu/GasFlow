@@ -372,6 +372,8 @@ gates** até decisão formal do proprietário e evidências exigidas.
   0 failed; Frontend, WhatsApp, Driver, Agent, Desktop, Migrations e Trivy
   verdes), E2E `52967507085` (playwright verde) e Build & Push `52967507077`
   (imagens no GHCR, sem deploy).
+- Relatórios finais integrados pelo PR #133 (somente docs) após a proteção da
+  `main` exigir PR; branch temporária excluída após o merge.
 - A execução local da suíte completa com `--timeout=120` foi interrompida por
   timeout no teste de carga `test_contacts_e2e.py::test_10k_ponta_a_ponta...`
   (desempenho de disco local); o teste passou no runner Linux do CI.
