@@ -75,3 +75,15 @@ sociais ou anúncios existe hoje — isso é território do módulo Marketing.
 5. Rate limit e retentativa com backoff.
 6. Testes com provider mockado (padrão já usado na IA).
 7. Aprovação/orçamento explícitos quando houver gasto.
+
+---
+
+## Atualização 2026-12-31 — Missão PIX / GasFlow Pay Core
+
+## PIX / PSP — atualização 2026-12-31
+
+- Nenhum PSP/instituição financeira real identificado ou integrado. `MockPixProvider` é apenas teste; `HttpPixProvider` é contrato genérico não homologado; aliases `gerencianet`/`pagseguro`/`mercadopago` não são integrações reais.
+- PIX atual = BR Code estático + webhook genérico endurecido; não há cobrança dinâmica, consulta ativa, estorno real nem conciliação automática.
+- Custos desconhecidos: proibido presumir API gratuita = transação gratuita; qualquer PSP pago exige aprovação prévia do proprietário.
+- Prioridade: instituição que já recebe os pagamentos da distribuidora, se tiver API adequada. Ver `docs/payments/PIX-PROVIDER-COMPARISON.md` e Gate P em `docs/payments/PIX-SECURITY-GATES.md`.
+- Núcleo Rust `services/gasflow-pay-core` é serviço interno experimental desligado (`PAY_CORE_ENABLED=false`), com contrato `internal/v1`; nunca expor à internet.

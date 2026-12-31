@@ -147,6 +147,9 @@ docs/reports/**/*.apk
 # Artefatos locais de release (APK/instalador)
 /dist-release/
 
+# Build Rust local (target do Cargo)
+/services/gasflow-pay-core/target/
+
 # Backup local da limpeza do repositório (não versionar)
 /.cleanup-backup/
 

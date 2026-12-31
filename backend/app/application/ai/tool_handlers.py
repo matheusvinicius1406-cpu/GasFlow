@@ -1131,6 +1131,149 @@ def prepare_inventory_replenishment(rt: ToolRuntime, _args: Dict[str, Any]) -> D
         }
 
 
+def _pix_report_state(db, tenant_id: str, report) -> Dict[str, Any]:
+    """Estado somente-leitura de uma declaração PIX vs plano/alocações."""
+    from app.infrastructure.repositories.payment_model import (
+        PaymentAllocationRecord,
+        PaymentPlanRecord,
+        PaymentReportRecord,
+    )
+
+    plan = (
+        db.query(PaymentPlanRecord)
+        .filter(
+            PaymentPlanRecord.tenant_id == tenant_id,
+            PaymentPlanRecord.order_codigo == report.order_codigo,
+        )
+        .first()
+    )
+    allocations = (
+        db.query(PaymentAllocationRecord)
+        .filter(
+            PaymentAllocationRecord.tenant_id == tenant_id,
+            PaymentAllocationRecord.order_codigo == report.order_codigo,
+        )
+        .all()
+        if plan
+        else []
+    )
+    cents = lambda v: round((int(v or 0)) / 100.0, 2)  # noqa: E731
+    pix_alloc = next((a for a in allocations if a.method == "PIX"), None)
+    confirmed = round(
+        sum(int((a.amount_cents or 0)) for a in allocations if a.status == "CONFIRMED") / 100.0,
+        2,
+    )
+    total_due = cents(plan.total_due_cents) if plan else 0.0
+    remaining = round(max(total_due - confirmed, 0.0), 2)
+    declared_ref = (report.declared_reference or "").strip()
+    duplicate_reference = False
+    if declared_ref:
+        duplicate_reference = (
+            db.query(PaymentReportRecord.id)
+            .filter(
+                PaymentReportRecord.tenant_id == tenant_id,
+                PaymentReportRecord.id != report.id,
+                PaymentReportRecord.review_status == "CONFIRMED",
+                PaymentReportRecord.verified_reference == declared_ref,
+            )
+            .first()
+            is not None
+        )
+    expected_pix = cents(pix_alloc.amount_cents) if pix_alloc else None
+    declared_amount = round(float(report.declared_amount or 0), 2)
+    amount_matches = expected_pix is not None and abs(declared_amount - expected_pix) < 0.005
+    return {
+        "report_id": report.id,
+        "order_codigo": report.order_codigo,
+        "review_status": report.review_status,
+        "declared_sender_name": report.declared_sender_name,
+        "declared_origin_bank": report.declared_origin_bank,
+        "declared_amount": declared_amount,
+        "declared_reference": declared_ref,
+        "expected_pix_amount": expected_pix,
+        "total_due": total_due,
+        "plan_status": plan.status if plan else None,
+        "remaining_card": round(
+            sum(
+                cents(a.amount_cents)
+                for a in allocations
+                if a.method == "CARD" and a.status != "CONFIRMED"
+            ),
+            2,
+        ),
+        "remaining_cash": round(
+            sum(
+                cents(a.amount_cents)
+                for a in allocations
+                if a.method == "CASH" and a.status != "CONFIRMED"
+            ),
+            2,
+        ),
+        "confirmed_total": confirmed,
+        "pending_balance": remaining,
+        "duplicate_reference": duplicate_reference,
+        "amount_matches_expected": amount_matches,
+        "recommendation": "REVIEW_HUMAN",
+        "requires_human_confirmation": True,
+        "agent_can_write": False,
+    }
+
+
+def get_pix_review_queue(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    """Fila de conferência PIX — somente leitura, sem dados bancários de terceiros."""
+    from app.infrastructure.repositories.payment_model import PaymentReportRecord
+
+    status = str(args.get("status") or "PENDING").upper()
+    limit = min(max(int(args.get("limit", 20)), 1), 50)
+    with rt.session() as db:
+        q = db.query(PaymentReportRecord).filter(
+            PaymentReportRecord.tenant_id == rt.tenant_id
+        )
+        if status != "ALL":
+            q = q.filter(PaymentReportRecord.review_status == status)
+        reports = q.order_by(PaymentReportRecord.submitted_at.desc()).limit(limit).all()
+        items = [_pix_report_state(db, rt.tenant_id, r) for r in reports]
+    return {
+        "count": len(items),
+        "items": items,
+        "read_only": True,
+        "agent_can_write": False,
+    }
+
+
+def get_pix_report_analysis(rt: ToolRuntime, args: Dict[str, Any]) -> Dict[str, Any]:
+    from app.infrastructure.repositories.payment_model import PaymentReportRecord
+
+    report_id = str(args.get("report_id") or "").strip()
+    with rt.session() as db:
+        report = (
+            db.query(PaymentReportRecord)
+            .filter(
+                PaymentReportRecord.id == report_id,
+                PaymentReportRecord.tenant_id == rt.tenant_id,
+            )
+            .first()
+        )
+        if report is None:
+            return {"found": False, "report_id": report_id, "read_only": True}
+        state = _pix_report_state(db, rt.tenant_id, report)
+    flags = []
+    if state["duplicate_reference"]:
+        flags.append("REFERENCIA_DUPLICADA")
+    if state["expected_pix_amount"] is None:
+        flags.append("SEM_ALOCACAO_PIX")
+    elif not state["amount_matches_expected"]:
+        flags.append("VALOR_DIVERGENTE")
+    state["flags"] = flags
+    state["found"] = True
+    state["read_only"] = True
+    state["summary"] = (
+        "Revisão humana obrigatória: a IA apenas compara dados e nunca confirma, "
+        "rejeita, altera valores ou movimenta dinheiro."
+    )
+    return state
+
+
 HANDLERS = {
     "search_customers": search_customers,
     "get_customer_profile": get_customer_profile,
@@ -1165,4 +1308,6 @@ HANDLERS = {
     "get_delivery_rules": get_delivery_rules,
     "prepare_sales_quote": prepare_sales_quote,
     "create_sales_order": create_sales_order,
+    "get_pix_review_queue": get_pix_review_queue,
+    "get_pix_report_analysis": get_pix_report_analysis,
 }

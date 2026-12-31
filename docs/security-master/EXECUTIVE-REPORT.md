@@ -388,3 +388,28 @@ gates** até decisão formal do proprietário e evidências exigidas.
   Server nem substituem homologação formal dos gates.
 - Nenhuma afirmação de “100% seguro”, “LGPD garantida” ou “tudo homologado” deve
   ser feita com base nesta auditoria.
+
+---
+
+## Atualização 2026-12-31 — Missão PIX / GasFlow Pay Core
+
+## Atualização 2026-12-31 — Auditoria PIX e GasFlow Pay Core
+
+- **Observado:** PIX existente era gerador de BR Code estático + webhook HMAC
+  simples, sem PSP real; falhas confirmadas em campo 54 (vírgula), validação
+  TLV/CRC, exposição de chave/documento, rota `/summary` sombreada, transições
+  inválidas, estorno PIX local e webhook sem anti-replay/validação de valor.
+- **Corrigido localmente (sem commit):** BR Code e validador; webhook com
+  `event_id`/timestamp/valor/moeda/recebedor/tenant/limite e inbox
+  `pix_webhook_events`; RBAC `finance.*` e DTO mascarado; estorno PIX bloqueado;
+  máquina de estados; `external_id`/`provider` PIX.
+- **Criado:** `services/gasflow-pay-core/` (Rust) com BR Code, domínio, webhook,
+  API `internal/v1` autenticada e testes; cliente Python desligado por padrão.
+- **Testado:** 78 testes focados Python + 58 regressão; Rust 8 testes em
+  container; benchmark baseline (build 21,61 µs; validate 7,39 µs; HMAC 5,81 µs).
+- **Desconhecido/bloqueado:** PSP/instituição, custos, sandbox, liquidação
+  comprovada, conciliação automática, migração em produção, CI/SCA Rust.
+- **Gate P (PIX real) criado e FECHADO** (15 critérios: 3 atendidos localmente,
+  6 parciais, 6 não atendidos). Gates A/B/C/M/R/S permanecem fechados.
+- **Produção não alterada**; nenhum commit, push, merge, deploy ou acesso a
+  credenciais/contas reais.

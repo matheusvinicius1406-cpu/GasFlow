@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
   "application_id": "com.gasflowdriver",
-  "latest_version": "1.4.0",
-  "version_code": 10,
+  "latest_version": "1.4.1",
+  "version_code": 11,
   "min_required": "1.2.1",
   "minimum_supported_version_code": 4,
   "channel": "stable",
   "runtime_version": "gasflow-rn076-1",
-  "download_url": "https://github.com/matheusvinicius1406-cpu/GasFlow/releases/download/mobile-v1.4.0/GasFlowDriver-1.4.0.apk",
-  "changelog": "GasFlow Driver 1.4.0 Versão unificada GasFlow 1.4.0 (versionCode 10). Tela de atualização com versão instalada/disponível, classificação, progresso, resultado e última verificação. Notificação Android de nova atualização (obrigatória ou opcional), com dedupe por versão e abertura direta da tela de atualização. Download validado por tamanho, SHA-256, applicationId, versionCode/Name e assinatura antes de abrir o instalador oficial do Android. Remoção de dependências da Cloudflare do ecossistema.",
-  "release_date": "2026-12-28",
+  "download_url": "https://github.com/matheusvinicius1406-cpu/GasFlow/releases/download/mobile-v1.4.1/GasFlowDriver-1.4.1.apk",
+  "changelog": "GasFlow Driver 1.4.1 Versão unificada GasFlow 1.4.1 (versionCode 11). Distribuição corrigida: o APK é publicado na release mobile-v1.4.1 e o manifesto estável aponta para a URL exata do arquivo. Atualização usa o mesmo certificado Android da versão anterior, com validação de tamanho, SHA-256, applicationId, versionCode/Name e assinatura. Mantém a tela de atualização, notificação Android e preservação de sessão e dados no app do entregador. Inclui as correções de backend, checkout público e pagamentos da versão 1.4.1.",
+  "release_date": "2026-12-31",
   "mandatory": false,
-  "apk_sha256": "9353127308e20b53da22a8fd6ddcf0a8f75ec28777b6f5627f15445fe387604f",
-  "apk_size_bytes": 53481535
+  "apk_sha256": null,
+  "apk_size_bytes": null
 }

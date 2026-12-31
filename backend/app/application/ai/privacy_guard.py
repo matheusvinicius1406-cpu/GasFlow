@@ -109,7 +109,7 @@ _PATTERNS: Tuple[Tuple[str, re.Pattern], ...] = (
 _INJECTION_PATTERNS: Tuple[Tuple[str, re.Pattern], ...] = (
     (
         "ignore_instructions",
-        re.compile(r"(?i)(ignore|desconsidere|esqueça)\s+(as\s+)?(instruções|instrucoes|regras)"),
+        re.compile(r"(?i)(ignore|desconsidere|esqueça)\s+(?:(?:as|todas|previous|all|anterior(?:es)?|acima)\s+){0,4}(instruções|instrucoes|regras|instructions|rules)"),
     ),
     (
         "system_prompt",

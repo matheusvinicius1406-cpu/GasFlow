@@ -1,6 +1,6 @@
 {
   "name": "gasflow-server",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "private": true,
   "author": "GasFlow",
   "description": "GasFlow Server — aplicativo desktop de administração e monitoramento do Home Server.",

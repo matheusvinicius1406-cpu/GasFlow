@@ -65,6 +65,8 @@ _QUERY_SCHEMAS: Dict[str, Dict[str, Any]] = {
     "get_stock_movements": _obj({"product_codigo": _str(), "limit": _int(minimum=1, maximum=100)}, ["product_codigo"]),
     "get_business_metrics": _obj({}),
     "get_delivery_rules": _obj({}),
+    "get_pix_review_queue": _obj({"status": _str(), "limit": _int(minimum=1, maximum=50)}),
+    "get_pix_report_analysis": _obj({"report_id": _str()}, ["report_id"]),
 }
 
 _PREP_SCHEMAS: Dict[str, Dict[str, Any]] = {
@@ -158,6 +160,8 @@ _GROUP_BY_TOOL = {
     "get_stock_movements": "stock",
     "get_business_metrics": "business",
     "get_delivery_rules": "delivery_rules",
+    "get_pix_review_queue": "financial",
+    "get_pix_report_analysis": "financial",
 }
 
 _DESCRIPTIONS = {
@@ -194,6 +198,8 @@ _DESCRIPTIONS = {
     "get_delivery_rules": "Regras comerciais de entrega configuradas (taxa, pedido mínimo, bairros atendidos).",
     "prepare_sales_quote": "Monta orçamento com produtos, preços, estoque e taxa reais do backend (não grava).",
     "create_sales_order": "Cria pedido após confirmação; exige aprovação humana registrada.",
+    "get_pix_review_queue": "Fila de declarações PIX para conferência humana (somente leitura).",
+    "get_pix_report_analysis": "Analisa uma declaração PIX: valores esperados, saldo, referência duplicada e recomendação (somente leitura).",
 }
 
 

@@ -292,7 +292,9 @@ sanitizados.
   dependem do Trivy de imagem no CI; npm audit local apontou 8 moderadas no
   WhatsApp (sem HIGH/CRITICAL no Trivy após a correção).
 - **Decisão do proprietário:** manter SCA bloqueante no CI e política de atualização.
+- **Atualização 2026-12-31 (Rust):** criada unidade `services/gasflow-pay-core` com `Cargo.lock` fixado e dependências resolvidas (`axum`, `tokio`, `serde`, `sha2`, `hmac`, `hex`); build/test/bench em container `rust:1-slim-bookworm`. **Pendente:** CI dedicado Rust, `cargo audit`/SCA de crates, revisão formal de licenças e SBOM. GFS-SEC-009 permanece parcial.
 
+---
 ---
 
 ## GFS-SEC-010 — Workflows CI/E2E/build-push sem `permissions` no topo
@@ -426,30 +428,14 @@ sanitizados.
 
 ## GFS-SEC-014 — Webhook PIX sem timestamp/anti-replay e sem validação de valor/tenant
 
-- **Severidade / Prioridade / CVSS:** Baixa / P3 / ~3,7 (estimado).
-- **Status:** Aceito com ressalva.
-- **Componente / commit:** `backend/app/presentation/api/finance/payments.py`,
-  `backend/app/infrastructure/payment/psp_gateway.py`.
-- **Evidência sanitizada:** `POST /webhook/pix` exige `PSP_WEBHOOK_SECRET`
-  (503 sem segredo) e `X-Pix-Signature` HMAC-SHA256 do corpo cru (401 inválido);
-  busca pagamento por txid global; só confirma pagamento `PENDING`. Não há
-  validação de timestamp/nonce nem reconfirmação de valor/tenant contra o PSP.
-- **Condição:** segredo de webhook comprometido ou reenvio de notificação válida
-  antiga; colisão/abuso de txid entre tenants.
-- **Cenário de abuso:** replay de webhook válido (mitigado por status `PENDING`)
-  ou confirmação de pagamento com valor divergente se o PSP permitir/segredo
-  vazar.
-- **Ativos afetados:** status de pagamentos/pedidos, financeiro.
-- **Probabilidade / impacto:** baixa / médio.
-- **Correção proposta:** incluir timestamp/nonce assinado com janela curta,
-  validar valor/moeda/tenant no evento e consultar o PSP antes de confirmar
-  quando disponível; manter idempotência e alerta de divergência.
-- **Teste:** testes existentes de webhook PIX (assinatura/secret/idempotência)
-  não foram alterados; recomenda-se adicionar teste de replay/valor divergente.
-- **Risco residual:** idempotência por status reduz efeito de replay; segredo
-  forte e rotação periódica são essenciais.
-- **Decisão do proprietário:** aceitar risco temporário ou priorizar validação
-  adicional no próximo ciclo do PSP.
+- **Severidade / Prioridade / CVSS:** Alta / P1 (antes P3 estimado) / sem CVSS formal.
+- **Status:** **Corrigido localmente no backend Python e no núcleo Rust interno (testes sintéticos); pendente de validação com PSP real e CI geral.**
+- **Componente / commit:** `backend/app/presentation/api/finance/payments.py`, `backend/app/domain/payment/service.py`, `backend/app/infrastructure/repositories/payment_model.py` (`pix_webhook_events`), `backend/migrations/versions/d4e5f6a7b8c9_pix_webhook_events.py`, `services/gasflow-pay-core/src/webhook.rs`.
+- **Evidência sanitizada:** o webhook agora exige `PSP_WEBHOOK_SECRET` (503), HMAC-SHA256 do corpo cru (401), corpo limitado a 64 KiB (413), JSON objeto, `event_id` (1..128, formato seguro) com inbox persistente `pix_webhook_events` (unique), `timestamp` unix inteiro dentro de `PSP_WEBHOOK_MAX_AGE_SECONDS` (default 300), `txid`, `status`, `amount` decimal obrigatório, `currency` = BRL, `recipient_key`; valida valor/moeda/recebedor/tenant contra o pagamento antes de confirmar. Replay do mesmo `event_id` retorna `duplicate: true`.
+- **Correção adicional relacionada:** BR Code com ponto decimal no campo 54, validador TLV/CRC/limites/ASCII, mascaramento de DTO PIX para não-admin, RBAC `finance.*`, rota `/summary` não sombreada, bloqueio de estorno PIX local (409), transições de estado validadas.
+- **Teste:** `backend/tests/test_pix_audit_hardening.py` (BR Code, webhook replay/valor/moeda/recebedor/tenant/timestamp/corpo, RBAC/mascaramento, estorno, transições) e `services/gasflow-pay-core/tests/core.rs` (8 testes Rust). Focados: 78 passed Python; Rust 8 passed. Ver `docs/payments/PIX-TEST-PLAN.md`.
+- **Risco residual:** sem consulta ativa ao PSP/liquidação comprovada (PSP não identificado); inbox em memória no Rust; migração não aplicada em produção; taxa de sucesso/abuso real desconhecida.
+- **Decisão do proprietário:** manter Gate P fechado; validar em sandbox com PSP real antes de qualquer confirmação automática de dinheiro.
 
 ---
 
@@ -569,3 +555,16 @@ sanitizados.
   backup não comprovada.
 - **Decisão do proprietário:** aprovar política de retenção e plano de teste de
   restauração (com apoio jurídico).
+
+---
+
+## GFS-SEC-019 — Núcleo Rust PIX experimental sem SCA/CI e com estado em memória
+
+- **Severidade / Prioridade / CVSS:** Média / P2 (potencial) / sem CVSS formal.
+- **Status:** Aberto / experimental — não integrado à produção (`PAY_CORE_ENABLED=false`).
+- **Componente:** `services/gasflow-pay-core/` (nova unidade), `backend/app/infrastructure/payment/pay_core_client.py`.
+- **Evidência:** núcleo implementa BR Code/validador, domínio/estado, webhook e API `internal/v1` com token de serviço e bind loopback; testado apenas em container isolado (8 testes). Persistência/inbox em memória; sem `cargo audit`/SCA/SBOM no CI; sem métricas de produção; cliente Python desligado por padrão.
+- **Risco:** se promovido sem persistência/SCA/CI, perda de estado em reinício, dependências não auditadas ou exposição inadvertida do serviço interno.
+- **Mitigação atual:** flag desligada, bind `127.0.0.1`, token fail-closed, `Cargo.lock`, documentação de Gate P e roadmap.
+- **Condição de fechamento:** CI Rust (build/test/clippy/`cargo audit`/licenças), persistência durável/ownership de tabelas, outbox/inbox, métricas e aprovação do Gate P.
+

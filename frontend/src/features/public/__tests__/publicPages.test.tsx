@@ -186,6 +186,23 @@ function fillOrderCustomer() {
   fireEvent.change(screen.getByLabelText('Produto do item 1'), { target: { value: 'P1' } })
 }
 
+const QUOTE_PIX = {
+  pricing_plan: 'PIX',
+  payment_method: 'PIX',
+  payment_timing: 'ON_DELIVERY',
+  installment_count: 1,
+  subtotal: 110,
+  delivery_fee: 0,
+  discount: 0,
+  base_total: 110,
+  total_due: 110,
+  currency: 'BRL',
+  allocations: [{ method: 'PIX', amount: 110, installments: 1, status: 'PENDING' }],
+  minimum_order: 0,
+  requires_manual_review: true,
+  warnings: [],
+}
+
 const CREATED_ORDER = {
   order_codigo: '654321',
   status: 'PENDING',
@@ -195,9 +212,31 @@ const CREATED_ORDER = {
   discount: 0,
   total: 110,
   payment_method: 'PIX',
+  payment_timing: 'ON_DELIVERY',
+  installments: 1,
   created_at: '2026-12-20T10:00:00',
   tracking_token: 'token-publico',
   tracking_expires_in: 604800,
+  pricing_plan: 'PIX',
+  payment_plan: {
+    pricing_plan: 'PIX',
+    status: 'PENDING',
+    installment_count: 1,
+    total_due: 110,
+    received_total: 0,
+    remaining_balance: 110,
+    fully_paid: false,
+    allocations: [{ method: 'PIX', amount: 110, installments: 1, status: 'PENDING' }],
+  },
+  pix: {
+    amount: 110,
+    status: 'PENDING',
+    copy_paste: '000201PIX-COPY-PASTE-HOMOLOG',
+    qr_code: 'data:image/png;base64,QRDATA',
+    manual_review_required: true,
+    declaration_endpoint: '/public/orders/654321/pix-declaration',
+    notice: 'O pagamento será conferido manualmente pelo administrador.',
+  },
 }
 
 describe('PublicOrderPage', () => {
@@ -205,6 +244,7 @@ describe('PublicOrderPage', () => {
     fetchMock.mockImplementation(async (url: string) => {
       if (url === '/api/public/catalog/products') return jsonResponse(PRODUCTS)
       if (url === '/api/public/catalog/config') return jsonResponse(COMMERCE_CONFIG)
+      if (url === '/api/public/orders/payment-quote') return jsonResponse(QUOTE_PIX)
       if (url === '/api/public/orders') return jsonResponse(CREATED_ORDER, 201)
       throw new Error(`URL inesperada: ${url}`)
     })
@@ -236,10 +276,13 @@ describe('PublicOrderPage', () => {
         bairro: 'Centro',
       },
       items: [{ productCodigo: 'P1', quantity: 1 }],
-      paymentMethod: 'PIX',
+      pricingPlan: 'PIX',
+      paymentTiming: 'ON_DELIVERY',
       lgpdConsent: true,
       website: '',
     })
+    expect(JSON.parse(String((init as RequestInit).body))).not.toHaveProperty('paymentMethod')
+    expect(JSON.parse(String((init as RequestInit).body))).not.toHaveProperty('unit_price')
   })
 
   it('não envia sem declarar ciência do Aviso de Privacidade', async () => {
@@ -265,6 +308,7 @@ describe('PublicOrderPage', () => {
     fetchMock.mockImplementation(async (url: string) => {
       if (url === '/api/public/catalog/products') return jsonResponse(PRODUCTS)
       if (url === '/api/public/catalog/config') return jsonResponse(COMMERCE_CONFIG)
+      if (url === '/api/public/orders/payment-quote') return jsonResponse(QUOTE_PIX)
       if (url === '/api/public/orders') {
         orderAttempts += 1
         if (orderAttempts < 3) return jsonResponse({ detail: 'Falha temporária' }, 500)
@@ -295,6 +339,143 @@ describe('PublicOrderPage', () => {
     expect(keys).toHaveLength(3)
     expect(keys[0]).toBe(keys[1])
     expect(keys[2]).not.toBe(keys[1])
+  })
+
+  it('exibe PIX com QR/copia-e-cola e envia declaração manual vinculada ao token', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/public/catalog/products') return jsonResponse(PRODUCTS)
+      if (url === '/api/public/catalog/config') return jsonResponse(COMMERCE_CONFIG)
+      if (url === '/api/public/orders/payment-quote') return jsonResponse(QUOTE_PIX)
+      if (url === '/api/public/orders') return jsonResponse(CREATED_ORDER, 201)
+      if (url === '/api/public/orders/654321/pix-declaration') {
+        return jsonResponse({
+          success: true,
+          order_codigo: '654321',
+          review_status: 'PENDING',
+          manual_review_required: true,
+          message: 'Declaração recebida.',
+        })
+      }
+      throw new Error(`URL inesperada: ${url}`)
+    })
+    renderWithProviders(<PublicOrderPage />, { route: '/pedir?produto=P1' })
+
+    await screen.findByRole('option', { name: /Gás P13/ })
+    await waitFor(() => expect(screen.getByLabelText('Produto do item 1')).toHaveValue('P1'))
+    fillOrderCustomer()
+    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: /Enviar pedido/ }))
+
+    expect(await screen.findByRole('heading', { name: 'Pagamento via PIX' })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'QR Code para pagamento via PIX' })).toHaveAttribute(
+      'src',
+      'data:image/png;base64,QRDATA',
+    )
+    expect(screen.getByLabelText('PIX copia e cola')).toHaveValue('000201PIX-COPY-PASTE-HOMOLOG')
+    expect(screen.getByText(/conferido manualmente/)).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('Nome de quem pagou o PIX'), {
+      target: { value: 'Maria Silva' },
+    })
+    fireEvent.change(screen.getByLabelText('Banco de origem (opcional)'), {
+      target: { value: 'Banco Teste' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Informar pagamento PIX' }))
+
+    expect(await screen.findByText(/aguardando análise manual/)).toBeInTheDocument()
+    const declarationCalls = postCalls('/pix-declaration')
+    expect(declarationCalls).toHaveLength(1)
+    const [url, init] = declarationCalls[0]!
+    expect(url).toBe('/api/public/orders/654321/pix-declaration')
+    expect(JSON.parse(String((init as RequestInit).body))).toMatchObject({
+      trackingToken: 'token-publico',
+      declaredSenderName: 'Maria Silva',
+      declaredOriginBank: 'Banco Teste',
+      declaredAmount: 110,
+    })
+  })
+
+  it('cota plano dividido no backend e envia plano + valor PIX sem fixar preço', async () => {
+    const configWithCash = {
+      ...COMMERCE_CONFIG,
+      payment_methods: [
+        { code: 'PIX', name: 'PIX' },
+        { code: 'DINHEIRO', name: 'Dinheiro' },
+      ],
+    }
+    const splitQuote = {
+      ...QUOTE_PIX,
+      pricing_plan: 'PIX_DINHEIRO',
+      payment_method: 'PIX',
+      allocations: [
+        { method: 'PIX', amount: 50, installments: 1, status: 'PENDING' },
+        { method: 'CASH', amount: 60, installments: 1, status: 'PENDING_COLLECTION' },
+      ],
+    }
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/public/catalog/products') return jsonResponse(PRODUCTS)
+      if (url === '/api/public/catalog/config') return jsonResponse(configWithCash)
+      if (url === '/api/public/orders/payment-quote') return jsonResponse(splitQuote)
+      if (url === '/api/public/orders') return jsonResponse(CREATED_ORDER, 201)
+      throw new Error(`URL inesperada: ${url}`)
+    })
+    renderWithProviders(<PublicOrderPage />, { route: '/pedir?produto=P1' })
+
+    await screen.findByRole('option', { name: /Gás P13/ })
+    await waitFor(() => expect(screen.getByLabelText('Produto do item 1')).toHaveValue('P1'))
+    fillOrderCustomer()
+    fireEvent.change(screen.getByLabelText('Forma de pagamento'), {
+      target: { value: 'PIX_DINHEIRO' },
+    })
+    fireEvent.change(screen.getByLabelText('Valor a pagar via PIX (R$)'), {
+      target: { value: '50' },
+    })
+    await waitFor(() => {
+      const bodies = postCalls('/payment-quote').map(([, init]) =>
+        JSON.parse(String((init as RequestInit).body)),
+      )
+      expect(
+        bodies.some(
+          (body) =>
+            body.pricingPlan === 'PIX_DINHEIRO' && body.pixAmount === 50,
+        ),
+      ).toBe(true)
+    })
+    expect(await screen.findByText(/Valor calculado pela loja/)).toBeInTheDocument()
+    expect(screen.getByText('PIX + dinheiro na entrega')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: /Enviar pedido/ }))
+    expect(await screen.findByText('Pedido recebido')).toBeInTheDocument()
+    const calls = postCalls('/public/orders')
+    expect(calls).toHaveLength(1)
+    expect(JSON.parse(String((calls[0]![1] as RequestInit).body))).toMatchObject({
+      pricingPlan: 'PIX_DINHEIRO',
+      pixAmount: 50,
+      paymentTiming: 'ON_DELIVERY',
+    })
+  })
+
+  it('bloqueia o pedido quando a cotação oficial é rejeitada pelo backend', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/public/catalog/products') return jsonResponse(PRODUCTS)
+      if (url === '/api/public/catalog/config') return jsonResponse(COMMERCE_CONFIG)
+      if (url === '/api/public/orders/payment-quote') {
+        return jsonResponse({ detail: 'Plano indisponível para este pedido.' }, 422)
+      }
+      if (url === '/api/public/orders') return jsonResponse(CREATED_ORDER, 201)
+      throw new Error(`URL inesperada: ${url}`)
+    })
+    renderWithProviders(<PublicOrderPage />, { route: '/pedir' })
+
+    await screen.findByRole('option', { name: /Gás P13/ })
+    fillOrderCustomer()
+    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: /Enviar pedido/ }))
+
+    const alerts = await screen.findAllByRole('alert')
+    expect(alerts.some((el) => el.textContent?.includes('Plano indisponível'))).toBe(true)
+    expect(postCalls('/public/orders')).toHaveLength(0)
   })
 })
 

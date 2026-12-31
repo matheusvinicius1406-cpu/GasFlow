@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "valid": [
+    {
+      "key": "loja@teste.com",
+      "key_type": "EMAIL",
+      "merchant_name": "GasFlow Distribuidora",
+      "merchant_city": "SAO PAULO",
+      "amount_cents": 15000,
+      "txid": "GASORD123",
+      "description": "",
+      "payload": "00020126360014br.gov.bcb.pix0114loja@teste.com5204000053039865406150.005802BR5921GasFlow Distribuidora6009SAO PAULO62130509GASORD1236304CFD8"
+    },
+    {
+      "key": "123e4567-e89b-12d3-a456-426614174000",
+      "key_type": "RANDOM",
+      "merchant_name": "Açaí do Zé",
+      "merchant_city": "São Paulo",
+      "amount_cents": 9990,
+      "txid": "PED42",
+      "description": "Pedido 42",
+      "payload": "00020126710014br.gov.bcb.pix0136123e4567-e89b-12d3-a456-4266141740000209Pedido 42520400005303986540599.905802BR5910Acai do Ze6009Sao Paulo62090505PED4263046BCC"
+    },
+    {
+      "key": "+5511999999999",
+      "key_type": "PHONE",
+      "merchant_name": "Loja",
+      "merchant_city": "RIO DE JANEIRO",
+      "amount_cents": null,
+      "txid": "***",
+      "description": "",
+      "payload": "00020126360014br.gov.bcb.pix0114+55119999999995204000053039865802BR5904Loja6014RIO DE JANEIRO62070503***630465C0"
+    },
+    {
+      "key": "12345678901",
+      "key_type": "CPF",
+      "merchant_name": "GasFlow",
+      "merchant_city": "SAO PAULO",
+      "amount_cents": 1,
+      "txid": "x-1!",
+      "description": "",
+      "payload": "00020126330014br.gov.bcb.pix01111234567890152040000530398654040.015802BR5907GasFlow6009SAO PAULO62060502X16304D664"
+    }
+  ],
+  "invalid": [
+    {
+      "name": "comma_decimal_with_valid_crc",
+      "payload": "00020126360014br.gov.bcb.pix0114loja@teste.com5204000053039865406150,505802BR5908GasFlowX6009SAO PAULO62070503***63041881"
+    },
+    {
+      "name": "tampered_crc",
+      "payload": "00020126360014br.gov.bcb.pix0114loja@teste.com5204000053039865406150.005802BR5921GasFlow Distribuidora6009SAO PAULO62130509GASORD1236304CFD0"
+    },
+    {
+      "name": "trailing_garbage",
+      "payload": "00020126360014br.gov.bcb.pix0114loja@teste.com5204000053039865406150.005802BR5921GasFlow Distribuidora6009SAO PAULO62130509GASORD1236304CFD800"
+    },
+    {
+      "name": "invalid_currency",
+      "payload": "00020126360014br.gov.bcb.pix0114loja@teste.com520400005303840540510.005802BR5907GasFlow6009SAO PAULO62070503***63044AEA"
+    },
+    {
+      "name": "invalid_country",
+      "payload": "00020126360014br.gov.bcb.pix0114loja@teste.com5204000053039865406150.005802US5921GasFlow Distribuidora6009SAO PAULO62130509GASORD1236304CFD8"
+    },
+    {
+      "name": "invalid_pfi",
+      "payload": "00020226360014br.gov.bcb.pix0114loja@teste.com5204000053039865406150.005802BR5921GasFlow Distribuidora6009SAO PAULO62130509GASORD1236304CFD8"
+    }
+  ]
+}

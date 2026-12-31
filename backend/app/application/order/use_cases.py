@@ -211,7 +211,9 @@ class CreateOrderUseCase:
 
         return delivery_fee, discount, total
 
-    def execute(self, data: dict) -> Order:
+    def execute(self, data: dict, commit: bool = True) -> Order:
+        # commit=False: pedido e itens participam da transação do chamador
+        # (ex.: criação pública já com plano de pagamento).
         # 1. Validate client
         client = self.client_repo.buscar_por_codigo(data["client_codigo"])
         if not client:
@@ -263,11 +265,14 @@ class CreateOrderUseCase:
             updated_at=datetime.utcnow(),
         )
 
-        order = self.order_repo.criar(order)
+        order = self.order_repo.criar(order, commit=commit)
 
         # Save items
         for item in order_items:
-            self.order_item_repo.criar(item)
+            if commit:
+                self.order_item_repo.criar(item)
+            else:
+                self.order_item_repo.criar(item, commit=False)
 
         return order
 

@@ -212,3 +212,20 @@ confiança + STRIDE por superfície. Não houve pentest nem acesso à produção
 - Supõe que provedores externos só são ativados pelo proprietário com avaliação
   contratual/DPA; matriz de provedores registra o que falta confirmar.
 - “Não foram encontrados indícios” não equivale a “não existe vulnerabilidade”.
+
+---
+
+## Atualização 2026-12-31 — Missão PIX / GasFlow Pay Core
+
+## Atualização 2026-12-31 — Superfície PIX / Rust
+
+Detalhamento em `docs/payments/PIX-THREAT-MODEL.md`. Principais ameaças e
+mitigações atuais: webhook forjado (HMAC/503/401), replay (`event_id` + inbox +
+status PENDING), valor/moeda/recebedor/tenant divergentes (400 sem confirmar),
+timestamp expirado (janela configurável), corpo gigante (413), vazamento de
+chave/documento (DTO mascarado + RBAC), transição inválida (máquina de estados),
+estorno PIX local (409), BR Code malformado (validador TLV/CRC/limites + vetores
+Python/Rust), acesso ao núcleo Rust (loopback + token de serviço fail-closed).
+Riscos residuais: sem liquidação comprovada via PSP real; `POST /payments/` ainda
+aceita `amount` do cliente; estado Rust em memória; sem SCA/CI Rust; conciliação
+entre `payments` legado e financeiro FASE 8 pendente.

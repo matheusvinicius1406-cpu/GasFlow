@@ -64,6 +64,26 @@ from app.infrastructure.repositories.product_repository import SQLAlchemyProduct
 
 logger = logging.getLogger("gasflow.public_orders")
 
+# Plano comercial público -> (método canônico do pedido, parcelas do cartão)
+PLAN_ORDER_METHOD = {
+    "PIX": ("PIX", 1),
+    "DINHEIRO": ("DINHEIRO", 1),
+    "CREDITO_1X": ("CREDITO", 1),
+    "CREDITO_2X": ("CREDITO", 2),
+    "PIX_DINHEIRO": ("PIX", 1),
+    "PIX_CREDITO_1X": ("CREDITO", 1),
+    "PIX_CREDITO_2X": ("CREDITO", 2),
+}
+PLAN_REQUIRED_METHODS = {
+    "PIX": ("PIX",),
+    "DINHEIRO": ("DINHEIRO",),
+    "CREDITO_1X": ("CREDITO",),
+    "CREDITO_2X": ("CREDITO",),
+    "PIX_DINHEIRO": ("PIX", "DINHEIRO"),
+    "PIX_CREDITO_1X": ("PIX", "CREDITO"),
+    "PIX_CREDITO_2X": ("PIX", "CREDITO"),
+}
+
 PUBLIC_TENANT_ID = "default"
 PUBLIC_PRIVACY_NOTICE_VERSION = "1.0"
 PUBLIC_ORDER_CHANNEL = "public_order"
@@ -134,6 +154,14 @@ class PublicOrderService:
                 key=lambda i: (i["product_codigo"], str(i["quantity"])),
             ),
             "payment_method": str(payload.get("payment_method") or "").strip().upper() or None,
+            "pricing_plan": str(payload.get("pricing_plan") or "").strip().upper() or None,
+            "pix_amount": (
+                str(payload.get("pix_amount"))
+                if payload.get("pix_amount") not in (None, "")
+                else None
+            ),
+            "installments": payload.get("installments"),
+            "payment_timing": str(payload.get("payment_timing") or "").strip().upper() or None,
             "notes": str(payload.get("notes") or "").strip() or None,
         }
         raw = json.dumps(normalized, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
@@ -266,11 +294,15 @@ class PublicOrderService:
         self,
         use_case: CreateOrderUseCase,
         order_data: Dict[str, Any],
+        *,
+        commit: bool = True,
     ) -> Order:
         """Executa o caso de uso tolerando colisão concorrente de código."""
         for attempt in range(3):
             try:
-                return use_case.execute(order_data)
+                if commit:
+                    return use_case.execute(order_data)
+                return use_case.execute(order_data, commit=False)
             except ValueError as exc:
                 raise PublicOrderError(str(exc)) from exc
             except IntegrityError as exc:
@@ -444,6 +476,441 @@ class PublicOrderService:
         except Exception:  # noqa: BLE001 — sem coordenadas não há regra de distância
             return None
 
+    def _load_public_items(self, items: Any) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+        items_data = [
+            {
+                "product_codigo": str(item.get("product_codigo") or ""),
+                "quantity": item.get("quantity"),
+            }
+            for item in (items or [])
+        ]
+        for item in items or []:
+            # Preço é sempre recalculado pelo backend; qualquer preço
+            # enviado pelo cliente é rejeitado explicitamente.
+            if "unit_price" in item or "preco" in item:
+                raise PublicOrderError("Preço não pode ser informado pelo cliente.")
+        products: Dict[str, Any] = {}
+        for entry in items_data:
+            code = entry["product_codigo"]
+            if not code:
+                raise PublicOrderError("Produto inválido no pedido.")
+            product = self.product_repo.buscar_por_codigo(code)
+            if product is None:
+                raise PublicOrderError(f"Produto {code} não encontrado")
+            products[code] = product
+        return items_data, products
+
+    def _resolve_public_delivery(
+        self,
+        customer: Dict[str, Any],
+        products: Dict[str, Any],
+        items_data: List[Dict[str, Any]],
+        config: Any,
+    ) -> Tuple[List[Dict[str, Any]], Decimal, Optional[Decimal], List[str]]:
+        warnings: List[str] = []
+        route_distance_km: Optional[Decimal] = None
+        depot = self._depot_coordinates()
+        if depot is not None:
+            lat = customer.get("latitude")
+            lng = customer.get("longitude")
+            if lat is None or lng is None:
+                raise PublicOrderError(
+                    "Informe a localização (latitude/longitude) do endereço de entrega."
+                )
+            try:
+                route_distance_km = StreetRouteClient().route_distance_km(
+                    depot, (float(lat), float(lng))
+                )
+            except (RouteUnavailableError, TypeError, ValueError) as exc:
+                raise PublicOrderError(
+                    str(exc)
+                    if isinstance(exc, RouteUnavailableError)
+                    else "Localização de entrega inválida."
+                ) from exc
+            paired = [
+                (products[entry["product_codigo"]], int(entry["quantity"] or 0))
+                for entry in items_data
+            ]
+            kept, water_warnings = apply_water_distance_rule(route_distance_km, paired)
+            warnings.extend(water_warnings)
+            if not kept:
+                raise PublicOrderError(
+                    "Água não está disponível para entregas acima de 2,8 km. "
+                    "Remova o item ou escolha outro endereço."
+                )
+            items_data = [
+                {"product_codigo": product.codigo, "quantity": qty} for product, qty in kept
+            ]
+            delivery_fee = delivery_fee_for_distance(route_distance_km)
+        else:
+            delivery_fee = Decimal(str(config.delivery_fee or 0))
+        return items_data, delivery_fee, route_distance_km, warnings
+
+    def _prepare_plan_context(self, payload: Dict[str, Any]) -> Dict[str, Any]:  # noqa: C901
+        """Valida regras comerciais e calcula a cotação oficial do plano."""
+        from types import SimpleNamespace
+
+        from app.application.commerce.rules import normalize_payment_method
+        from app.domain.payment.plan_pricing import (
+            SUPPORTED_PLANS,
+            PaymentPlanError,
+            build_quote,
+            normalize_pricing_plan,
+        )
+
+        customer = payload.get("customer") or {}
+        items = payload.get("items") or []
+        if not isinstance(customer, dict) or not items:
+            raise PublicOrderError("Pedido inválido.")
+        config = load_commercial_config(self.db, self.tenant_id)
+        block_reason = config.block_reason()
+        if block_reason:
+            raise PublicOrderError(block_reason)
+        bairro = str(customer.get("bairro") or "").strip()
+        if not config.serves_neighborhood(bairro):
+            if bairro:
+                raise PublicOrderError(f"Não entregamos no bairro {bairro}.")
+            raise PublicOrderError("Informe o bairro de entrega.")
+        if not config.is_open_at(now_in_timezone(config.timezone)):
+            raise PublicOrderError(
+                "A loja está fechada neste horário. Tente novamente no horário de funcionamento."
+            )
+
+        raw_plan = payload.get("pricing_plan")
+        if not raw_plan:
+            raise PublicOrderError("Informe o plano de pagamento.")
+        try:
+            plan_name = normalize_pricing_plan(raw_plan, payload.get("installments"))
+            methods, card_installments = SUPPORTED_PLANS[plan_name]
+        except PaymentPlanError as exc:
+            raise PublicOrderError(str(exc)) from exc
+        account_method, order_installments = PLAN_ORDER_METHOD[plan_name]
+        enabled_codes = [option.code for option in config.payment_methods]
+        enabled_norm = {normalize_payment_method(code) for code in enabled_codes}
+        if any(m not in enabled_norm for m in PLAN_REQUIRED_METHODS[plan_name]):
+            raise PublicOrderError("Forma de pagamento indisponível.")
+
+        items_data, products = self._load_public_items(items)
+        is_water_only = all(
+            is_water_product(products[entry["product_codigo"]]) for entry in items_data
+        )
+        try:
+            choice = validate_payment_choice(
+                payload.get("payment_timing"),
+                account_method,
+                installments=order_installments if account_method == "CREDITO" else 1,
+                enabled_codes=enabled_codes,
+                is_water_only=is_water_only,
+            )
+        except PaymentRuleError as exc:
+            raise PublicOrderError(str(exc)) from exc
+        if any(m in methods for m in ("CASH", "CARD")) and choice["timing"] == "PREPAID":
+            raise PublicOrderError(
+                "Pagamento antecipado aceita somente PIX. Escolha PIX ou pagamento na entrega."
+            )
+        payment_method = payment_method_canonical(account_method, enabled_codes)
+        if payment_method is None:
+            raise PublicOrderError("Forma de pagamento indisponível.")
+
+        items_data, delivery_fee, route_distance_km, warnings = self._resolve_public_delivery(
+            customer, products, items_data, config
+        )
+        order_like = SimpleNamespace(
+            items=[
+                SimpleNamespace(
+                    product_codigo=entry["product_codigo"],
+                    quantity=int(entry["quantity"]),
+                )
+                for entry in items_data
+            ],
+            delivery_fee=delivery_fee,
+            discount=Decimal("0.00"),
+        )
+        try:
+            quote = build_quote(
+                order_like,
+                lambda code: products.get(code),
+                plan=plan_name,
+                installments=card_installments,
+                pix_amount=payload.get("pix_amount"),
+            )
+        except (PaymentPlanError, PaymentRuleError) as exc:
+            raise PublicOrderError(str(exc)) from exc
+        if config.minimum_order is not None and quote["subtotal"] < Decimal(str(config.minimum_order)):
+            minimum = Decimal(str(config.minimum_order))
+            raise PublicOrderError(
+                f"Pedido mínimo de R$ {minimum:.2f}. Adicione mais itens para finalizar."
+            )
+        return {
+            "customer": customer,
+            "config": config,
+            "plan_name": plan_name,
+            "card_installments": int(card_installments),
+            "quote": quote,
+            "products": products,
+            "items_data": items_data,
+            "delivery_fee": delivery_fee,
+            "route_distance_km": route_distance_km,
+            "warnings": warnings,
+            "payment_method": payment_method,
+            "payment_timing": str(choice["timing"]),
+            "installments": int(quote["installment_count"]),
+        }
+
+    def quote_public_payment_plan(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Cotação pública do plano — valores sempre calculados pelo backend."""
+        from app.domain.money import money_to_json_number
+        from app.domain.payment.plan_pricing import quote_to_json
+
+        prepared = self._prepare_plan_context(payload)
+        quote_json = quote_to_json(prepared["quote"])
+        return {
+            "pricing_plan": quote_json["pricing_plan"],
+            "payment_method": prepared["payment_method"],
+            "payment_timing": prepared["payment_timing"],
+            "installment_count": quote_json["installment_count"],
+            "subtotal": quote_json["subtotal"],
+            "delivery_fee": quote_json["delivery_fee"],
+            "discount": quote_json["discount"],
+            "base_total": quote_json["base_total"],
+            "total_due": quote_json["total_due"],
+            "currency": quote_json["currency"],
+            "allocations": quote_json["allocations"],
+            "minimum_order": (
+                money_to_json_number(Decimal(str(prepared["config"].minimum_order)))
+                if prepared["config"].minimum_order is not None
+                else None
+            ),
+            "requires_manual_review": any(
+                a["method"] == "PIX" for a in quote_json["allocations"]
+            ),
+            "warnings": prepared["warnings"],
+        }
+
+    def _create_plan_order_internal(  # noqa: C901
+        self,
+        payload: Dict[str, Any],
+        *,
+        ip_address: str,
+        user_agent: str,
+    ) -> Dict[str, Any]:
+        from app.domain.money import money_to_json_number
+
+        prepared = self._prepare_plan_context(payload)
+        customer = prepared["customer"]
+        quote = prepared["quote"]
+        priced_items_data = [
+            {
+                "product_codigo": item["product_codigo"],
+                "quantity": int(item["quantity"]),
+                "unit_price": Decimal(str(item["unit_price"])),
+            }
+            for item in quote["items"]
+        ]
+        config = prepared["config"]
+        use_case = CreateOrderUseCase(
+            order_repo=self.order_repo,
+            order_item_repo=self.order_item_repo,
+            client_repo=self.client_repo,
+            product_repo=self.product_repo,
+            inventory_repo=self.inventory_repo,
+            pricing_repo=self.pricing_repo,
+            blocked_product_terms=config.blocked_product_terms,
+            accept_item_price=True,
+        )
+        try:
+            use_case.validate_items(priced_items_data)
+        except ValueError as exc:
+            raise PublicOrderError(str(exc)) from exc
+        client = self._resolve_client(customer)
+        notes = (str(payload.get("notes") or "").strip() or None)
+        warnings = prepared["warnings"]
+        if warnings:
+            joined = " | ".join(warnings)
+            notes = f"{notes} | {joined}" if notes else joined
+        order_data: Dict[str, Any] = {
+            "client_codigo": client.codigo,
+            "address_snapshot": self._format_address(customer),
+            "items": priced_items_data,
+            "delivery_fee": prepared["delivery_fee"],
+            "payment_method": prepared["payment_method"],
+            "payment_timing": prepared["payment_timing"],
+            "installments": prepared["installments"],
+            "route_distance_km": prepared["route_distance_km"],
+            "source": "WEB",
+            "notes": notes,
+        }
+        # Pedido + itens ficam na transação; o plano (que faz o commit final)
+        # grava plano, alocações, recebível e PIX na mesma transação.
+        created = self._create_order_with_code_retry(use_case, order_data, commit=False)
+        from app.domain.payment.service import PaymentService
+
+        payment_service = PaymentService(db=self.db)
+        try:
+            plan_state = payment_service.create_payment_plan(
+                created.codigo,
+                self.tenant_id,
+                plan=prepared["plan_name"],
+                installments=prepared["card_installments"],
+                pix_amount=payload.get("pix_amount"),
+            )
+        except Exception as exc:
+            try:
+                self.db.rollback()
+            except Exception:
+                logger.exception("public_order.plan_rollback_failed")
+            raise PublicOrderError(str(exc)) from exc
+
+        self._record_privacy_ack(
+            created.codigo,
+            ip_address=ip_address,
+            user_agent=user_agent,
+        )
+        tracking_token = issue_public_order_tracking_token(
+            tenant_id=self.tenant_id,
+            order_codigo=created.codigo,
+        )
+        plan_out = {
+            "pricing_plan": plan_state["plan"]["pricing_plan"],
+            "status": plan_state["plan"]["status"],
+            "installment_count": plan_state["plan"]["installment_count"],
+            "total_due": plan_state["total_due"],
+            "received_total": plan_state["received_total"],
+            "remaining_balance": plan_state["remaining_balance"],
+            "fully_paid": plan_state["fully_paid"],
+            "allocations": [
+                {
+                    "method": alloc["method"],
+                    "amount": alloc["amount_cents"],
+                    "installments": alloc["installments"],
+                    "installment_amount": alloc["installment_amount"],
+                    "status": alloc["status"],
+                }
+                for alloc in plan_state["allocations"]
+            ],
+        }
+        pix_info: Optional[Dict[str, Any]] = None
+        for alloc in plan_state["allocations"]:
+            if alloc["method"] != "PIX":
+                continue
+            payment = payment_service.get_payment(alloc["payment_id"], self.tenant_id)
+            copy_paste = (payment.pix_copy_paste if payment else "") or ""
+            qr_code = ""
+            try:
+                payload_pix = payment_service.generate_pix_payload(
+                    self.tenant_id,
+                    alloc["amount_cents"],
+                    order_codigo=created.codigo,
+                )
+                if payload_pix:
+                    copy_paste = payload_pix.get("br_code") or copy_paste
+                    qr_code = payload_pix.get("qr_code") or ""
+            except ValueError:
+                pass
+            pix_info = {
+                "amount": alloc["amount_cents"],
+                "status": alloc["status"],
+                "copy_paste": copy_paste,
+                "qr_code": qr_code,
+                "manual_review_required": True,
+                "declaration_endpoint": f"/public/orders/{created.codigo}/pix-declaration",
+                "notice": (
+                    "O pagamento será conferido manualmente pelo administrador. "
+                    "O pedido só consta como pago após a confirmação administrativa."
+                ),
+            }
+            break
+        return {
+            "order_codigo": created.codigo,
+            "status": created.status.value,
+            "payment_status": created.payment_status.value,
+            "subtotal": money_to_json_number(created.subtotal),
+            "delivery_fee": money_to_json_number(created.delivery_fee),
+            "discount": money_to_json_number(created.discount),
+            "total": money_to_json_number(created.total),
+            "payment_method": created.payment_method,
+            "payment_timing": created.payment_timing,
+            "installments": created.installments,
+            "installments_amount": (
+                money_to_json_number(split_installments(created.total, created.installments)[0])
+                if created.installments > 1
+                else None
+            ),
+            "route_distance_km": (
+                float(created.route_distance_km)
+                if created.route_distance_km is not None
+                else None
+            ),
+            "warnings": warnings,
+            "created_at": created.created_at.isoformat() if created.created_at else None,
+            "tracking_token": tracking_token,
+            "tracking_expires_in": DEFAULT_TTL_S,
+            "pricing_plan": prepared["plan_name"],
+            "payment_plan": plan_out,
+            "pix": pix_info,
+        }
+
+    def declare_public_pix(  # noqa: C901
+        self,
+        order_codigo: str,
+        payload: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Declaração pública de PIX vinculada ao token do pedido.
+
+        Não confirma liquidação: apenas registra a declaração para conferência
+        manual do administrador.
+        """
+        token_payload = verify_public_order_tracking_token(payload.get("tracking_token") or "")
+        if not token_payload:
+            raise PublicOrderNotFoundError("Link inválido ou expirado.")
+        if str(token_payload.get("t")) != self.tenant_id:
+            raise PublicOrderNotFoundError("Pedido não encontrado.")
+        if str(token_payload.get("o")) != order_codigo:
+            raise PublicOrderNotFoundError("Pedido não encontrado.")
+        from app.domain.payment.service import PaymentService
+
+        service = PaymentService(db=self.db)
+        plan = service.get_plan_for_order(order_codigo, self.tenant_id)
+        if not plan:
+            raise PublicOrderError("Pedido não possui plano de pagamento.")
+        pix_alloc = next(
+            (a for a in plan["allocations"] if a["method"] == "PIX"), None
+        )
+        if not pix_alloc or not pix_alloc.get("payment_id"):
+            raise PublicOrderError("Pedido não possui pagamento PIX.")
+        payment = service.get_payment(pix_alloc["payment_id"], self.tenant_id)
+        if payment is None:
+            raise PublicOrderError("Pagamento PIX não encontrado.")
+        if pix_alloc["status"] == "CONFIRMED" or payment.status.value == "CONFIRMED":
+            raise PublicOrderError("PIX já confirmado.")
+        existing = service.get_payment_reports_for_payment(payment.id, self.tenant_id)
+        if any(r.review_status == "PENDING" for r in existing):
+            raise PublicOrderError("Declaração já está em conferência.")
+        declared_amount = payload.get("declared_amount")
+        if declared_amount in (None, ""):
+            declared_amount = payment.amount
+        try:
+            report = service.create_payment_report(
+                tenant_id=self.tenant_id,
+                payment_id=payment.id,
+                order_id=payment.order_id,
+                order_codigo=order_codigo,
+                declared_sender_name=str(payload.get("declared_sender_name") or "").strip(),
+                declared_origin_bank=str(payload.get("declared_origin_bank") or "").strip(),
+                declared_amount=declared_amount,
+                declared_reference=str(payload.get("declared_reference") or "").strip(),
+                destination_account_id=str(payload.get("destination_account_id") or "").strip(),
+            )
+        except ValueError as exc:
+            raise PublicOrderError(str(exc)) from exc
+        return {
+            "success": True,
+            "order_codigo": order_codigo,
+            "review_status": report.review_status,
+            "manual_review_required": True,
+            "message": "Declaração recebida. O pagamento será conferido manualmente pelo administrador.",
+        }
+
     def _create_order_internal(  # noqa: C901
         self,
         payload: Dict[str, Any],
@@ -451,6 +918,10 @@ class PublicOrderService:
         ip_address: str,
         user_agent: str,
     ) -> Dict[str, Any]:
+        if payload.get("pricing_plan"):
+            return self._create_plan_order_internal(
+                payload, ip_address=ip_address, user_agent=user_agent
+            )
         customer = payload.get("customer") or {}
         items = payload.get("items") or []
         if not isinstance(customer, dict) or not items:

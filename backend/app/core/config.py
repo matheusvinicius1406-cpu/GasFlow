@@ -58,7 +58,7 @@ def env_flag(name: str, default: bool) -> bool:
 
 class Settings(BaseModel):
     app_name: str = "GasFlow"
-    app_version: str = "1.4.0"
+    app_version: str = "1.4.1"
 
     # Environment
     environment: str = os.getenv("ENVIRONMENT", "development")
@@ -305,6 +305,15 @@ class Settings(BaseModel):
     # Secret compartilhado p/ assinar/verificar webhooks do PSP. Vazio =
     # webhook PIX desabilitado (503) — nunca aceitar confirmação sem assinatura.
     psp_webhook_secret: str = os.getenv("PSP_WEBHOOK_SECRET", "")
+    # Janela máxima (segundos) do timestamp assinado no corpo do webhook.
+    psp_webhook_max_age_seconds: int = int(os.getenv("PSP_WEBHOOK_MAX_AGE_SECONDS", "300"))
+
+    # Núcleo Rust interno (services/gasflow-pay-core). DESLIGADO por padrão;
+    # nenhuma rota de produção o utiliza até aprovação do Gate P.
+    pay_core_enabled: bool = os.getenv("PAY_CORE_ENABLED", "false").lower() == "true"
+    pay_core_url: str = os.getenv("PAY_CORE_URL", "http://127.0.0.1:8091")
+    pay_core_internal_token: str = os.getenv("PAY_CORE_INTERNAL_TOKEN", "")
+    pay_core_timeout_seconds: float = float(os.getenv("PAY_CORE_TIMEOUT_SECONDS", "5"))
 
     # ── Scaling / Rate Limiting ─────────────────────────────
     # backend do rate limiter: memory (default, single worker) |

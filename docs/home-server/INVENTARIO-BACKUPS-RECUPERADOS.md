@@ -58,3 +58,14 @@ A última cópia independente (robocopy) foi feita em 26/12/2026:
 - O bundle mais recente no HDD interno (20261230-071805) tem STATUS=COMPLETO.
 - verify-official-backup.ps1 reportou STATUS=OK, LATEST_VALID_BUNDLE=20261230-071805, AGE_HOURS ~1.56 em 30/12/2026.
 - Nenhum bundle foi removido, sobrescrito ou modificado nesta operação.
+
+---
+
+## Atualização 2026-12-31 — Missão PIX / GasFlow Pay Core
+
+## Revalidação complementar — 2026-12-31 (somente leitura)
+
+- Disco 1 `Mass Storage Device`, serial `116AC2101219`, 120.034.122.752 bytes, GPT Healthy/Online; partição Z: 120.016.863.232 bytes (offset 16.777.216). Volume Z: sem FileSystem, `Size 0`, `SizeRemaining 0`, `OperationalStatus Unknown`, `Test-Path Z:\` = `False`, listagem inacessível.
+- Eventos (últimos 30 dias): **310** `disk 51` em Harddisk1 (aumento de 273 no diagnóstico anterior; mais recente 28/12/2026 08:15:43), 1 `disk 11`; `Ntfs 55` em Z: 29/12/2026 16:05:34 (corrupção, exige verificação offline); `Ntfs 130` 29/12/2026 16:05:30; `Ntfs 98` de 31/12/2026 referem-se a outro volume (C:), não ao SSD externo.
+- Conclusão: diagnóstico anterior **confirmado e agravado**; volume Z: continua inacessível. **Desconhecido:** integridade dos dados/backups no SSD e causa raiz. Nenhum reparo, formatação, `chkdsk`, escrita, restauração ou alteração de arquivo foi realizada. Recomenda-se recuperação profissional e teste de cabo/porta somente leitura.
+- Detalhes em `docs/home-server/SSD-RECHECK-Z.md`.

@@ -43,10 +43,13 @@ class SQLAlchemyOrderItemRepository(TenantMixin, OrderItemRepository):
             subtotal=entity.subtotal or (entity.quantity * entity.unit_price),
         )
 
-    def criar(self, item: OrderItem) -> OrderItem:
+    def criar(self, item: OrderItem, commit: bool = True) -> OrderItem:
         model = self._to_model(item)
         self.db.add(model)
-        self.db.commit()
+        if commit:
+            self.db.commit()
+        else:
+            self.db.flush()
         self.db.refresh(model)
         return self._to_entity(model)
 

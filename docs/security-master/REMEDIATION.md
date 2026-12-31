@@ -76,3 +76,18 @@ Comandos detalhados e limitações em `SECURITY-TESTS.md`:
 - As correções são locais e reversíveis, mas **não foram validadas em produção**
   nem substituem pentest, SCA, avaliação jurídica LGPD ou aprovação humana dos
   gates de voz/telefonia/marketing.
+
+---
+
+## Atualização 2026-12-31 — Missão PIX / GasFlow Pay Core
+
+## 5. Atualização 2026-12-31 — Missão PIX
+
+| Achado | Arquivos | Correção | Teste |
+|---|---|---|---|
+| GFS-SEC-014 / PIX-A01..A11 | `pix_service.py`, `models.py`, `service.py`, `payments.py`, `payment_model.py`, `payment_repository.py`, `config.py`, migração `d4e5f6a7b8c9` | BR Code com ponto decimal e validador TLV/CRC/limites; webhook com `event_id`/timestamp/valor/moeda/recebedor/tenant/limite/inbox; RBAC e DTO mascarado; rota `/summary`; estorno PIX bloqueado; transições validadas; `external_id`/`provider` PIX | `test_pix_audit_hardening.py`, `test_psp_gateway.py`, `test_pix_service.py`, `test_payment_persistence.py`: 78 passed; regressão finance/contrato 58 passed |
+| GFS-SEC-019 (novo) | `services/gasflow-pay-core/`, `backend/app/infrastructure/payment/pay_core_client.py` | Núcleo Rust interno experimental: BR Code/validador, domínio/estado, webhook, API `internal/v1` com token, cliente Python desligado | Rust 8 passed em container; cliente testado com `httpx.MockTransport`; benchmark baseline registrado |
+
+Pendências mantidas: PSP real não identificado, custos não aprovados, sem
+sandbox/liquidação/conciliação; Rust sem CI/SCA/persistência durável; migração
+não aplicada em produção; sem commit/push/deploy. Gate P fechado.

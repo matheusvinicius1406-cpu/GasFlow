@@ -72,10 +72,85 @@ export interface PublicOrderItemInput {
   quantity: number
 }
 
+export interface PublicPaymentAllocation {
+  method: 'PIX' | 'CASH' | 'CARD' | string
+  amount: number
+  installments: number
+  installment_amount?: number
+  status?: string
+}
+
+export interface PublicPaymentQuotePayload {
+  customer: PublicOrderCustomer
+  items: PublicOrderItemInput[]
+  pricingPlan: string
+  pixAmount?: number
+  paymentTiming?: string
+  website: string
+}
+
+export interface PublicPaymentQuote {
+  pricing_plan: string
+  payment_method: string
+  payment_timing: string
+  installment_count: number
+  subtotal: number
+  delivery_fee: number
+  discount: number
+  base_total: number
+  total_due: number
+  currency: string
+  allocations: PublicPaymentAllocation[]
+  minimum_order: number | null
+  requires_manual_review: boolean
+  warnings: string[]
+}
+
+export interface PublicPlanSummary {
+  pricing_plan: string
+  status: string
+  installment_count: number
+  total_due: number
+  received_total: number
+  remaining_balance: number
+  fully_paid: boolean
+  allocations: PublicPaymentAllocation[]
+}
+
+export interface PublicPixInfo {
+  amount: number
+  status: string
+  copy_paste: string
+  qr_code?: string
+  manual_review_required: boolean
+  declaration_endpoint: string
+  notice: string
+}
+
+export interface PublicPixDeclarationPayload {
+  trackingToken: string
+  declaredSenderName: string
+  declaredOriginBank?: string
+  declaredAmount?: number
+  declaredReference?: string
+  website?: string
+}
+
+export interface PublicPixDeclarationResult {
+  success: boolean
+  order_codigo: string
+  review_status: string
+  manual_review_required: boolean
+  message: string
+}
+
 export interface PublicOrderCreatePayload {
   customer: PublicOrderCustomer
   items: PublicOrderItemInput[]
   paymentMethod?: string
+  paymentTiming?: string
+  pricingPlan?: string
+  pixAmount?: number
   notes?: string
   lgpdConsent: boolean
   website: string
@@ -90,9 +165,15 @@ export interface PublicOrderCreated {
   discount: number
   total: number
   payment_method: string | null
+  payment_timing?: string | null
+  installments?: number
+  installments_amount?: number | null
   created_at: string | null
   tracking_token: string
   tracking_expires_in: number
+  pricing_plan?: string | null
+  payment_plan?: PublicPlanSummary | null
+  pix?: PublicPixInfo | null
 }
 
 export interface PublicOrderStatus {
@@ -200,6 +281,28 @@ export function createPublicOrder(
     headers: { 'Idempotency-Key': idempotencyKey },
     body: JSON.stringify(payload),
   })
+}
+
+export function fetchPublicPaymentQuote(
+  payload: PublicPaymentQuotePayload,
+): Promise<PublicPaymentQuote> {
+  return request<PublicPaymentQuote>('/public/orders/payment-quote', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function declarePublicPix(
+  orderCodigo: string,
+  payload: PublicPixDeclarationPayload,
+): Promise<PublicPixDeclarationResult> {
+  return request<PublicPixDeclarationResult>(
+    `/public/orders/${encodeURIComponent(orderCodigo)}/pix-declaration`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  )
 }
 
 export function trackPublicOrderByCredentials(

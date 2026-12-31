@@ -10,11 +10,15 @@ import {
   createPublicOrder,
   fetchPublicCatalog,
   fetchPublicCatalogConfig,
+  fetchPublicPaymentQuote,
   type PublicCommerceConfig,
   type PublicOrderCreatePayload,
   type PublicOrderCreated,
+  type PublicPaymentAllocation,
+  type PublicPaymentQuote,
   type PublicProduct,
 } from './publicApi'
+import { PublicPixPaymentPanel } from './PublicPixPaymentPanel'
 import {
   orderStatusLabel,
   paymentStatusLabel,
@@ -48,6 +52,76 @@ const EMPTY_CUSTOMER: CustomerForm = {
 }
 
 const MAX_ITEMS = 10
+
+const PLAN_LABELS: Record<string, string> = {
+  PIX: 'PIX',
+  DINHEIRO: 'Dinheiro na entrega',
+  CREDITO_1X: 'Cartão de crédito à vista',
+  CREDITO_2X: 'Cartão de crédito em 2x',
+  PIX_DINHEIRO: 'PIX + dinheiro na entrega',
+  PIX_CREDITO_1X: 'PIX + cartão de crédito à vista',
+  PIX_CREDITO_2X: 'PIX + cartão de crédito em 2x',
+}
+
+const ALLOCATION_LABELS: Record<string, string> = {
+  PIX: 'PIX',
+  CASH: 'Dinheiro',
+  CARD: 'Cartão',
+}
+
+type QuoteState =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'error'; message: string }
+  | { status: 'ok'; quote: PublicPaymentQuote }
+
+function normalizeMethodCode(code: string): string {
+  const raw = code.trim().toUpperCase().replace(/[\s-]+/g, '_')
+  const aliases: Record<string, string> = {
+    CASH: 'DINHEIRO',
+    DEBIT: 'DEBITO',
+    CARTAO_DEBITO: 'DEBITO',
+    CREDIT: 'CREDITO',
+    CARTAO_CREDITO: 'CREDITO',
+    CARTAO: 'CREDITO',
+  }
+  return aliases[raw] ?? raw
+}
+
+function availablePlansFor(config: PublicCommerceConfig | null): string[] {
+  if (!config) return []
+  const methods = new Set(config.payment_methods.map((option) => normalizeMethodCode(option.code)))
+  const hasPix = methods.has('PIX')
+  const hasCash = methods.has('DINHEIRO')
+  const hasCard = methods.has('CREDITO')
+  const plans: string[] = []
+  if (hasPix) plans.push('PIX')
+  if (hasCash) plans.push('DINHEIRO')
+  if (hasCard) plans.push('CREDITO_1X', 'CREDITO_2X')
+  if (hasPix && hasCash) plans.push('PIX_DINHEIRO')
+  if (hasPix && hasCard) plans.push('PIX_CREDITO_1X', 'PIX_CREDITO_2X')
+  return plans
+}
+
+function allocationLabel(allocation: PublicPaymentAllocation): string {
+  const label = ALLOCATION_LABELS[allocation.method] ?? allocation.method
+  if (allocation.method === 'CARD' && allocation.installments > 1) {
+    return `${label} em ${allocation.installments}x`
+  }
+  return label
+}
+
+function buildCustomerPayload(customer: CustomerForm): PublicOrderCreatePayload['customer'] {
+  return {
+    nome: customer.nome.trim(),
+    telefone: customer.telefone.trim(),
+    rua: customer.rua.trim(),
+    numero: customer.numero.trim(),
+    bairro: customer.bairro.trim(),
+    ...(customer.complemento.trim() ? { complemento: customer.complemento.trim() } : {}),
+    ...(customer.referencia.trim() ? { referencia: customer.referencia.trim() } : {}),
+  }
+}
 
 type CatalogState =
   | { status: 'loading' }
@@ -94,7 +168,6 @@ function validateForm(
     return `Não realizamos entregas no bairro ${customer.bairro.trim()}.`
   }
   if (items.length === 0) return 'Adicione pelo menos um produto ao pedido.'
-  let subtotal = 0
   for (const item of items) {
     if (!item.productCodigo) return 'Selecione um produto em cada item do pedido.'
     const product = catalog.find((p) => p.codigo === item.productCodigo)
@@ -103,10 +176,6 @@ function validateForm(
     if (!/^\d+$/.test(item.quantity.trim()) || quantity < 1 || quantity > 100) {
       return 'Informe uma quantidade entre 1 e 100.'
     }
-    subtotal += product.preco * quantity
-  }
-  if (config.minimum_order != null && config.minimum_order > 0 && subtotal < config.minimum_order) {
-    return `O pedido mínimo para entrega é ${formatCurrency(config.minimum_order)}.`
   }
   if (!consent) return 'É necessário declarar ciência do Aviso de Privacidade.'
   return null
@@ -115,26 +184,22 @@ function validateForm(
 function buildPayload(
   customer: CustomerForm,
   items: ItemForm[],
-  paymentMethod: string,
+  pricingPlan: string,
+  pixAmount: number | undefined,
+  paymentTiming: string,
   notes: string,
   consent: boolean,
   website: string,
 ): PublicOrderCreatePayload {
   return {
-    customer: {
-      nome: customer.nome.trim(),
-      telefone: customer.telefone.trim(),
-      rua: customer.rua.trim(),
-      numero: customer.numero.trim(),
-      bairro: customer.bairro.trim(),
-      ...(customer.complemento.trim() ? { complemento: customer.complemento.trim() } : {}),
-      ...(customer.referencia.trim() ? { referencia: customer.referencia.trim() } : {}),
-    },
+    customer: buildCustomerPayload(customer),
     items: items.map((item) => ({
       productCodigo: item.productCodigo,
       quantity: Number(item.quantity),
     })),
-    ...(paymentMethod ? { paymentMethod } : {}),
+    pricingPlan,
+    ...(pixAmount !== undefined ? { pixAmount } : {}),
+    paymentTiming,
     ...(notes.trim() ? { notes: notes.trim() } : {}),
     lgpdConsent: consent,
     website,
@@ -148,14 +213,18 @@ export function PublicOrderPage() {
 
   const [customer, setCustomer] = useState<CustomerForm>(EMPTY_CUSTOMER)
   const [items, setItems] = useState<ItemForm[]>([{ productCodigo: '', quantity: '1' }])
-  const [paymentMethod, setPaymentMethod] = useState('')
+  const [pricingPlan, setPricingPlan] = useState('')
+  const [pixAmount, setPixAmount] = useState('')
+  const [paymentTiming, setPaymentTiming] = useState<'ON_DELIVERY' | 'PREPAID'>('ON_DELIVERY')
   const [notes, setNotes] = useState('')
   const [consent, setConsent] = useState(false)
   const [website, setWebsite] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
+  const [quoteState, setQuoteState] = useState<QuoteState>({ status: 'idle' })
   const [result, setResult] = useState<PublicOrderCreated | null>(null)
   const keyRef = useRef<{ fingerprint: string; key: string } | null>(null)
+  const quoteSeqRef = useRef(0)
 
   const loadCatalog = useCallback(async () => {
     setCatalog({ status: 'loading' })
@@ -222,27 +291,85 @@ export function PublicOrderPage() {
 
   const products = catalog.status === 'ok' ? catalog.products : []
   const config = catalog.status === 'ok' ? catalog.config : null
-  const paymentOptions = config?.payment_methods ?? []
-  const effectivePaymentMethod = paymentOptions.some((option) => option.code === paymentMethod)
-    ? paymentMethod
-    : (paymentOptions[0]?.code ?? '')
+  const availablePlans = useMemo(() => availablePlansFor(config), [config])
+  const effectivePlan = availablePlans.includes(pricingPlan)
+    ? pricingPlan
+    : (availablePlans[0] ?? '')
+  const isSplitPlan = effectivePlan.startsWith('PIX_')
+  const effectiveTiming = effectivePlan === 'PIX' ? paymentTiming : 'ON_DELIVERY'
   const productsByCode = useMemo(() => {
     const map = new Map<string, PublicProduct>()
     for (const product of products) map.set(product.codigo, product)
     return map
   }, [products])
 
-  const estimatedTotal = useMemo(() => {
-    return items.reduce((sum, item) => {
+  useEffect(() => {
+    if (availablePlans.length > 0 && !availablePlans.includes(pricingPlan)) {
+      setPricingPlan(availablePlans[0]!)
+    }
+  }, [availablePlans, pricingPlan])
+
+  const previewKey = useMemo(() => {
+    if (catalog.status !== 'ok' || !effectivePlan) return ''
+    if (customer.nome.trim().length < 2) return ''
+    const phone = customer.telefone.replace(/\D/g, '')
+    if (phone.length < 10 || phone.length > 13) return ''
+    if (!customer.rua.trim() || !customer.numero.trim() || !customer.bairro.trim()) return ''
+    if (items.length === 0) return ''
+    for (const item of items) {
       const product = productsByCode.get(item.productCodigo)
       const quantity = Number(item.quantity)
-      if (!product || !Number.isFinite(quantity) || quantity <= 0) return sum
-      return sum + product.preco * quantity
-    }, 0)
-  }, [items, productsByCode])
-  const deliveryFee = config?.delivery_fee ?? 0
-  const estimatedTotalWithFee = estimatedTotal > 0 ? estimatedTotal + deliveryFee : 0
+      if (!product || !product.disponivel) return ''
+      if (!/^\d+$/.test(item.quantity.trim()) || quantity < 1 || quantity > 100) return ''
+    }
+    let parsedPix: number | undefined
+    if (isSplitPlan) {
+      parsedPix = Number(pixAmount.replace(',', '.'))
+      if (!Number.isFinite(parsedPix) || parsedPix <= 0) return ''
+    }
+    return JSON.stringify({
+      customer: buildCustomerPayload(customer),
+      items: items.map((item) => ({
+        productCodigo: item.productCodigo,
+        quantity: Number(item.quantity),
+      })),
+      pricingPlan: effectivePlan,
+      ...(parsedPix !== undefined ? { pixAmount: parsedPix } : {}),
+      paymentTiming: effectiveTiming,
+      website,
+    })
+  }, [catalog.status, customer, effectivePlan, effectiveTiming, isSplitPlan, items, pixAmount, productsByCode, website])
 
+  // Prévia oficial calculada pelo backend (nunca preço definitivo local).
+  useEffect(() => {
+    if (!previewKey) {
+      quoteSeqRef.current += 1
+      setQuoteState({ status: 'idle' })
+      return
+    }
+    const seq = ++quoteSeqRef.current
+    setQuoteState({ status: 'loading' })
+    const timer = window.setTimeout(() => {
+      void fetchPublicPaymentQuote(JSON.parse(previewKey))
+        .then((quote) => {
+          if (seq === quoteSeqRef.current) setQuoteState({ status: 'ok', quote })
+        })
+        .catch((err: unknown) => {
+          if (seq === quoteSeqRef.current) {
+            setQuoteState({
+              status: 'error',
+              message: publicErrorMessage(
+                err,
+                'Não foi possível calcular o valor do plano agora.',
+              ),
+            })
+          }
+        })
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [previewKey])
+
+  const activeQuote = quoteState.status === 'ok' ? quoteState.quote : null
   const updateCustomer = (field: keyof CustomerForm, value: string) => {
     setCustomer((prev) => ({ ...prev, [field]: value }))
   }
@@ -262,11 +389,14 @@ export function PublicOrderPage() {
   const resetForm = () => {
     setCustomer(EMPTY_CUSTOMER)
     setItems([{ productCodigo: '', quantity: '1' }])
-    setPaymentMethod('')
+    setPricingPlan('')
+    setPixAmount('')
+    setPaymentTiming('ON_DELIVERY')
     setNotes('')
     setConsent(false)
     setWebsite('')
     setError('')
+    setQuoteState({ status: 'idle' })
     setResult(null)
     keyRef.current = null
   }
@@ -280,12 +410,26 @@ export function PublicOrderPage() {
       setError(validation)
       return
     }
+    if (!effectivePlan) {
+      setError('Nenhuma forma de pagamento disponível no momento.')
+      return
+    }
+    let parsedPix: number | undefined
+    if (isSplitPlan) {
+      parsedPix = Number(pixAmount.replace(',', '.'))
+      if (!Number.isFinite(parsedPix) || parsedPix <= 0) {
+        setError('Informe o valor que deseja pagar via PIX.')
+        return
+      }
+    }
     setError('')
 
     const payload = buildPayload(
       customer,
       items,
-      effectivePaymentMethod,
+      effectivePlan,
+      parsedPix,
+      effectiveTiming,
       notes,
       consent,
       website,
@@ -299,6 +443,17 @@ export function PublicOrderPage() {
 
     setSubmitting(true)
     try {
+      // O backend recalcula a cotação oficial e, em seguida, recalcula de novo
+      // na criação do pedido. O frontend nunca fixa o preço definitivo.
+      const quote = await fetchPublicPaymentQuote({
+        customer: payload.customer,
+        items: payload.items,
+        pricingPlan: effectivePlan,
+        ...(parsedPix !== undefined ? { pixAmount: parsedPix } : {}),
+        paymentTiming: effectiveTiming,
+        website,
+      })
+      setQuoteState({ status: 'ok', quote })
       const created = await createPublicOrder(payload, keyRef.current.key)
       setResult(created)
     } catch (err) {
@@ -366,6 +521,31 @@ export function PublicOrderPage() {
                 </dd>
               </div>
             </dl>
+
+            {result.payment_plan && result.payment_plan.allocations.length > 0 && (
+              <div className="space-y-1 rounded-lg border border-border bg-muted/30 p-4 text-sm">
+                <p className="font-medium text-foreground">Plano de pagamento</p>
+                {result.payment_plan.allocations.map((allocation, index) => (
+                  <div key={index} className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">{allocationLabel(allocation)}</span>
+                    <span className="font-medium text-foreground">
+                      {formatCurrency(allocation.amount)}
+                      {allocation.method === 'CARD' && allocation.installments > 1 && allocation.installment_amount != null
+                        ? ` (${allocation.installments}x de ${formatCurrency(allocation.installment_amount)})`
+                        : ''}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {result.pix && (
+              <PublicPixPaymentPanel
+                orderCodigo={result.order_codigo}
+                trackingToken={result.tracking_token}
+                pix={result.pix}
+              />
+            )}
 
             <p className="text-sm text-muted-foreground">
               Você pode acompanhar agora ou consultar depois em{' '}
@@ -648,23 +828,81 @@ export function PublicOrderPage() {
                 <CardTitle>Pagamento e observações</CardTitle>
               </CardHeader>
               <CardContent className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-1.5">
+                <div className="space-y-1.5 sm:col-span-2">
                   <label htmlFor="order-payment" className="text-sm font-medium text-foreground">
                     Forma de pagamento
                   </label>
-                  <select
-                    id="order-payment"
-                    value={effectivePaymentMethod}
-                    onChange={(e) => setPaymentMethod(e.target.value)}
-                    className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    {paymentOptions.map((option) => (
-                      <option key={option.code} value={option.code}>
-                        {option.name}
-                      </option>
-                    ))}
-                  </select>
+                  {availablePlans.length > 0 ? (
+                    <select
+                      id="order-payment"
+                      value={effectivePlan}
+                      onChange={(e) => {
+                        setPricingPlan(e.target.value)
+                        setPixAmount('')
+                        setPaymentTiming('ON_DELIVERY')
+                      }}
+                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      {availablePlans.map((plan) => (
+                        <option key={plan} value={plan}>
+                          {PLAN_LABELS[plan] ?? plan}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <p className="text-sm text-destructive">
+                      Nenhuma forma de pagamento disponível no momento.
+                    </p>
+                  )}
                 </div>
+
+                {effectivePlan === 'PIX' && (
+                  <div className="space-y-1.5">
+                    <label htmlFor="order-pix-timing" className="text-sm font-medium text-foreground">
+                      Momento do PIX
+                    </label>
+                    <select
+                      id="order-pix-timing"
+                      value={paymentTiming}
+                      onChange={(e) =>
+                        setPaymentTiming(e.target.value === 'PREPAID' ? 'PREPAID' : 'ON_DELIVERY')
+                      }
+                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <option value="ON_DELIVERY">Pagar na entrega</option>
+                      <option value="PREPAID">Pagar agora (antecipado)</option>
+                    </select>
+                  </div>
+                )}
+
+                {isSplitPlan && (
+                  <div className="space-y-1.5">
+                    <label htmlFor="order-pix-amount" className="text-sm font-medium text-foreground">
+                      Valor a pagar via PIX (R$)
+                    </label>
+                    <Input
+                      id="order-pix-amount"
+                      inputMode="decimal"
+                      value={pixAmount}
+                      onChange={(e) => setPixAmount(e.target.value)}
+                      placeholder="Ex.: 50,00"
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      O restante será pago na entrega, conforme o plano escolhido.
+                    </p>
+                  </div>
+                )}
+
+                {quoteState.status === 'error' && (
+                  <p
+                    role="alert"
+                    className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive sm:col-span-2"
+                  >
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>{quoteState.message}</span>
+                  </p>
+                )}
+
                 <div className="space-y-1.5 sm:col-span-2">
                   <label htmlFor="order-notes" className="text-sm font-medium text-foreground">
                     Observações (opcional)
@@ -722,28 +960,63 @@ export function PublicOrderPage() {
                   })}
                 </ul>
                 <div className="border-t border-border pt-3 text-sm">
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between">
-                      <span className="text-muted-foreground">Subtotal estimado</span>
-                      <span className="font-medium text-foreground">
-                        {formatCurrency(estimatedTotal)}
-                      </span>
-                    </div>
-                    {deliveryFee > 0 && (
+                  {activeQuote ? (
+                    <div className="space-y-1">
                       <div className="flex items-center justify-between">
-                        <span className="text-muted-foreground">Taxa de entrega</span>
+                        <span className="text-muted-foreground">Subtotal</span>
                         <span className="font-medium text-foreground">
-                          {formatCurrency(deliveryFee)}
+                          {formatCurrency(activeQuote.subtotal)}
                         </span>
                       </div>
-                    )}
-                    <div className="flex items-center justify-between pt-1">
-                      <span className="text-muted-foreground">Estimativa</span>
-                      <span className="font-display text-lg font-bold text-foreground">
-                        {formatCurrency(estimatedTotalWithFee)}
-                      </span>
+                      {activeQuote.delivery_fee > 0 && (
+                        <div className="flex items-center justify-between">
+                          <span className="text-muted-foreground">Taxa de entrega</span>
+                          <span className="font-medium text-foreground">
+                            {formatCurrency(activeQuote.delivery_fee)}
+                          </span>
+                        </div>
+                      )}
+                      {activeQuote.discount > 0 && (
+                        <div className="flex items-center justify-between">
+                          <span className="text-muted-foreground">Desconto</span>
+                          <span className="font-medium text-foreground">
+                            − {formatCurrency(activeQuote.discount)}
+                          </span>
+                        </div>
+                      )}
+                      {activeQuote.allocations.map((allocation, index) => (
+                        <div key={index} className="flex items-center justify-between text-xs">
+                          <span className="text-muted-foreground">{allocationLabel(allocation)}</span>
+                          <span className="text-muted-foreground">
+                            {formatCurrency(allocation.amount)}
+                            {allocation.method === 'CARD' &&
+                            allocation.installments > 1 &&
+                            allocation.installment_amount != null
+                              ? ` (${allocation.installments}x de ${formatCurrency(allocation.installment_amount)})`
+                              : ''}
+                          </span>
+                        </div>
+                      ))}
+                      <div className="flex items-center justify-between pt-1">
+                        <span className="text-muted-foreground">Total</span>
+                        <span className="font-display text-lg font-bold text-foreground">
+                          {formatCurrency(activeQuote.total_due)}
+                        </span>
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        Valor calculado pela loja. O total é confirmado novamente ao registrar o
+                        pedido.
+                      </p>
                     </div>
-                  </div>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      {quoteState.status === 'loading'
+                        ? 'Calculando o valor oficial...'
+                        : quoteState.status === 'error'
+                          ? 'Não foi possível calcular o valor oficial. Revise os dados e o pagamento.'
+                          : 'Preencha os dados e os produtos para calcular o valor oficial.'}
+                    </p>
+                  )}
                   {config?.minimum_order != null && config.minimum_order > 0 && (
                     <p className="mt-2 text-xs text-muted-foreground">
                       Pedido mínimo: {formatCurrency(config.minimum_order)}.
@@ -775,7 +1048,11 @@ export function PublicOrderPage() {
                   </label>
                 </div>
 
-                <Button type="submit" className="w-full" disabled={submitting}>
+                <Button
+                  type="submit"
+                  className="w-full"
+                  disabled={submitting || availablePlans.length === 0}
+                >
                   <ShoppingCart className="h-4 w-4" />
                   {submitting ? 'Enviando pedido...' : 'Enviar pedido'}
                 </Button>

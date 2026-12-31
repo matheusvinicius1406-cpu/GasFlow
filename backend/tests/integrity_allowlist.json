@@ -42,6 +42,11 @@
     },
     {
       "check": "dado-invisivel",
+      "target": "pix_webhook_events",
+      "reason": "Inbox idempotente de webhooks PIX (event_id único) — infraestrutura interna de pagamento, não exposta em tela; usada pelo PaymentService."
+    },
+    {
+      "check": "dado-invisivel",
       "target": "stock_movements",
       "reason": "Movimentos de estoque expostos via /inventory/{codigo}/movements (o nome na UI difere do da tabela)."
     },

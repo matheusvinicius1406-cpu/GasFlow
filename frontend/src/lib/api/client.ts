@@ -420,6 +420,23 @@ export const api = {
     cancel: (id: string) => apiClient.post(`/payments/${id}/cancel`),
     refund: (id: string) => apiClient.post(`/payments/${id}/refund`),
     summary: () => apiClient.get('/payments/summary'),
+    plans: {
+      quote: (data: unknown) => apiClient.post('/payments/plans/quote', data),
+      create: (data: unknown) => apiClient.post('/payments/plans', data),
+      byOrder: (orderCodigo: string) =>
+        apiClient.get(`/payments/orders/${encodeURIComponent(orderCodigo)}/plan`),
+      settle: (allocationId: string, data: unknown) =>
+        apiClient.post(`/payments/allocations/${encodeURIComponent(allocationId)}/settle`, data),
+    },
+    reports: {
+      list: (params?: { status?: string; limit?: number }) =>
+        apiClient.get('/payments/reports', { params }),
+      forPayment: (paymentId: string) => apiClient.get(`/payments/${paymentId}/reports`),
+      confirm: (paymentId: string, reportId: string, data: unknown) =>
+        apiClient.post(`/payments/${paymentId}/reports/${reportId}/confirm`, data),
+      reject: (paymentId: string, reportId: string, data: unknown) =>
+        apiClient.post(`/payments/${paymentId}/reports/${reportId}/reject`, data),
+    },
   },
 
   // Printer

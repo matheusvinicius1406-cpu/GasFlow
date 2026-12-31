@@ -29,3 +29,11 @@ rede, impressora, USB, descoberta, segurança e atualização.
 ## Fase C — Decisão
 
 Somente após medições reais. Go só entra na comparação se existir agente independente real; evitar Rust e Go para a mesma responsabilidade. Sem autorização e sem POC, nenhuma migração será iniciada.
+
+---
+
+## Atualização 2026-12-31 — Missão PIX / GasFlow Pay Core
+
+## Atualização 2026-12-31 — primeira unidade Rust
+
+Marco inicial: `services/gasflow-pay-core/` (PIX interno experimental, 8 testes Rust em container, benchmark baseline). Planejamento detalhado em `docs/architecture/RUST-MIGRATION-ROADMAP.md`; decisão em `docs/architecture/ADR-PIX-RUST-CORE.md`. Nada promovido a produção.

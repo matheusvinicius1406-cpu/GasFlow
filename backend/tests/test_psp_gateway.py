@@ -6,6 +6,7 @@ DB-less PaymentService (in-memory) injected.
 """
 
 import json
+import time
 
 import pytest
 from fastapi import FastAPI
@@ -123,7 +124,7 @@ def _new_service() -> PaymentService:
 def _inject_service(monkeypatch, service: PaymentService):
     # The route calls get_payment_service() directly (not via Depends), so we
     # patch the binding inside the payments module.
-    monkeypatch.setattr(payments_module, "get_payment_service", lambda: service)
+    monkeypatch.setattr(payments_module, "get_payment_service", lambda *a, **k: service)
 
 
 def _create_pix_payment(service: PaymentService, txid: str):
@@ -136,7 +137,24 @@ def _create_pix_payment(service: PaymentService, txid: str):
         amount=150.0,
         method_code="PIX",
         external_id=txid,
+        pix_key_used="loja@teste.com",
     )
+
+
+def _signed_webhook(secret: str = "segredo", **overrides):
+    payload = {
+        "event_id": "evt-001",
+        "timestamp": int(time.time()),
+        "txid": "GASTX1",
+        "status": "CONFIRMED",
+        "amount": "150.00",
+        "currency": "BRL",
+        "recipient_key": "loja@teste.com",
+    }
+    payload.update(overrides)
+    body = json.dumps(payload).encode()
+    sig = compute_webhook_signature(body, secret)
+    return body, {"X-Pix-Signature": sig}
 
 
 def test_webhook_requires_secret(monkeypatch):
@@ -155,12 +173,9 @@ def test_webhook_rejects_bad_signature(monkeypatch):
     monkeypatch.setattr(settings, "psp_webhook_secret", "segredo")
     _inject_service(monkeypatch, _new_service())
     client = _make_client()
-    body = json.dumps({"txid": "GASX", "status": "CONFIRMED"})
-    r = client.post(
-        "/payments/webhook/pix",
-        content=body,
-        headers={"X-Pix-Signature": "deadbeef"},
-    )
+    body, headers = _signed_webhook(txid="GASX")
+    headers["X-Pix-Signature"] = "deadbeef"
+    r = client.post("/payments/webhook/pix", content=body, headers=headers)
     assert r.status_code == 401
 
 
@@ -174,19 +189,19 @@ def test_webhook_confirms_pending_payment(monkeypatch):
     _inject_service(monkeypatch, service)
 
     client = _make_client()
-    body = json.dumps({"txid": "GASTX1", "status": "CONFIRMED"}).encode()
-    sig = compute_webhook_signature(body, "segredo")
-    r = client.post(
-        "/payments/webhook/pix",
-        content=body,
-        headers={"X-Pix-Signature": sig},
-    )
+    body, headers = _signed_webhook(event_id="evt-confirm-1", txid="GASTX1")
+    r = client.post("/payments/webhook/pix", content=body, headers=headers)
     assert r.status_code == 200
     assert r.json()["success"] is True
 
     updated = service.get_payment(payment.id, "t1")
     assert updated.status == PaymentStatus.CONFIRMED
     assert updated.confirmed_by == "psp-webhook"
+
+    # Replay do mesmo event_id é idempotente e não reconfirma.
+    again = client.post("/payments/webhook/pix", content=body, headers=headers)
+    assert again.status_code == 200
+    assert again.json()["duplicate"] is True
 
 
 def test_webhook_unknown_txid_returns_not_found(monkeypatch):
@@ -195,12 +210,7 @@ def test_webhook_unknown_txid_returns_not_found(monkeypatch):
     monkeypatch.setattr(settings, "psp_webhook_secret", "segredo")
     _inject_service(monkeypatch, _new_service())
     client = _make_client()
-    body = json.dumps({"txid": "NAO-EXISTE"}).encode()
-    sig = compute_webhook_signature(body, "segredo")
-    r = client.post(
-        "/payments/webhook/pix",
-        content=body,
-        headers={"X-Pix-Signature": sig},
-    )
+    body, headers = _signed_webhook(event_id="evt-missing-1", txid="NAO-EXISTE")
+    r = client.post("/payments/webhook/pix", content=body, headers=headers)
     assert r.status_code == 200
     assert r.json() == {"success": False, "reason": "NOT_FOUND", "txid": "NAO-EXISTE"}

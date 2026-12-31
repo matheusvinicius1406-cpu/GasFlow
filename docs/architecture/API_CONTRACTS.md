@@ -115,3 +115,25 @@ para `/app/finance` e `/app/finance?secao=mapa-de-calor`).
 
 Nenhum contrato pré-existente foi alterado ou removido; a Sprint 2.1 adicionou
 apenas contratos públicos novos e os mapeou nos três prefixos existentes.
+
+---
+
+## Atualização 2026-12-31 — Missão PIX / GasFlow Pay Core
+
+## PIX / Pagamentos — atualização 2026-12-31
+
+Rotas Python (`/payments`, RBAC `finance.*`):
+- `GET /payments/methods`, `GET /payments/pix` (`finance.read`; não-admin recebe DTO mascarado).
+- `POST /payments/pix`, `PATCH /payments/pix/{config_id}` (admin; validação de chave PIX na borda, 400).
+- `POST /payments/pix/payload` (`finance.write`; BR Code estático conforme, resposta sem chave completa).
+- `GET /payments/summary` (`finance.read`; rota corrigida para não ser sombreada por `/{payment_id}`).
+- `GET /payments/`, `GET /payments/{payment_id}` (`finance.read`); `POST /payments/` (`finance.write`; método desabilitado → 400).
+- `POST /payments/{payment_id}/confirm` (`finance.receive`); `cancel` (`finance.write`); `refund` (`finance.refund`; PIX/PSP → 409, estorno local só meios manuais).
+- `POST /payments/webhook/pix`: HMAC `X-Pix-Signature`, corpo ≤64 KiB, `event_id`, `timestamp`, `txid`, `status`, `amount`, `currency=BRL`, `recipient_key`, `tenant_id` opcional; 503 sem secret, 401 assinatura, 413 corpo, 400 divergência/campo inválido, 200 confirma/duplicado/NOT_FOUND.
+
+Contrato interno Rust `services/gasflow-pay-core` (`internal/v1`, `X-Internal-Token`, loopback/rede privada, **desligado**):
+- `GET /internal/v1/health`
+- `POST /internal/v1/brcode`, `POST /internal/v1/brcode/validate`
+- `POST /internal/v1/payments` (idempotência), `GET /internal/v1/payments/{id}`
+- `POST /internal/v1/payments/{id}/confirm|cancel|refund` (409 transição/estorno sem confirmação do provedor)
+- `POST /internal/v1/webhooks/pix` (HMAC, timestamp, event_id, validações; 503/413/401/400)
