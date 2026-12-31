@@ -52,9 +52,10 @@ Foram encontrados e **corrigidos localmente** problemas confirmados de:
    e CSP do shell SPA permite `'unsafe-inline'` para o splash; exige migração
    coordenada para cookie httpOnly/SameSite/Origin e CSP forte. Desktop seguro e
    mobile não usam localStorage.
-2. `GFS-SEC-009` (P2, não testado): dependências backend parcialmente sem pin e
-   sem SCA no CI; `pip-audit` não estava disponível e não houve varredura de
-   rede/registro. Nenhum CVE foi afirmado ou descartado.
+2. `GFS-SEC-009` (P2, parcialmente corrigido): o CI já executa Trivy bloqueante
+   para imagens backend/frontend/whatsapp/agent; em 31/12/2026 foram detectadas
+   e corrigidas 4 CVEs HIGH em `ws@8.23.1` no WhatsApp (`ws@8.23.4`). Restam
+   locks com hash no backend, `pip-audit`, Gitleaks/Semgrep e SBOM.
 3. `GFS-SEC-013` (P2, parcial/não testado): controles de IA existem, mas falta
    avaliação adversarial dedicada de prompt injection direta/indireta.
 4. `GFS-SEC-012` (P2 se exposta; Gate C): ponte de telefonia em memória sem
@@ -111,11 +112,12 @@ gates** até decisão formal do proprietário e evidências exigidas.
 - Sem acesso ao Home Server, containers em execução, banco de produção, backups
   reais, Caddy/Zrok/Cloudflare/DNS/portas/firewall; nenhuma verificação do
   estado efetivo de produção.
-- Sem pentest externo, teste de carga/DoS, fuzzing, revisão de código
-  proprietário de dependências ou varredura SCA (`pip-audit`/`npm audit`/Trivy/
-  Gitleaks/Semgrep não executados nesta janela).
-- Sem suíte completa de backend/E2E de frontend/desktop/mobile; suíte backend
-  completa travou/teste de banco preexistente apresentou timeout em execução
+- Sem pentest externo, teste de carga/DoS, fuzzing ou revisão de código
+  proprietário de dependências; `pip-audit`, Gitleaks, Semgrep e SBOM não foram
+  executados. O Trivy de imagens rodou no CI em 31/12/2026 (ver atualização em
+  G.2).
+- Na auditoria inicial, sem suíte completa de backend/E2E de frontend/desktop/
+  mobile; suíte backend completa travou/teste de banco preexistente apresentou timeout em execução
   anterior. Execução direcionada de 336 testes passou.
 - Sem verificação de contratos/DPA/termos, região, suboperadores ou política de
   treinamento de qualquer provedor externo; sem parecer jurídico LGPD.
@@ -138,7 +140,7 @@ gates** até decisão formal do proprietário e evidências exigidas.
 | GFS-SEC-006 | SSRF em `test-connection` de integrações | Média / P2 | Corrigido localmente (residual DNS rebinding) |
 | GFS-SEC-007 | Ausência de `Permissions-Policy` | Baixa / P3 | Corrigido localmente |
 | GFS-SEC-008 | Sessão web em `localStorage` e CSP com inline | Média / P2 | Aberto |
-| GFS-SEC-009 | Dependências sem pin/SCA no CI | Média / P2 | Aberto / não testado |
+| GFS-SEC-009 | Dependências sem pin/SCA no CI | Média / P2 | Parcial: Trivy ativo, CVE `ws` corrigida; backend pip-audit/locks pendentes |
 | GFS-SEC-010 | Workflows sem `permissions` no topo | Baixa / P3 | Corrigido localmente |
 | GFS-SEC-011 | Segredos locais/DEBUG e template `.env.example` | Baixa / P3 | Template corrigido; ambiente local aceito com ressalva |
 | GFS-SEC-012 | Ponte de telefonia sem auth/limites (não exposta) | Média / P2 se exposta | Aberto / Gate C |
@@ -242,9 +244,11 @@ gates** até decisão formal do proprietário e evidências exigidas.
   Caddy sobrescreve `X-GasFlow-Client-IP`, remove `X-Forwarded-For` e filtra
   headers/query sensíveis; HSTS em produção; Android sem cleartext/backup e sem
   trust-all; Electron sandbox/contextIsolation; actions fixadas por SHA.
-- **CI/CD:** `ci.yml`, `e2e.yml` e `build-push.yml` receberam permissões mínimas;
-  falta SCA/secret scanning contínuo (`GFS-SEC-009`) e investigar isolamento de
-  testes (`GFS-SEC-017`). Workflows não foram executados no GitHub nesta missão.
+- **CI/CD:** `ci.yml`, `e2e.yml` e `build-push.yml` receberam permissões mínimas
+  e o job Trivy bloqueante está ativo. Falta secret scanning/SAST contínuo
+  (Gitleaks/Semgrep) e locks com hash no backend (`GFS-SEC-009`). O isolamento
+  de testes (`GFS-SEC-017`) foi corrigido e os workflows foram executados no
+  GitHub em 31/12/2026 (PR #132 e `main`, ver G.2).
 - **Segredos locais:** `.env`, `backend/.env`, `whatsapp/.env`, `relay/.env`,
   `.env.production` e `deploy/home-server/.env.lab` são ignorados e não têm
   commits nos caminhos consultados; ainda existem segredos em texto no disco
@@ -252,9 +256,11 @@ gates** até decisão formal do proprietário e evidências exigidas.
   corrigido para `DEBUG=False`; confirmar `DEBUG=false`,
   `ENVIRONMENT=production`, segredo JWT forte e cofre no host real.
 - **SCA/dependências:** backend com versões não fixas/hashes ausentes e sem
-  `pip-audit`/Trivy/npm audit; nenhum CVE confirmado ou descartado. Antes de
-  release, gerar lock/constraints, executar SCA/secret scan, gerar SBOM e
-  corrigir achados.
+  `pip-audit`; Trivy bloqueante executou no CI em 31/12/2026 e detectou 4 CVEs
+  HIGH em `ws@8.23.1` no WhatsApp, corrigidas para `ws@8.23.4`; `npm audit` local
+  no WhatsApp reportou 8 vulnerabilidades moderadas após a correção. Antes de
+  release, gerar lock/constraints com hashes, executar `pip-audit`/secret scan,
+  gerar SBOM e corrigir achados.
 - **Backups:** scripts usam identidade fora do repositório, mas destino externo,
   criptografia, retenção e restore não foram verificados (GFS-SEC-018).
 
@@ -348,10 +354,35 @@ gates** até decisão formal do proprietário e evidências exigidas.
   ignorados; `git ls-files` não lista perfil nem os novos docs.
 - Nenhum commit, push, deploy ou alteração de produção foi executado.
 
+#### Atualização 31/12/2026 — consolidação global (PR #132 / `main`)
+
+- GFS-SEC-016 corrigido: webhook WhatsApp Cloud lê segredo/verify token por
+  request e limita o corpo a 256 KiB (HTTP 413); 13 testes no arquivo do webhook
+  e 5 em `test_report_fixes.py -k CloudApiWebhook` passaram.
+- GFS-SEC-017 (isolamento): `test_integrations.py` remove a integração cifrada
+  criada no teste; combinação webhook + integrações + credenciais do agente
+  passou com 40 testes e `test_company_context_fail_closed.py` passou isolado
+  com 7 testes. O timeout local da suíte completa não foi reproduzido.
+- CI do PR #132 em `a19cfa9`: Backend com **3663 passed, 41 skipped, 0 failed**,
+  Frontend, WhatsApp, Driver, Agent, Desktop, Migrations, playwright e Trivy
+  verdes. `npm run typecheck` e `npm test` locais no WhatsApp: 198 passed.
+- Commits `dab21ef`, `37509fc` e `a19cfa9` foram integrados via PR #132 (merge
+  `658944d`) e enviados a `origin/main` com push normal, sem force-push.
+- CI da `main` em `658944d`: run `52967507267` (Backend 3663 passed, 41 skipped,
+  0 failed; Frontend, WhatsApp, Driver, Agent, Desktop, Migrations e Trivy
+  verdes), E2E `52967507085` (playwright verde) e Build & Push `52967507077`
+  (imagens no GHCR, sem deploy).
+- Relatórios finais integrados pelo PR #133 (somente docs) após a proteção da
+  `main` exigir PR; branch temporária excluída após o merge.
+- A execução local da suíte completa com `--timeout=120` foi interrompida por
+  timeout no teste de carga `test_contacts_e2e.py::test_10k_ponta_a_ponta...`
+  (desempenho de disco local); o teste passou no runner Linux do CI.
+
 ### G.3 Limitações de evidência
 
 - O `quick_scan.py` é heurístico e não verifica histórico/lógica de negócio;
-  Gitleaks/Semgrep/SCA/pentest não foram executados.
+  Gitleaks, Semgrep, `pip-audit` e pentest não foram executados; o Trivy de
+  imagens foi executado apenas no CI em 31/12/2026.
 - Resultados de testes referem-se ao ambiente local de desenvolvimento com banco
   SQLite descartável; não comprovam comportamento em produção/PostgreSQL/Home
   Server nem substituem homologação formal dos gates.

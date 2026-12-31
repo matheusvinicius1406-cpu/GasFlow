@@ -2,15 +2,16 @@
 
 **Data:** 30/12/2026 (atualizado em 31/12/2026)
 **Repositório:** matheusvinicius1406-cpu/GasFlow
-**Total de PRs analisados:** 132 (54 MERGED, 78 CLOSED, 0 OPEN após a integração do #132)
+**Total de PRs no repositório:** 133 (55 MERGED no GitHub, 78 CLOSED, 0 OPEN após a integração do #133)
 
 ## 1. Resumo de decisões
 
 | Categoria | Quantidade | Descrição |
 |---|---:|---|
-| A — Integrar diretamente | 54 | PRs já mesclados na main (inclui dependabot mesclados e o #132) |
+| A — Integrar diretamente | 53 | PRs históricos já mesclados na main antes desta missão (inclui dependabot mesclados) |
+| B/C — Revisar, corrigir e integrar | 2 | PR #132 (correções GFS-SEC-016/017 e CVEs `ws`) e PR #133 (relatórios finais, somente docs, criado porque a proteção da `main` exige PR) |
 | D — Não integrar | 78 | PRs fechados sem merge (inclui dependabot fechados e PRs paralelos substituídos) |
-| B/C — Corrigir/incorporar parcialmente | 0 | Nenhum PR aberto pendente após 31/12/2026 |
+| **Total** | **133** | 55 MERGED, 78 CLOSED, 0 OPEN |
 
 ## 2. PRs não-Dependabot (análise detalhada)
 
@@ -194,6 +195,16 @@
 - **CI:** verde no PR antes do merge; CI da `main` verificada após o push final.
 - **Arquivos afetados:** backend de segurança/IA/voz/telefonia, testes correspondentes, workflows e relatórios em `docs/`.
 
+### PR #133 — docs: finalize global consolidation report and security evidence
+
+- **Branch de origem:** `docs/consolidation-report-20261231` (temporária, excluída após o merge)
+- **Estado:** MERGED
+- **Decisão:** B/C — Relatórios finais revisados e integrados (somente documentação; criado porque a proteção da `main` rejeitou push direto e exige PR + checks verdes).
+- **Análise técnica:** consolida `GLOBAL-CONSOLIDATION-REPORT.md`, `BRANCH-CONSOLIDATION.md`, este registro e a atualização de evidências do `EXECUTIVE-REPORT.md`; nenhum código de produção alterado.
+- **Riscos:** baixos (docs-only); sem deploy ou alteração de infraestrutura.
+- **CI:** checks do PR verdes antes do merge; `main` atualizada pelo merge do PR.
+- **Arquivos afetados:** `docs/engineering/*` e `docs/security-master/EXECUTIVE-REPORT.md`.
+
 ## 3. Inventário completo de PRs
 
 | # | Título | Branch de origem | Estado | Decisão |
@@ -329,4 +340,5 @@
 | 129 | release: GasFlow 1.4.0 unificado (atualizaÃ§Ã£o crÃ­tica, IA custo zero, sem Cloudflare) | `fix/remediacao-catalogo-p45-ci` | MERGED | A — Integrado |
 | 130 | ci(actions): pin all GitHub Actions to immutable SHAs | `chore/pin-github-actions-sha` | MERGED | A — Integrado |
 | 131 | docs(repo): record Kilo worktree audit and action pinning | `docs/final-security-report` | MERGED | A — Integrado |
-| 132 | chore: consolidacao global GasFlow (seguranca, IA, voz, telefonia, docs) | `consolidation/global-2026-12-30` | MERGED | B/C — Revisado, corrigido e integrado |
+| 132 | chore: consolidacao global GasFlow (seguranca, IA, voz, telefonia, docs) | `consolidation/global-2026-12-30` | MERGED | B/C - Revisado, corrigido e integrado |
+| 133 | docs: finalize global consolidation report and security evidence | `docs/consolidation-report-20261231` | MERGED | B/C - Relatórios finais integrados (docs-only) |
