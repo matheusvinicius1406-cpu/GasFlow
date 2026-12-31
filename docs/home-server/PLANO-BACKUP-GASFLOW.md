@@ -48,8 +48,8 @@ SSD externo (Z:): INACESSÍVEL (corrupção de sistema de arquivos).
 - **Logon:** S4U (sessão 0, sem console — imune a 0xC000013A)
 - **Engine:** WSL2 GasFlow-HS (daemon Docker nativo)
 - **Destino:** C:\GasFlow-Backup-Staging\GasFlow-Backups
-- **Script:** deploy/home-server/backup-internal.sh
-- **Identidade:** backup-internal.identity (serial + GUID + raiz absoluta)
+- **Script:** `deploy/home-server/backup-ssd.sh` executado pelo wrapper gerado por `deploy/home-server/install-backup-internal-task.ps1` (com `GASFLOW_DOCKER_MODE=wsl` e `GASFLOW_BACKUP_IDENTITY=deploy/home-server/backup-internal.identity`); não existe `backup-internal.sh` separado neste repositório.
+- **Identidade:** `deploy/home-server/backup-internal.identity` (serial + GUID + raiz absoluta; arquivo local, não rastreado pelo Git)
 - **Preflight:** verifica disco, GUID, serial, raiz, espaço mínimo (20.480 MB)
 
 ### 4.2 Watchdog (verificação pós-horário)
@@ -200,7 +200,7 @@ O sistema detecta quando o SSD externo desaparece e marca o backup como falho (e
 - docs/home-server/BACKUP_SSD.md — documentação completa do backup no SSD
 - docs/architecture/BACKUP_RECOVERY.md — arquitetura de backup e recuperação
 - deploy/home-server/backup-ssd.sh — script de backup para SSD
-- deploy/home-server/backup-internal.sh — script de backup para HDD interno
+- deploy/home-server/install-backup-internal-task.ps1 — instalador das tarefas de contingência no HDD interno (usa backup-ssd.sh com identidade interna)
 - deploy/home-server/restore-verify-ssd-postgres.sh — restore verificado PostgreSQL
 - deploy/home-server/restore-verify-ssd-whatsapp.sh — restore verificado WhatsApp
 - deploy/home-server/check-scheduled-backup.sh — watchdog

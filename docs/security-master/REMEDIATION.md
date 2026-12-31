@@ -1,9 +1,9 @@
 # REMEDIAÇÃO — GASFLOW SECURITY MASTER
 
-**Data:** 30/12/2026 · **Base:** `main` `d5fb51c4` (versão 1.4.0) + correções
-locais não commitadas.
-**Escopo das mudanças:** apenas worktree local `C:\Dev\GasFlow`; sem commit, push,
-merge, release, deploy, reboot ou alteração de produção/Home Server/Caddy/Zrok/
+**Data:** 30/12/2026 (atualizado em 31/12/2026 na consolidação global) · **Base:**
+`main` `d5fb51c4` (versão 1.4.0) + correções da consolidação global (PR #132).
+**Escopo das mudanças:** worktree local `C:\Dev\GasFlow` e branch de consolidação;
+sem release, deploy, reboot ou alteração de produção/Home Server/Caddy/Zrok/
 Cloudflare/DNS/portas/firewall/containers/volumes/banco/backups.
 **Princípio:** cada correção foi pequena, reversível, testável e feita após
 confirmação no código; nenhum dado real, áudio real ou valor de segredo foi usado.
@@ -21,6 +21,8 @@ confirmação no código; nenhum dado real, áudio real ou valor de segredo foi 
 | GFS-SEC-007 | `backend/app/core/security_headers.py` | Adicionado `Permissions-Policy: camera=(), microphone=(self), geolocation=(self), payment=(), usb=()`. | `test_security_headers_include_permissions_policy`. |
 | GFS-SEC-010 | `.github/workflows/ci.yml`, `.github/workflows/e2e.yml`, `.github/workflows/build-push.yml` | Adicionado `permissions: contents: read` no topo; job `build-and-push` mantém `packages: write` apenas no job para publicar no GHCR. | Revisão YAML/diff; workflow não executado no GitHub nesta missão. |
 | GFS-SEC-011 (template) | `backend/.env.example`, `.gitignore` | Template rastreado passou de `DEBUG=True` para `DEBUG=False`; adicionado `/SECURITY-PROFILE.md` ao `.gitignore` (perfil privado fora do Git, docs sanitizados em `docs/security-master/`). `.env` local ignorado não foi alterado. | `git check-ignore -v SECURITY-PROFILE.md` e `.env`; `git ls-files` confirma que perfil e docs novos não estão versionados nesta missão. |
+| GFS-SEC-016 | `backend/app/presentation/api/whatsapp/cloud_webhook.py`, `backend/tests/test_whatsapp_cloud_webhook_api.py` | Segredo e verify token passaram a ser lidos do ambiente por request (`_app_secret`/`_verify_token`), permitindo rotação sem restart; corpo limitado a 256 KiB (checagem de `Content-Length` antes da leitura e do tamanho efetivo depois → 413); autenticação HMAC extraída em `_authenticate` antes do parsing. Rate limit por IP dedicado não foi adicionado (permanece o limite global/proxy). | `test_body_over_limit_is_413`, `test_secret_rotated_without_reload_uses_new_value`, `test_verify_token_rotated_without_reload_uses_new_value`; arquivo com **13 passed**. |
+| GFS-SEC-017 | `backend/tests/test_integrations.py` | `test_auth_config_fica_cifrado_e_nunca_volta_pela_api` passou a remover a integração cifrada que cria (antes ficava no SQLite de teste com chave efêmera e quebrava `test_integration_agent_credentials.py` com 503). | Execução combinada `test_integrations.py` + `test_integration_agent_credentials.py` + webhook: **40 passed**; `test_company_context_fail_closed.py` isolado: **7 passed**. |
 
 ## 2. Correções/mitigações não aplicadas nesta missão (deferidas com motivo)
 
@@ -32,8 +34,7 @@ confirmação no código; nenhum dado real, áudio real ou valor de segredo foi 
 | GFS-SEC-012 | Aberto/Gate C P2 | `telephony/bridge.py` não tem rota de rede exposta; adicionar autenticação/limites exige decisão de arquitetura do gateway SIP/PBX e contrato de telefonia. | Gate C: autenticação por tronco (mTLS/token), limites de payload/áudio/taxa, estado/timeout por chamada, allowlist, logs sanitizados, testes de abuso e consentimento/gravação. |
 | GFS-SEC-013 | Parcial/não testado P2 | Controles de custo zero/allowlist/aprovação humana existem, mas não há suíte adversarial de prompt injection; criar testes exige definir política de ferramentas/saída e cenários sintéticos. | Suíte de injeção direta/indireta (pedido, produto, mensagem WhatsApp, system prompt), validação de saída, menor privilégio, revisão de propostas suspeitas; manter aprovação humana para escrita. |
 | GFS-SEC-014 | Aceito com ressalva P3 | Adicionar timestamp/nonce/validação de valor/tenant ao webhook PIX exige alinhamento com o PSP e migração de contrato; idempotência por status `PENDING` já limita replay. | Definir assinatura com timestamp/nonce/janela e validação de valor/moeda/tenant; consultar PSP quando possível; testes de replay e divergência; rotação de segredo. |
-| GFS-SEC-016 | Aberto P3 | Hardening do webhook WhatsApp (segredo por request e limite de corpo) requer ajuste de configuração/deploy e teste de corpo grande; Caddy/nginx/rate limit global já reduzem exposição. | Ler segredo dinamicamente, limitar corpo (ex.: 256 KB), rate limit por IP e teste de payload grande/rotação. |
-| GFS-SEC-017 | Aberto P3 (pré-existente) | Falha de isolamento entre módulos de teste (`test_integrations.py` antes de `test_integration_agent_credentials.py`) e timeout de `test_company_context_fail_closed` são preexistentes e não relacionadas às correções de segurança; corrigir exige mexer em fixtures/banco de teste. | Limpar integrações criadas por testes ou isolar por módulo/transação; investigar timeout separadamente; rodar suíte completa na CI. |
+| GFS-SEC-017 (timeout) | Observação P3 | O timeout de `test_company_context_fail_closed` não se reproduziu em 31/12/2026 (7 passed isolado); o isolamento de integrações foi corrigido (linha na seção 1). | Acompanhar na suíte completa/CI; investigar somente se reaparecer. |
 | GFS-SEC-018 | Aberto/não testado P2 | Política única de retenção e teste de restauração de backup exigem decisão do proprietário/apoio jurídico e acesso a ambiente isolado; não houve acesso ao Home Server/backups reais. | Homologar prazos por categoria, rotina de expurgo/anonimização, procedimento de direitos do titular, tratamento de backups e teste periódico de restore sem dados reais. |
 
 ## 3. Documentação e privacidade
@@ -54,9 +55,10 @@ Comandos detalhados e limitações em `SECURITY-TESTS.md`:
 
 - Regressões novas: `11 passed` (`tests/test_security_master_regressions.py`).
 - Suíte direcionada de segurança/IA/voz/integrações: `336 passed` em 15 arquivos.
-- `tests/test_integration_agent_credentials.py` isolado: `8 passed` (a execução
-  combinada após `test_integrations.py` reproduz falha preexistente de isolamento
-  documentada em GFS-SEC-017).
+- Webhook WhatsApp Cloud: `13 passed` (`tests/test_whatsapp_cloud_webhook_api.py`).
+- Isolamento de integrações (GFS-SEC-017): execução combinada
+  `test_whatsapp_cloud_webhook_api.py tests/test_integrations.py tests/test_integration_agent_credentials.py`
+  → `40 passed`; `tests/test_company_context_fail_closed.py` isolado → `7 passed`.
 - Ruff: `All checks passed!`
 - Mypy: `Success: no issues found in 439 source files`
 - `quick_scan.py`: antes/depois registrados em `BASELINE.md` e
@@ -68,9 +70,9 @@ Comandos detalhados e limitações em `SECURITY-TESTS.md`:
 
 ## 5. Reversão e limite de responsabilidade
 
-- Nenhuma alteração foi commitada, enviada ou implantada. A revisão deve ser
-  feita por `git diff`/`git status` no worktree local; não usar reset/checkout
-  destrutivo para preservar as alterações preexistentes de voz/IA.
+- As correções foram commitadas na consolidação global (PR #132) e integradas à
+  `main`; não houve deploy. Revisão por `git log`/`git show`; não usar
+  reset/checkout destrutivo.
 - As correções são locais e reversíveis, mas **não foram validadas em produção**
   nem substituem pentest, SCA, avaliação jurídica LGPD ou aprovação humana dos
   gates de voz/telefonia/marketing.

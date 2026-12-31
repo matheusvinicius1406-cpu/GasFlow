@@ -63,14 +63,16 @@ Foram encontrados e **corrigidos localmente** problemas confirmados de:
 5. `GFS-SEC-014` (P3, aceito com ressalva): webhook PIX sem timestamp/nonce
    explícito e sem validação de valor/tenant; idempotência por status `PENDING`
    reduz replay, mas não elimina o risco.
-6. `GFS-SEC-016` (P3): webhook WhatsApp Cloud lê segredo no import e não limita
-   explicitamente o corpo; assinatura HMAC e fail-closed já existem.
+6. `GFS-SEC-016` (P3): **corrigido localmente** — webhook WhatsApp Cloud lê
+   segredo/verify token por request (rotação sem restart) e limita o corpo a
+   256 KiB (HTTP 413); 13 testes no arquivo do webhook.
 7. `GFS-SEC-018` (P2, não testado): política única de retenção/eliminação e
    teste de restauração de backup não homologados; não houve acesso a
    produção/backups.
-8. `GFS-SEC-017` (P3, pré-existente): falha de isolamento entre módulos de teste
-   de integração e timeout de `test_company_context_fail_closed` na suíte
-   completa; não é vulnerabilidade de produção, mas reduz confiabilidade da CI.
+8. `GFS-SEC-017` (P3, pré-existente): **isolamento corrigido** — o teste de
+   integração cifrada agora remove a integração que cria; combinação de testes
+   passou (40 passed) e `test_company_context_fail_closed` passou isolado
+   (7 passed).
 
 **Conclusão honesta:** as correções reduzem risco confirmado e têm regressões
 verdes (11 testes novos; 336 testes direcionados; Ruff e Mypy limpos), mas
@@ -143,8 +145,8 @@ gates** até decisão formal do proprietário e evidências exigidas.
 | GFS-SEC-013 | Prompt injection/abuso de ferramentas não testado | Média / P2 | Parcial / não testado |
 | GFS-SEC-014 | Webhook PIX sem anti-replay/valor/tenant | Baixa / P3 | Aceito com ressalva |
 | GFS-SEC-015 | Chaves privadas sintéticas de fixture TLS | Informativa / P4 | Informativo/aceito |
-| GFS-SEC-016 | Webhook WhatsApp: segredo no import e corpo sem limite | Baixa / P3 | Aberto |
-| GFS-SEC-017 | Falha de isolamento de testes e timeout preexistente | Baixa / P3 | Aberto (pré-existente) |
+| GFS-SEC-016 | Webhook WhatsApp: segredo no import e corpo sem limite | Baixa / P3 | Corrigido localmente |
+| GFS-SEC-017 | Falha de isolamento de testes e timeout preexistente | Baixa / P3 | Isolamento corrigido; timeout não reproduzido |
 | GFS-SEC-018 | Retenção/eliminação e restore de backup não homologados | Média / P2 | Aberto / não testado |
 
 ### C.2 Correções aplicadas (detalhe em `REMEDIATION.md`)
@@ -285,15 +287,15 @@ gates** até decisão formal do proprietário e evidências exigidas.
 7. **Telefonia (Gate C)**: antes de expor, implementar autenticação de tronco,
    limites de payload/áudio/taxa, timeout/estado por chamada, allowlist e testes
    de abuso; manter `bridge.py` não exposto.
-8. **PIX/WhatsApp (GFS-SEC-014/016)**: avaliar anti-replay/valor/tenant com o
-   PSP; limitar corpo e ler segredo dinamicamente no webhook WhatsApp; testes de
-   replay/rotação/payload grande.
+8. **PIX (GFS-SEC-014)**: avaliar anti-replay/valor/tenant com o PSP; o
+   webhook WhatsApp já foi endurecido (GFS-SEC-016: rotação sem restart, limite
+   de 256 KiB, testes de replay/rotação/payload grande no arquivo do webhook).
 9. **Retenção/backups (GFS-SEC-018)**: homologar prazos por categoria, rotina
    de expurgo/anonimização, procedimento de direitos do titular e teste de
    restore em ambiente isolado sem dados reais.
-10. **Testes (GFS-SEC-017)**: isolar integrações por módulo/transação e
-    investigar `test_company_context_fail_closed`; rodar suíte completa/E2E na
-    CI.
+10. **Testes (GFS-SEC-017)**: isolamento de integrações corrigido; investigar
+    `test_company_context_fail_closed` apenas se o timeout voltar a ocorrer;
+    suíte completa/E2E na CI.
 
 ### Decisões formais que só o proprietário pode tomar
 

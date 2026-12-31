@@ -1,16 +1,16 @@
 # PR REVIEW REGISTER — GASFLOW
 
-**Data:** 30/12/2026
+**Data:** 30/12/2026 (atualizado em 31/12/2026)
 **Repositório:** matheusvinicius1406-cpu/GasFlow
-**Total de PRs analisados:** 131 (53 MERGED, 78 CLOSED, 0 OPEN)
+**Total de PRs analisados:** 132 (54 MERGED, 78 CLOSED, 0 OPEN após a integração do #132)
 
 ## 1. Resumo de decisões
 
 | Categoria | Quantidade | Descrição |
 |---|---:|---|
-| A — Integrar diretamente | 53 | PRs já mesclados na main (inclui dependabot mesclados) |
+| A — Integrar diretamente | 54 | PRs já mesclados na main (inclui dependabot mesclados e o #132) |
 | D — Não integrar | 78 | PRs fechados sem merge (inclui dependabot fechados e PRs paralelos substituídos) |
-| B/C — Corrigir/incorporar parcialmente | 0 | Nenhum PR aberto pendente nesta data |
+| B/C — Corrigir/incorporar parcialmente | 0 | Nenhum PR aberto pendente após 31/12/2026 |
 
 ## 2. PRs não-Dependabot (análise detalhada)
 
@@ -184,6 +184,16 @@
 - **CI:** registrado no GitHub; não reexecutado nesta missão para PRs já fechados.
 - **Arquivos afetados:** consultar o diff do PR no GitHub (não duplicado aqui).
 
+### PR #132 — chore: consolidacao global GasFlow (seguranca, IA, voz, telefonia, docs)
+
+- **Branch de origem:** `consolidation/global-2026-12-30`
+- **Estado:** MERGED (após revisão desta consolidação)
+- **Decisão:** B/C — Revisado, corrigido e integrado (GFS-SEC-016/017 corrigidos e cobertos por testes; restante do escopo preservado).
+- **Análise técnica:** PR aberto e `MERGEABLE`/`CLEAN` na revisão; 5 commits iniciais (`f103cea`, `8c0fa62`, `bfe5f4e`, `ec0d76b`, `2a25332`) com CI completa verde (`Backend`, `Frontend`, `WhatsApp`, `Driver`, `Agent`, `Desktop`, `Migrations`, `playwright`, `Trivy`). Recebeu o commit de hardening do webhook WhatsApp Cloud e isolamento de testes (GFS-SEC-016/017) antes do merge.
+- **Riscos:** baixos; apenas backend/testes/docs alterados; sem deploy ou mudança de infraestrutura.
+- **CI:** verde no PR antes do merge; CI da `main` verificada após o push final.
+- **Arquivos afetados:** backend de segurança/IA/voz/telefonia, testes correspondentes, workflows e relatórios em `docs/`.
+
 ## 3. Inventário completo de PRs
 
 | # | Título | Branch de origem | Estado | Decisão |
@@ -319,3 +329,4 @@
 | 129 | release: GasFlow 1.4.0 unificado (atualizaÃ§Ã£o crÃ­tica, IA custo zero, sem Cloudflare) | `fix/remediacao-catalogo-p45-ci` | MERGED | A — Integrado |
 | 130 | ci(actions): pin all GitHub Actions to immutable SHAs | `chore/pin-github-actions-sha` | MERGED | A — Integrado |
 | 131 | docs(repo): record Kilo worktree audit and action pinning | `docs/final-security-report` | MERGED | A — Integrado |
+| 132 | chore: consolidacao global GasFlow (seguranca, IA, voz, telefonia, docs) | `consolidation/global-2026-12-30` | MERGED | B/C — Revisado, corrigido e integrado |

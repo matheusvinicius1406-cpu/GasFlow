@@ -477,12 +477,15 @@ sanitizados.
 ## GFS-SEC-016 — Webhook WhatsApp Cloud: segredo lido no import e corpo sem limite explícito
 
 - **Severidade / Prioridade / CVSS:** Baixa / P3 / ~2,5 (estimado).
-- **Status:** Aberto (hardening).
+- **Status:** Corrigido localmente (hardening; rate limit por IP dedicado permanece opcional, coberto pelo limite global/proxy).
 - **Componente / commit:** `backend/app/presentation/api/whatsapp/cloud_webhook.py`.
 - **Evidência sanitizada:** `APP_SECRET = os.getenv(...)` e `VERIFY_TOKEN =
   os.getenv(...)` no nível do módulo; `await request.body()` sem limite de
   tamanho; assinatura `X-Hub-Signature-256` validada em tempo constante e
-  fail-closed (503/403).
+  fail-closed (503/403). Correção: segredo e verify token lidos por request
+  (`_app_secret`/`_verify_token`), corpo limitado a 256 KiB (checagem de
+  `Content-Length` antes da leitura e do tamanho real depois, HTTP 413), com
+  autenticação HMAC em `_authenticate` antes do parsing.
 - **Condição:** rotação de segredo exige restart do processo; requisição POST
   enorme na rota pública (se rate limit/proxy não limitar).
 - **Cenário de abuso:** indisponibilidade por corpo gigante ou falha operacional
@@ -492,10 +495,12 @@ sanitizados.
 - **Correção proposta:** ler segredos dinamicamente por request (ou função de
   settings), limitar tamanho do corpo (ex.: 256 KB) e aplicar rate limit por IP
   na rota, mantendo validação de assinatura antes de processar.
-- **Teste:** `test_whatsapp_cloud_webhook_api.py` existente (assinatura/verify).
-- **Risco residual:** mitigado por Caddy/nginx e rate limit global, mas limite
-  explícito na aplicação é recomendado.
-- **Decisão do proprietário:** incluir no próximo ciclo de hardening.
+- **Teste:** `test_whatsapp_cloud_webhook_api.py` (13 testes): assinatura/verify,
+  corpo acima de 256 KiB retorna 413, rotação de segredo e de verify token sem
+  reload passam a valer imediatamente (valor antigo rejeitado).
+- **Risco residual:** não há rate limit dedicado por IP só nesta rota; permanece
+  o limite global do backend e o proxy (Caddy) — aceitável para P3.
+- **Decisão do proprietário:** hardening aplicado nesta consolidação.
 
 ---
 
@@ -503,15 +508,18 @@ sanitizados.
 
 - **Severidade / Prioridade / CVSS:** Baixa / P3 / sem CVSS (qualidade de
   garantia, não vulnerabilidade de produção).
-- **Status:** Aberto (pré-existente).
+- **Status:** Corrigido localmente (isolamento); timeout de `test_company_context_fail_closed` não se reproduziu em 31/12/2026 (7 passed isolado) e segue sob observação na suíte completa.
 - **Componente / commit:** `backend/tests/test_integration_agent_credentials.py`,
-  `backend/tests/test_company_context_fail_closed.py`.
+  `backend/tests/test_company_context_fail_closed.py`,
+  `backend/tests/test_integrations.py`.
 - **Evidência sanitizada:** rodando `test_integrations.py` antes de
   `test_integration_agent_credentials.py`, os 4 testes de credenciais do agente
-  falham com 503 porque integração cifrada deixada por teste anterior usa chave
-  de cifra que não está mais no ambiente; isolado, o arquivo passa 8/8. O teste
-  `test_company_context_fail_closed` apresentou timeout em execução anterior da
-  suíte completa (não relacionado às mudanças de voz/segurança).
+  falhavam com 503 porque integração cifrada deixada por
+  `test_auth_config_fica_cifrado_e_nunca_volta_pela_api` usava chave de cifra que
+  não estava mais no ambiente; isolado, o arquivo passava 8/8. Correção: o teste
+  agora remove a integração cifrada que criou (e o teste de credenciais já
+  limpava a sua). O teste `test_company_context_fail_closed` apresentou timeout
+  em execução anterior da suíte completa; passou isolado em 31/12/2026 (7/7).
 - **Condição:** ordem de execução/limpeza de banco entre módulos de teste; timeout
   de banco no teste citado.
 - **Cenário de abuso:** não é explorável por atacante; reduz confiabilidade da
@@ -520,10 +528,13 @@ sanitizados.
 - **Correção proposta:** limpar integrações criadas por testes de integração ou
   isolar por módulo (transação/rollback), ajustar timeout/fixture do teste de
   contexto; investigar `test_company_context_fail_closed` separadamente.
-- **Teste:** execução combinada documentada em `SECURITY-TESTS.md`.
-- **Risco residual:** suíte completa pode falhar por ordem; não tratar como
-  regressão desta missão.
-- **Decisão do proprietário:** priorizar correção de isolamento na CI.
+- **Teste:** execução combinada em 31/12/2026:
+  `test_whatsapp_cloud_webhook_api.py tests/test_integrations.py tests/test_integration_agent_credentials.py`
+  → 40 passed; `test_company_context_fail_closed.py` isolado → 7 passed.
+- **Risco residual:** outros módulos podem deixar dados no SQLite de teste;
+  a suíte completa segue como validação final.
+- **Decisão do proprietário:** corrigido nesta consolidação; manter a limpeza
+  de integrações nos testes.
 
 ---
 

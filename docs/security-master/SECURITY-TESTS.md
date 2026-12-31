@@ -35,7 +35,9 @@ Executados a partir de `C:\Dev\GasFlow\backend` com
 | 1 | `.\.venv-ci\Scripts\python.exe -m pytest tests\test_security_master_regressions.py -q --timeout=120` (execução final após sanitização das fixtures) | **11 passed in 16.79s** (execução anterior: 18.14s) |
 | 2 | `.\.venv-ci\Scripts\python.exe -m pytest tests\test_security_master_regressions.py tests\test_integrations.py tests\test_ai.py tests\test_ai_security_fixes.py tests\test_ai_provider.py tests\test_voice_call_session.py tests\test_voice_realtime_integration.py tests\test_app_integrity.py tests\test_auth_middleware.py tests\test_auth_negative_matrix.py tests\test_roles_catalog_consistency.py tests\test_cross_tenant_isolation.py tests\test_sec01b_admin_security_closure.py tests\test_sec01c_tenants_platform_scope.py tests\test_security.py -q --timeout=90` (execução final) | **336 passed in 129.50s (0:02:09)** (execução anterior: 97.57s) |
 | 3 | `.\.venv-ci\Scripts\python.exe -m pytest tests\test_integration_agent_credentials.py -q --timeout=90` (isolado) | **8 passed in 6.75s** |
-| 4 | `pytest tests\test_integrations.py tests\test_integration_agent_credentials.py -q --timeout=90` (combinado, para investigar ordem) | Reproduz falha **preexistente** de isolamento: 4 testes de credenciais do agente retornam 503 porque integração cifrada deixada por teste anterior usa chave que não está mais no ambiente; ver GFS-SEC-017. Isolado passa 8/8. |
+| 3b | `.\.venv-ci\Scripts\python.exe -m pytest tests\test_integrations.py tests\test_integration_agent_credentials.py -q` (31/12/2026, após limpeza da integração cifrada em `test_integrations.py`) | **40 passed in 69.93s** junto com `test_whatsapp_cloud_webhook_api.py` (40 = 13 webhook + 19 integrações + 8 agente); isolamento GFS-SEC-017 corrigido. |
+| 3c | `.\.venv-ci\Scripts\python.exe -m pytest tests\test_whatsapp_cloud_webhook_api.py -q` (31/12/2026) | **13 passed in 4.90s** (inclui 413 para corpo > 256 KiB e rotação de segredo/verify token sem reload). |
+| 3d | `.\.venv-ci\Scripts\python.exe -m pytest tests\test_company_context_fail_closed.py -q` (31/12/2026) | **7 passed in 12.87s** (timeout não reproduzido isoladamente). |
 | 5 | `.\.venv-ci\Scripts\python.exe -m ruff check app tests` | **All checks passed!** |
 | 6 | `.\.venv-ci\Scripts\python.exe -m mypy app` | **Success: no issues found in 439 source files** |
 | 7 | `quick_scan.py C:\Dev\GasFlow` (antes/depois) | Antes: 386 candidatos em 11.554 arquivos (1.485 ignorados). Correções iniciais: 389 em 11.556. **Execução final: 385 candidatos em 11.566 arquivos (1.485 ignorados)**. Nenhum candidato novo em `docs/security-master/`, novos testes, `outbound_url.py` ou `voice_call_ws.py`; restantes são `.env` local ignorado, fixtures/testes sintéticos preexistentes, `.venv-ci` e scripts/docs antigos. Nenhum segredo real em arquivo rastreado. |
@@ -60,17 +62,18 @@ Executados a partir de `C:\Dev\GasFlow\backend` com
 | Auditoria de IA | papel sem `ai.use` | 403. |
 | Integrações | `base_url` não HTTP, com userinfo ou host interno | 422 no schema; `test_connection` bloqueia destino privado/loopback/link-local e redirects são validados. |
 | Upload de provas | arquivo acima do limite / tipo inválido / path traversal | Revisão de código confirmou `read(MAX_UPLOAD_BYTES+1)`, validação de imagem e `is_relative_to`/parents; não foram adicionados testes novos nesta missão (ver limitações). |
-| Webhooks | segredo ausente/assinatura inválida | Revisão de código: PIX/WhatsApp/alertas falham fechado (503/401/403) com comparação em tempo constante; testes existentes não foram alterados. |
+| Webhooks | segredo ausente/assinatura inválida; corpo gigante; rotação | PIX/alertas falham fechado (503/401/403) em revisão de código; WhatsApp Cloud tem 13 testes, incluindo 413 para corpo > 256 KiB e rotação de segredo/verify token sem restart (GFS-SEC-016). |
 | Sessão/JWT | `alg` diferente, `exp` ausente, segredo curto em produção | Revisão de código de `jwt_crypto.py`/`operator_token.py`: HS256 fixo, `exp` obrigatório, `ENVIRONMENT=production` exige segredo forte e falha fechado. |
 | CI/CD | `GITHUB_TOKEN` amplo | `permissions: contents: read` no topo dos workflows corrigidos; job de push mantém `packages: write` somente no job. |
 | Segredos | `.env*` locais e `SECURITY-PROFILE.md` | `git check-ignore` confirma bloqueio; histórico consultado dos `.env*` não retornou commits. |
 
 ## 4. O que NÃO foi testado / limitações
 
-- **Suíte backend completa**: não foi concluída nesta janela; em execução
-  anterior, `test_company_context_fail_closed` apresentou timeout preexistente
-  (não atribuído às mudanças atuais sem evidência). A suíte direcionada de 336
-  testes passou.
+- **Suíte backend completa**: em execução final na consolidação de 31/12/2026
+  (resultado registrado em `docs/engineering/GLOBAL-CONSOLIDATION-REPORT.md`);
+  na execução anterior, `test_company_context_fail_closed` apresentou timeout
+  que não se reproduziu isoladamente em 31/12/2026. A suíte direcionada de 336
+  testes passou, somada a 13 testes do webhook e 40 da combinação de integrações.
 - **Nenhum teste E2E de frontend/desktop/mobile** foi executado nesta missão.
 - **Nenhum teste de carga/doS**, pentest externo, fuzzing ou avaliação adversarial
   de prompt injection foi executado.

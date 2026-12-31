@@ -188,6 +188,47 @@ class TestEventReception:
         )
         assert resp.status_code == 400
 
+    def test_body_over_limit_is_413(self, client: TestClient):
+        body = b"x" * (256 * 1024 + 1)
+        resp = client.post(
+            "/whatsapp/cloud-api/webhook",
+            content=body,
+            headers={"X-Hub-Signature-256": _sign(APP_SECRET, body)},
+        )
+        assert resp.status_code == 413
+
+    def test_secret_rotated_without_reload_uses_new_value(self, client: TestClient, monkeypatch):
+        new_secret = "rotated-app-secret"
+        monkeypatch.setenv("WHATSAPP_CLOUD_API_APP_SECRET", new_secret)
+        body = json.dumps(_status_payload()).encode()
+        old_resp = client.post(
+            "/whatsapp/cloud-api/webhook",
+            content=body,
+            headers={"X-Hub-Signature-256": _sign(APP_SECRET, body)},
+        )
+        assert old_resp.status_code == 403
+        new_resp = client.post(
+            "/whatsapp/cloud-api/webhook",
+            content=body,
+            headers={"X-Hub-Signature-256": _sign(new_secret, body)},
+        )
+        assert new_resp.status_code == 200
+
+    def test_verify_token_rotated_without_reload_uses_new_value(self, client: TestClient, monkeypatch):
+        new_token = "rotated-verify-token"
+        monkeypatch.setenv("WHATSAPP_CLOUD_API_VERIFY_TOKEN", new_token)
+        old_resp = client.get(
+            "/whatsapp/cloud-api/webhook",
+            params={"hub.mode": "subscribe", "hub.verify_token": VERIFY_TOKEN, "hub.challenge": "C"},
+        )
+        assert old_resp.status_code == 403
+        new_resp = client.get(
+            "/whatsapp/cloud-api/webhook",
+            params={"hub.mode": "subscribe", "hub.verify_token": new_token, "hub.challenge": "C"},
+        )
+        assert new_resp.status_code == 200
+        assert new_resp.text == "C"
+
 
 class TestFailClosed:
     def test_post_without_secret_is_503(self, client_unconfigured: TestClient):

@@ -21,7 +21,7 @@ import logging
 import os
 
 from fastapi import APIRouter, Request
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
 
 from app.infrastructure.whatsapp_provider.cloud_api_adapter import CloudApiAdapter
 
@@ -29,8 +29,16 @@ logger = logging.getLogger("gasflow.whatsapp.cloud_api.webhook")
 
 router = APIRouter(prefix="/whatsapp/cloud-api", tags=["whatsapp-cloud-api"])
 
-APP_SECRET = os.getenv("WHATSAPP_CLOUD_API_APP_SECRET", "")
-VERIFY_TOKEN = os.getenv("WHATSAPP_CLOUD_API_VERIFY_TOKEN", "")
+MAX_WEBHOOK_BODY_BYTES = 256 * 1024
+
+
+def _app_secret() -> str:
+    # Lido dinamicamente para permitir rotação sem restart do processo.
+    return os.getenv("WHATSAPP_CLOUD_API_APP_SECRET", "")
+
+
+def _verify_token() -> str:
+    return os.getenv("WHATSAPP_CLOUD_API_VERIFY_TOKEN", "")
 
 
 @router.get("/webhook")
@@ -41,10 +49,34 @@ async def verify_subscription(request: Request) -> PlainTextResponse:
     falhas retornam 403.
     """
     params = request.query_params
-    if params.get("hub.mode") == "subscribe" and VERIFY_TOKEN and params.get("hub.verify_token") == VERIFY_TOKEN:
+    verify_token = _verify_token()
+    if params.get("hub.mode") == "subscribe" and verify_token and params.get("hub.verify_token") == verify_token:
         logger.info("[cloud_api.webhook] subscription verified")
         return PlainTextResponse(params.get("hub.challenge", ""), status_code=200)
     return PlainTextResponse("Forbidden", status_code=403)
+
+
+def _declared_too_large(request: Request) -> int | None:
+    raw = request.headers.get("content-length")
+    if raw is None:
+        return None
+    try:
+        declared = int(raw)
+    except ValueError:
+        return None
+    return declared if declared > MAX_WEBHOOK_BODY_BYTES else None
+
+
+def _authenticate(request: Request, body: bytes) -> Response | None:
+    signature = request.headers.get("X-Hub-Signature-256", "")
+    app_secret = _app_secret()
+    if not app_secret:
+        logger.warning("[cloud_api.webhook] rejected: WHATSAPP_CLOUD_API_APP_SECRET not set")
+        return JSON_503()
+    if not signature or not CloudApiAdapter.verify_webhook_signature(app_secret, body, signature):
+        logger.warning("[cloud_api.webhook] invalid signature")
+        return PlainTextResponse("invalid signature", status_code=403)
+    return None
 
 
 @router.post("/webhook")
@@ -59,16 +91,18 @@ async def receive_event(request: Request):
     Cloud API. Meta exige 200 rápido: o processamento é o mesmo já usado
     no gateway HTTP interno; a fila assíncrona continua como evolução.
     """
+    declared = _declared_too_large(request)
+    if declared is not None:
+        logger.warning("[cloud_api.webhook] rejected: declared body too large (%d bytes)", declared)
+        return PlainTextResponse("payload too large", status_code=413)
+
     body = await request.body()
-    signature = request.headers.get("X-Hub-Signature-256", "")
-
-    if not APP_SECRET:
-        logger.warning("[cloud_api.webhook] rejected: WHATSAPP_CLOUD_API_APP_SECRET not set")
-        return JSON_503()
-
-    if not signature or not CloudApiAdapter.verify_webhook_signature(APP_SECRET, body, signature):
-        logger.warning("[cloud_api.webhook] invalid signature")
-        return PlainTextResponse("invalid signature", status_code=403)
+    if len(body) > MAX_WEBHOOK_BODY_BYTES:
+        logger.warning("[cloud_api.webhook] rejected: body too large (%d bytes)", len(body))
+        return PlainTextResponse("payload too large", status_code=413)
+    auth_response = _authenticate(request, body)
+    if auth_response is not None:
+        return auth_response
 
     try:
         payload = await request.json()
@@ -201,6 +235,4 @@ async def _process_and_reply(message: dict) -> bool:
 
 
 def JSON_503():
-    from fastapi.responses import JSONResponse
-
     return JSONResponse({"ok": False, "error": "webhook_not_configured"}, status_code=503)
