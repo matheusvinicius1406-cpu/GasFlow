@@ -14,6 +14,7 @@ on:
   push:
     tags:
       - "mobile-v*"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -97,7 +98,7 @@ jobs:
       - name: Conferir tag × version.json
         run: |
           VERSION=$(node -p "require('./version.json').versionName")
-          if [ "$GITHUB_REF_NAME" != "mobile-v$VERSION" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_NAME" != "mobile-v$VERSION" ]; then
             echo "::error::tag $GITHUB_REF_NAME não corresponde a mobile-v$VERSION (version.json)"
             exit 1
           fi
@@ -157,8 +158,12 @@ jobs:
           BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
 
           # 1. Assinatura
+          # build-tools 36 usa "Signer #1 certificate SHA-256 digest: ..." e
+          # build-tools 37 usa "V2 Signer: certificate SHA-256 digest: ...".
+          # Aceita os dois formatos para não falhar quando o runner atualiza.
           SIGNER=$("$BUILD_TOOLS/apksigner" verify --print-certs "$APK" \
-            | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr -d ':' | tr 'A-F' 'a-f')
+            | sed -n 's/^.*certificate SHA-256 digest: //p' | head -n 1 \
+            | tr -d ':\r' | tr 'A-F' 'a-f')
           if [ "$SIGNER" != "$EXPECTED_SIGNER_SHA256" ]; then
             echo "::error::assinatura divergente: $SIGNER"
             exit 1
@@ -178,7 +183,7 @@ jobs:
       - name: Gerar manifesto estável
         run: |
           VERSION=$(node -p "require('./version.json').versionName")
-          APK_URL="https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/GasFlowDriver-$VERSION.apk"
+          APK_URL="https://github.com/${{ github.repository }}/releases/download/mobile-v$VERSION/GasFlowDriver-$VERSION.apk"
           mkdir -p "$GITHUB_WORKSPACE/dist/mobile"
           cp android/app/build/outputs/apk/release/app-release.apk \
             "$GITHUB_WORKSPACE/dist/GasFlowDriver-$VERSION.apk"

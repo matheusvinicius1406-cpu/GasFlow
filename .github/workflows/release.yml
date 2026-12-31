@@ -232,7 +232,7 @@ jobs:
           $shaFile = Join-Path $exe.DirectoryName "SHA256SUMS.txt"
           "$hash *$($exe.Name)" | Set-Content -Path $shaFile -Encoding ascii -NoNewline
 
-          $sig = Get-AuthenticodeSignature -Path $exe.FullName
+          $sig = Get-AuthenticodeSignature -FilePath $exe.FullName
           $valid = ($sig.Status -eq 'Valid')
           $publisher = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { "n/a" }
           $timestamp = if ($sig.TimeStamperCertificate) { "presente" } else { "ausente" }
