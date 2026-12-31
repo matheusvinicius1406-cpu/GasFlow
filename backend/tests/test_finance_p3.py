@@ -411,13 +411,13 @@ class TestAuditoria:
         assert "payment.refunded" in payment_actions
 
     def test_psp_cancelamento_audita(self, client, admin_token):
+        from tests.order_fixtures import create_persisted_order
+
+        order_codigo, _ = create_persisted_order(client, _auth(admin_token), total=50.0)
         res = client.post(
             "/payments/",
             json={
-                "order_id": "P3-PSP-1",
-                "order_codigo": "P3PSP01",
-                "customer_codigo": "000001",
-                "amount": 50.0,
+                "order_codigo": order_codigo,
                 "method_code": "CASH",
             },
             headers=_auth(admin_token),

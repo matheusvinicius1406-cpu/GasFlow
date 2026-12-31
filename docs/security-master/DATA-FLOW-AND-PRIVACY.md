@@ -181,3 +181,26 @@ Saída para o PSP usa `httpx` com timeout de 30 s.
 - Provedores de IA gratuitos podem usar dados para treinamento conforme termos
   do provedor; por isso o envio de dados reais a IA remota permanece bloqueado
   até decisão formal e, para voz, até os Gates A/B/C.
+
+---
+
+## Atualização 2026-12-31 — Missão PIX / GasFlow Pay Core
+
+## 4. Atualização PIX (2026-12-31)
+
+- **Dados PIX tratados:** chave PIX, nome/documento do titular, cidade, valor,
+  descrição, TXID, BR Code/copy-paste, status, `event_id`, assinatura HMAC,
+  hash SHA-256 do payload do webhook (`pix_webhook_events`), tenant e pagamento.
+- **Minimização:** `GET /payments/pix` mascara chave/documento e remove
+  copy-paste para não-admin (`PixConfig.to_public_dict`); admin recebe DTO
+  completo por necessidade operacional. `POST /payments/pix/payload` não devolve
+  a chave completa.
+- **Webhook:** payload assinado com HMAC-SHA256, janela de timestamp (default
+  300s), `event_id` único persistido em `pix_webhook_events` (hash do payload),
+  limite 64 KiB. Segredo nunca deve ir para log/chat/repositório.
+- **Núcleo Rust:** processa BR Code e metadados de pagamento em memória;
+  nenhuma chamada de rede/PSP real; cliente Python desligado por padrão. Se
+  habilitado no futuro, logs/métricas não devem conter chave completa/segredo.
+- **Retenção/LGPD:** política de retenção de dados PIX e de `pix_webhook_events`
+  não foi juridicamente validada; não há garantia de conformidade LGPD por esta
+  auditoria. Nenhum dado real de titular foi usado nos testes.

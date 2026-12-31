@@ -105,3 +105,13 @@ erDiagram
 5. Migrations de dados grandes devem ser idempotentes e reversíveis.
 6. Atualizar este documento e [Relatório A](../reports/A_AUDITORIA_GLOBAL.md)
    quando o modelo mudar.
+
+---
+
+## Atualização 2026-12-31 — Missão PIX / GasFlow Pay Core
+
+## PIX — atualização 2026-12-31
+
+- Nova tabela `pix_webhook_events` (migração Alembic aditiva e reversível `d4e5f6a7b8c9`, revisa `b8e1f2a3c4d5`): `id`, `event_id` (unique), `txid` (index), `payment_id`, `tenant_id`, `payload_hash`, `outcome`, `received_at`. É inbox idempotente de webhooks PIX; sem tela própria (allowlist de integridade declarada).
+- Migração **não aplicada em produção**. Ownership: escrita via `SQLAlchemyPixWebhookEventRepository`/`PaymentService` no backend Python; núcleo Rust ainda usa estado em memória (sem tabelas).
+- `service_payments`/`payments` (Float legado) e financeiro FASE 8 (`receivables`/`financial_ledger`, `Decimal`/`Numeric`) permanecem separados sem vínculo transacional; convergência é pendência de Gate P.

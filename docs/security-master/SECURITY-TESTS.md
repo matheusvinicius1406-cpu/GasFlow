@@ -103,3 +103,15 @@ Executados a partir de `C:\Dev\GasFlow\backend` com
 - A chave privada em `server-app/tests/fixtures/tls-fixture.cjs` é material
   autoassinado de teste, documentado como fixture e não usado em produção
   (GFS-SEC-015).
+
+---
+
+## Atualização 2026-12-31 — Missão PIX / GasFlow Pay Core
+
+## Atualização 2026-12-31 — Testes PIX / Rust
+
+- `backend/tests/test_pix_service.py`, `test_psp_gateway.py`, `test_payment_persistence.py`, `test_pix_audit_hardening.py`, `test_pay_core_client.py`: **78 passed**.
+- `backend/tests/test_finance_p3.py`, `test_payment_contract.py`: **58 passed**; `test_app_integrity.py`: 4 passed após allowlist declarada para `pix_webhook_events` (inbox interno sem tela).
+- Suíte completa do backend: 3695 passed, 41 skipped, 1 failed (asserção legada de vírgula no BR Code em `test_money_decimal_adversarial.py`); assertion corrigida para ponto decimal (`24 passed` no arquivo após ajuste; suíte completa não repetida). Não usar como garantia de segurança.
+- Rust: `cargo test --all-targets` em container `rust:1-slim-bookworm`: **8 passed**. Benchmark release (20k iterações): build BR Code 21,61 µs/op; validate 7,39 µs/op; HMAC 5,81 µs/op.
+- Não executado: PSP real/sandbox, carga/concorrência, E2E Playwright nesta sessão, migração em PostgreSQL de produção, `cargo audit`.

@@ -11,8 +11,8 @@ class OrderItemRepository(ABC):
     """Interface abstrata para repositório de itens de pedido."""
 
     @abstractmethod
-    def criar(self, item: OrderItem) -> OrderItem:
-        """Cria um novo item no banco."""
+    def criar(self, item: OrderItem, commit: bool = True) -> OrderItem:
+        """Cria um novo item no banco (commit=False participa de transação externa)."""
         ...
 
     @abstractmethod

@@ -4,8 +4,8 @@
  * Fonte unica: mobile/version.json
  */
 export const APP_VERSION = {
-  versionName: "1.4.0",
-  versionCode: 10,
+  versionName: "1.4.1",
+  versionCode: 11,
   runtimeVersion: "gasflow-rn076-1",
   releaseChannel: "stable",
   minimumSupportedVersionCode: 4,

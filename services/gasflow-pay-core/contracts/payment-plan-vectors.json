@@ -1,0 +1,26 @@
+{
+  "currency": "BRL",
+  "installments": [
+    {"total_cents": 8000, "installments": 2, "parts": [4000, 4000]},
+    {"total_cents": 13000, "installments": 2, "parts": [6500, 6500]},
+    {"total_cents": 10000, "installments": 3, "parts": [3334, 3333, 3333]},
+    {"total_cents": 12500, "installments": 1, "parts": [12500]}
+  ],
+  "invalid_installments": [
+    {"total_cents": 10000, "installments": 0}
+  ],
+  "allocations": [
+    {"total_due_cents": 13000, "amounts": [5000, 8000], "valid": true},
+    {"total_due_cents": 12000, "amounts": [5000, 7000], "valid": true},
+    {"total_due_cents": 13000, "amounts": [5000, 7000], "valid": false},
+    {"total_due_cents": 12000, "amounts": [5000, -100, 7100], "valid": false},
+    {"total_due_cents": 12000, "amounts": [12000], "valid": true}
+  ],
+  "pix_splits": [
+    {"total_due_cents": 13000, "pix_cents": 5000, "ok": true, "pix": 5000, "remainder": 8000},
+    {"total_due_cents": 12000, "pix_cents": 5000, "ok": true, "pix": 5000, "remainder": 7000},
+    {"total_due_cents": 13000, "pix_cents": 13000, "ok": false},
+    {"total_due_cents": 13000, "pix_cents": 0, "ok": false},
+    {"total_due_cents": 13000, "pix_cents": 14000, "ok": false}
+  ]
+}

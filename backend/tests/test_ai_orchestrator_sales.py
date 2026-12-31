@@ -624,7 +624,8 @@ def test_router_registry_has_all_mission_agents():
     assert "manager" in names
     assert "procurement" in names
     assert "voice" in names
-    assert len(names) == 11
+    assert "pix" in names
+    assert len(names) == 12
     sales = registry.get("sales")
     assert "create_sales_order" in sales.allowed_tools
     assert "execute_sql" not in sales.allowed_tools

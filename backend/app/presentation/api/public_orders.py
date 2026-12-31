@@ -18,7 +18,8 @@ de acompanhamento sem PII/endereço/telefone.
 from __future__ import annotations
 
 import re
-from typing import List, NoReturn, Optional
+from decimal import Decimal
+from typing import Any, Dict, List, NoReturn, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -43,6 +44,9 @@ ORDER_IP_LIMIT = 15  # pedidos por IP / hora
 ORDER_WINDOW_S = 3600
 
 TRACK_IP_LIMIT = 30  # consultas por IP / 15 min
+QUOTE_IP_LIMIT = 120  # cotações por IP / hora
+DECLARE_IP_LIMIT = 30  # declarações PIX por IP / hora
+DECLARE_ORDER_LIMIT = 10  # declarações PIX por pedido / hora
 TRACK_ORDER_LIMIT = 20  # consultas por código de pedido / hora
 TRACK_WINDOW_S = 900
 TRACK_ORDER_WINDOW_S = 3600
@@ -93,9 +97,20 @@ class PublicOrderCreate(BaseModel):
     payment_method: Optional[str] = Field(default=None, max_length=40, alias="paymentMethod")
     payment_timing: Optional[str] = Field(default=None, max_length=20, alias="paymentTiming")
     installments: Optional[int] = Field(default=None, alias="installments")
+    pricing_plan: Optional[str] = Field(default=None, max_length=40, alias="pricingPlan")
+    pix_amount: Optional[Decimal] = Field(
+        default=None, alias="pixAmount", ge=0, max_digits=10, decimal_places=2
+    )
     notes: Optional[str] = Field(default=None, max_length=1000)
     lgpd_consent: bool = Field(..., alias="lgpdConsent")
     website: str = Field(default="", max_length=64)  # honeypot — deve ficar vazio
+
+    @field_validator("pix_amount", mode="before")
+    @classmethod
+    def _reject_bool_pix_amount(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("Valor de PIX inválido.")
+        return value
 
 
 class PublicOrderTrackRequest(BaseModel):
@@ -130,6 +145,76 @@ class PublicOrderCreatedResponse(BaseModel):
     created_at: Optional[str] = None
     tracking_token: str
     tracking_expires_in: int
+    pricing_plan: Optional[str] = None
+    payment_plan: Optional[Dict[str, Any]] = None
+    pix: Optional[Dict[str, Any]] = None
+
+
+class PublicPaymentQuoteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    customer: PublicOrderCustomer
+    items: List[PublicOrderItem] = Field(..., min_length=1, max_length=50)
+    pricing_plan: str = Field(..., min_length=1, max_length=40, alias="pricingPlan")
+    installments: Optional[int] = Field(default=None, alias="installments")
+    pix_amount: Optional[Decimal] = Field(
+        default=None, alias="pixAmount", ge=0, max_digits=10, decimal_places=2
+    )
+    payment_timing: Optional[str] = Field(default=None, max_length=20, alias="paymentTiming")
+    website: str = Field(default="", max_length=64)
+
+    @field_validator("pix_amount", mode="before")
+    @classmethod
+    def _reject_bool_pix_amount(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("Valor de PIX inválido.")
+        return value
+
+
+class PublicPaymentQuoteResponse(BaseModel):
+    pricing_plan: str
+    payment_method: str
+    payment_timing: str
+    installment_count: int
+    subtotal: float
+    delivery_fee: float
+    discount: float
+    base_total: float
+    total_due: float
+    currency: str
+    allocations: List[Dict[str, Any]]
+    minimum_order: Optional[float] = None
+    requires_manual_review: bool
+    warnings: List[str] = []
+
+
+class PublicPixDeclarationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    tracking_token: str = Field(..., min_length=10, max_length=4096, alias="trackingToken")
+    declared_sender_name: str = Field(..., min_length=2, max_length=120, alias="declaredSenderName")
+    declared_origin_bank: str = Field(default="", max_length=100, alias="declaredOriginBank")
+    declared_amount: Optional[Decimal] = Field(
+        default=None, alias="declaredAmount", ge=0, max_digits=10, decimal_places=2
+    )
+    declared_reference: str = Field(default="", max_length=100, alias="declaredReference")
+    destination_account_id: str = Field(default="", max_length=36, alias="destinationAccountId")
+    website: str = Field(default="", max_length=64)
+
+    @field_validator("declared_amount", mode="before")
+    @classmethod
+    def _reject_bool_declared_amount(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("Valor declarado inválido.")
+        return value
+
+
+class PublicPixDeclarationResponse(BaseModel):
+    success: bool
+    order_codigo: str
+    review_status: str
+    manual_review_required: bool
+    message: str
 
 
 class PublicOrderStatusResponse(BaseModel):
@@ -244,6 +329,72 @@ def create_public_order(
             },
         )
     return PublicOrderCreatedResponse(**response)
+
+
+@router.post("/payment-quote", response_model=PublicPaymentQuoteResponse)
+def quote_public_payment_plan(
+    body: PublicPaymentQuoteRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> PublicPaymentQuoteResponse:
+    """Cotação oficial do plano de pagamento (sem persistir pedido)."""
+    _reject_honeypot(body.website)
+    ip = client_ip(request)
+    store = get_whatsapp_limit_store()
+    _enforce_limit(
+        store,
+        f"public_order_quote:ip:{ip}",
+        QUOTE_IP_LIMIT,
+        ORDER_WINDOW_S,
+        "Muitas cotações deste endereço. Tente novamente mais tarde.",
+    )
+    service = PublicOrderService(db)
+    payload = body.model_dump(mode="python")
+    try:
+        quote = service.quote_public_payment_plan(payload)
+    except PublicOrderError as exc:
+        _raise_for_order_error(exc)
+    return PublicPaymentQuoteResponse(**quote)
+
+
+@router.post(
+    "/{order_codigo}/pix-declaration",
+    response_model=PublicPixDeclarationResponse,
+)
+def declare_public_pix(
+    order_codigo: str,
+    body: PublicPixDeclarationRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> PublicPixDeclarationResponse:
+    """Cliente declara o PIX do pedido; conferência continua manual/admin."""
+    _reject_honeypot(body.website)
+    codigo = order_codigo.strip()
+    if not _ORDER_CODE_RE.match(codigo):
+        raise HTTPException(status_code=422, detail="Código de pedido inválido.")
+    ip = client_ip(request)
+    store = get_whatsapp_limit_store()
+    _enforce_limit(
+        store,
+        f"public_pix_declare:ip:{ip}",
+        DECLARE_IP_LIMIT,
+        ORDER_WINDOW_S,
+        "Muitas declarações deste endereço. Tente novamente mais tarde.",
+    )
+    _enforce_limit(
+        store,
+        f"public_pix_declare:order:{codigo}",
+        DECLARE_ORDER_LIMIT,
+        ORDER_WINDOW_S,
+        "Muitas declarações para este pedido. Tente novamente mais tarde.",
+    )
+    service = PublicOrderService(db)
+    payload = body.model_dump(mode="python")
+    try:
+        result = service.declare_public_pix(codigo, payload)
+    except PublicOrderError as exc:
+        _raise_for_order_error(exc)
+    return PublicPixDeclarationResponse(**result)
 
 
 @router.post("/track", response_model=PublicOrderTrackResponse)

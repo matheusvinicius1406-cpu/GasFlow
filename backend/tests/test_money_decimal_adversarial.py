@@ -273,7 +273,9 @@ def test_pix_copy_paste_rejects_non_positive_amount():
     payload = build_pix_copy_paste(
         key="teste@exemplo.com", key_type="EMAIL", amount="2.675"
     )
-    assert "2,68" in payload  # HALF_UP no BR Code, não 2,67
+    # BR Code/EMV usa PONTO decimal (nunca vírgula); HALF_UP mantém 2.68.
+    assert "54042.68" in payload
+    assert "2,68" not in payload
 
 
 # ── Cupom em pedido com desconto pré-existente ────────────────────────

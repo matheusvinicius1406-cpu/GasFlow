@@ -6,6 +6,7 @@ import { chartToken } from '../chartTokens'
 import type { MethodBreakdownData } from '../useAnalyticsData'
 import { money } from '../useVisaoGeralData'
 import { KpiCard } from './KpiCard'
+import { PixConferenciaPanel } from './PixConferenciaPanel'
 
 /**
  * Pagamentos por forma (P7) — recebido por método no período, com a fatia
@@ -84,6 +85,8 @@ export function PagamentosSection({ data }: { data: MethodBreakdownData }) {
           )}
         </CardContent>
       </Card>
+
+      <PixConferenciaPanel />
     </div>
   )
 }

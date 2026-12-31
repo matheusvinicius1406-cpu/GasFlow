@@ -122,3 +122,11 @@ Registro formal: `docs/architecture/adr/ADR-0001-estrategia-rust.md`.
 | PoC | **NÃO INICIADA** (sem justificativa medida; bloqueada por toolchain/decisão) |
 | Código Rust no repositório | **NENHUM** |
 | Decisão | **NÃO ADOTAR AGORA** |
+
+---
+
+## Atualização 2026-12-31 — Missão PIX / GasFlow Pay Core
+
+## Atualização 2026-12-31 — primeira unidade Rust
+
+Criada `services/gasflow-pay-core/` (PIX: BR Code/validador, domínio/estado, webhook, API `internal/v1`) com `Cargo.lock`; ver `docs/architecture/ADR-PIX-RUST-CORE.md` e `docs/architecture/RUST-MIGRATION-ROADMAP.md`. Unidade experimental, cliente Python desligado, sem produção.

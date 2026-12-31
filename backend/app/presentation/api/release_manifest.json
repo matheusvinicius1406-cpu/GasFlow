@@ -1,17 +1,17 @@
 {
   "schema_version": 1,
   "product": "GasFlow",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "release_channel": "stable",
-  "release_date": "2026-12-28",
+  "release_date": "2026-12-31",
   "components": {
-    "backend": "1.4.0",
-    "frontend": "1.4.0",
-    "desktop": "1.4.0",
-    "mobile": "1.4.0",
-    "server-app": "1.4.0",
-    "whatsapp": "1.4.0",
-    "agent": "1.4.0"
+    "backend": "1.4.1",
+    "frontend": "1.4.1",
+    "desktop": "1.4.1",
+    "mobile": "1.4.1",
+    "server-app": "1.4.1",
+    "whatsapp": "1.4.1",
+    "agent": "1.4.1"
   },
   "compatibility": {
     "backend_min": "1.4.0",
@@ -30,35 +30,14 @@
     "redis"
   ],
   "required_migrations": {
-    "alembic_head": "f7a8b9c0d1e2"
+    "alembic_head": "e6f7a8b9c0d1"
   },
   "mobile": {
     "application_id": "com.gasflowdriver",
-    "version_code": 10,
+    "version_code": 11,
     "minimum_supported_version_code": 4,
     "minimum_supported_version_name": "1.2.1",
     "runtime_version": "gasflow-rn076-1"
   },
-  "artifacts": [
-    {
-      "name": "GasFlow Desktop Setup 1.4.0.exe",
-      "size_bytes": 182995926,
-      "sha256": "cbfd1db24f2c6ad29b01eb7059ec9fe61378b3a92243555c4dac1543e8627485"
-    },
-    {
-      "name": "GasFlowDriver-1.4.0.apk",
-      "size_bytes": 53481535,
-      "sha256": "9353127308e20b53da22a8fd6ddcf0a8f75ec28777b6f5627f15445fe387604f"
-    },
-    {
-      "name": "mobile_version.json",
-      "size_bytes": 1081,
-      "sha256": "0001cb46a74ac875862a2f78cf567a47dae3e1ec4cdcdf212e765776afc6c0e9"
-    },
-    {
-      "name": "stable.json",
-      "size_bytes": 1148,
-      "sha256": "0c48e61d1ea14855a2322150a99622f52b34faa236d697ffaf4a3f84eddb68d4"
-    }
-  ]
+  "artifacts": []
 }

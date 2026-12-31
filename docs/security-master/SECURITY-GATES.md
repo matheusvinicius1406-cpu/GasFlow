@@ -16,6 +16,7 @@ evidências anexadas; aprovação de um gate não aprova outro. O default é
 | **Gate M** | Marketing / Tráfego Pago | **NÃO INICIADO / FORA DO ESCOPO** | Implementar campanhas, rastreamento, públicos ou gasto automatizado | Proprietário |
 | **Gate R** | Mudança em produção/infraestrutura e release | **NÃO APROVADO** | Deploy, alteração de Caddy/Zrok/DNS/portas/firewall/containers/volumes/banco/backups, rotação de segredo sem plano | Proprietário + operação |
 | **Gate S** | Cadeia de suprimentos / dependências | **PENDENTE** | Declarar release seguro sem SCA/hashes/SBOM | Proprietário + engenharia |
+| **Gate P** | **PIX real** (cobrança, confirmação automática, estorno, conciliação via PSP/instituição) | **FECHADO / BLOQUEADO** | Usar PIX real, PSP real, estorno ou conciliação automática sem cumprir os 15 critérios | Proprietário + apoio jurídico/financeiro |
 
 ## 2. Gate A — Voz remota com dados reais
 
@@ -196,3 +197,18 @@ data/responsável/condicionantes: ______________________________
 
 **Assinaturas/aceite do proprietário (preencher antes de qualquer ativação):**
 ______________________________________________  Data: ____/____/______
+
+
+## Gate P — PIX real (criado em 2026-12-31)
+
+**Status:** **FECHADO**. Detalhamento completo dos 15 critérios, evidências e
+status por critério em `docs/payments/PIX-SECURITY-GATES.md`.
+Resumo: 3 critérios comprovadamente atendidos em escopo local/sintético
+(máquina de estados, conformidade BR Code local, proteção de chaves/RBAC),
+6 parciais e 6 não atendidos (PSP/custos/adapter/liquidação/conciliação/
+aprovação formal). Nenhum gate é aberto automaticamente; abertura exige decisão
+humana formal registrada com data, responsável e evidências.
+
+**Decisão do proprietário:** `[ ] Aprovado  [ ] Rejeitado  [ ] Adiado` —
+data/responsável/condicionantes: ______________________________
+

@@ -60,7 +60,9 @@ class TestBrCodeGeneration:
             key_type="EMAIL",
             amount=150.0,
         )
-        assert "54150,00" in code or "54" in code
+        # BR Code/EMV usa PONTO como separador decimal (nunca vírgula).
+        assert "5406150.00" in code
+        assert "150,00" not in code
 
     def test_static_copy_paste_has_no_amount(self):
         code = build_pix_copy_paste(
@@ -215,7 +217,7 @@ def app_client(monkeypatch):
     from app.presentation.api.finance import payments as payments_module
 
     service = PaymentService()
-    monkeypatch.setattr(payments_module, "get_payment_service", lambda: service)
+    monkeypatch.setattr(payments_module, "get_payment_service", lambda *a, **k: service)
 
     from app.main import app
 
@@ -304,22 +306,22 @@ class TestPixEndpoints:
             },
             headers=headers,
         )
+        from tests.order_fixtures import create_persisted_order
+
+        order_codigo, _ = create_persisted_order(client, headers, total=80.0)
         pay = client.post(
             "/payments/",
             json={
-                "order_id": "order-9",
-                "order_codigo": "ORD-9",
-                "customer_codigo": "C9",
-                "amount": 80.0,
+                "order_codigo": order_codigo,
                 "method_code": "PIX",
             },
             headers=headers,
         )
-        assert pay.status_code == 200
+        assert pay.status_code == 200, pay.text
         copy_paste = pay.json()["payment"]["pix_copy_paste"]
-        # Acha o TXID GASORD9 dentro do BR Code
-        assert "GASORD9" in copy_paste
-        resp = client.get("/payments/pix/GASORD9/status", headers=headers)
+        txid = "GAS" + order_codigo
+        assert txid in copy_paste
+        resp = client.get(f"/payments/pix/{txid}/status", headers=headers)
         assert resp.status_code == 200
         assert resp.json()["status"] == "PENDING"
         assert resp.json()["payment_id"] == pay.json()["payment"]["id"]

@@ -2,6 +2,17 @@
 
 Todas as mudanças relevantes do GasFlow, agrupadas por release.
 
+## [1.4.1] - 2026-12-31
+
+### PIX manual, planos de pagamento e distribuição corrigida
+
+- **PIX manual e pagamento dividido:** plano de pagamento persistente com alocações em centavos, soma igual ao total, acréscimo de cartão aplicado uma vez e baixa por alocação. PIX exibe QR Code, copia-e-cola, valor exato e declaração manual, sem confirmação automática.
+- **Checkout público:** cotação oficial no backend, escolha de plano, criação transacional de pedido + itens + plano + PIX e declaração vinculada ao token do pedido. O frontend não calcula preço definitivo.
+- **Financeiro e agentes:** conferência de pagamentos por pedido, agente PIX somente leitura sem ferramentas de escrita e proteção de PII.
+- **Pay Core Rust:** unidade interna somente leitura com paridade validada contra o backend Python (`PAY_CORE_ENABLED=false`).
+- **Distribuição Mobile corrigida:** a release `mobile-v1.4.1` publica o APK assinado e o manifesto estável aponta para `releases/download/mobile-v1.4.1/GasFlowDriver-1.4.1.apk`, com versionName 1.4.1 e versionCode 11.
+- **Desktop e Home Server:** instalador Windows 1.4.1 e imagens GHCR no mesmo commit, com atualização verificada.
+
 ## [1.4.0] - 2026-12-28
 
 ### Versão unificada 1.4.0, atualização centralizada e remoção da Cloudflare

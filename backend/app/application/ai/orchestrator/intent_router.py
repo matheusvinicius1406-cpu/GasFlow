@@ -144,10 +144,16 @@ class IntentRouter:
                 entities["items"] = [{"product_key": missing_qty[0], "quantity": bare_qty}]
                 return RouteDecision(INTENT_SALES_QUOTE, 0.85, entities, flags)
 
+        # Intenção PIX de conferência tem prioridade: "conferir pix do pedido"
+        # não pode ser roteado como orçamento comercial.
+        pix_intent = _domain_intent(norm)
+        if pix_intent and pix_intent.startswith("pix."):
+            return RouteDecision(pix_intent, 0.8, entities, flags)
+
         if items or _has_quote_hint(norm) or address:
             return RouteDecision(INTENT_SALES_QUOTE, 0.85 if items else 0.6, entities, flags)
 
-        domain_intent = _domain_intent(norm)
+        domain_intent = pix_intent or _domain_intent(norm)
         if domain_intent:
             return RouteDecision(domain_intent, 0.7, entities, flags)
 
@@ -155,6 +161,8 @@ class IntentRouter:
 
 
 _DOMAIN_INTENTS: Tuple[Tuple[str, re.Pattern], ...] = (
+    ("pix.review", re.compile(r"\b(?:pix|comprovante|declaracao\s+de\s+pagamento|conferencia\s+pix|conferir\s+pix)\b")),
+    ("pix.reconciliation", re.compile(r"\b(?:conciliacao\s+pix|divergencia\s+pix|referencia\s+duplicada)\b")),
     ("inventory.low_stock", re.compile(r"\b(?:estoque\s+baixo|falta\s+de\s+estoque|sem\s+estoque|produtos?\s+em\s+falta)\b")),
     ("inventory.query", re.compile(r"\b(?:estoque|inventario|saldo\s+de\s+produto)\b")),
     ("inventory.replenish", re.compile(r"\b(?:reposicao|repor\s+estoque|abastecimento)\b")),

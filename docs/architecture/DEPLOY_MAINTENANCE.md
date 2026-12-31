@@ -54,3 +54,14 @@ O backend aplica `alembic upgrade head` no boot. Referência completa:
   artefatos, mas subir o servidor é ação do operador.
 - Não fazer merge/push em `main` sem autorização (regra da missão e boa
   prática do projeto).
+
+---
+
+## Atualização 2026-12-31 — Missão PIX / GasFlow Pay Core
+
+## PIX / GasFlow Pay Core — atualização 2026-12-31
+
+- **Nenhuma alteração de deploy, containers, Caddy/Zrok/DNS/portas/firewall/volumes/banco/backups** foi feita nesta missão.
+- PIX real permanece desligado; Gate P fechado. Não configurar PSP real nem expor `gasflow-pay-core` publicamente.
+- Quando houver aprovação futura: migração Alembic aditiva com backup verificado; `PAY_CORE_ENABLED=false` por padrão; bind interno `127.0.0.1:8091`/rede privada; `PAY_CORE_INTERNAL_TOKEN` e `PSP_WEBHOOK_SECRET` em cofre/ambiente; rollout por flag com kill switch, métricas e runbook (`docs/payments/PIX-OPERATIONS-RUNBOOK.md`).
+- CI Rust (`cargo test`, `cargo audit`, licenças/SBOM) e aplicação da migração em homologação são pré-requisitos antes de qualquer promoção.

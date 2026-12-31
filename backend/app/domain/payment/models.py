@@ -37,11 +37,42 @@ class PaymentType(str, Enum):
 
 class PaymentStatus(str, Enum):
     PENDING = "PENDING"
+    AWAITING_MANUAL_REVIEW = "AWAITING_MANUAL_REVIEW"
     CONFIRMED = "CONFIRMED"
+    REVIEW_REJECTED = "REVIEW_REJECTED"
     FAILED = "FAILED"
     REFUNDED = "REFUNDED"
     CANCELLED = "CANCELLED"
     EXPIRED = "EXPIRED"
+
+
+class AllocationStatus(str, Enum):
+    """Estado de um componente do plano de pagamento."""
+
+    CREATED = "CREATED"
+    PENDING = "PENDING"
+    AWAITING_MANUAL_REVIEW = "AWAITING_MANUAL_REVIEW"
+    PENDING_EXTERNAL_COLLECTION = "PENDING_EXTERNAL_COLLECTION"
+    PENDING_COLLECTION = "PENDING_COLLECTION"
+    CONFIRMED = "CONFIRMED"
+    REVIEW_REJECTED = "REVIEW_REJECTED"
+    FAILED = "FAILED"
+    CANCELLED = "CANCELLED"
+    EXPIRED = "EXPIRED"
+
+
+class PaymentPlanStatus(str, Enum):
+    PENDING = "PENDING"
+    PARTIALLY_PAID = "PARTIALLY_PAID"
+    PAID = "PAID"
+    CANCELLED = "CANCELLED"
+    EXPIRED = "EXPIRED"
+
+
+class AllocationMethod(str, Enum):
+    PIX = "PIX"
+    CASH = "CASH"
+    CARD = "CARD"
 
 
 class PixKeyType(str, Enum):
@@ -165,7 +196,16 @@ class PixConfig:
     created_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
     updated_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
 
+    @staticmethod
+    def _mask_secret(value: str, keep: int = 4) -> str:
+        if not value:
+            return ""
+        if len(value) <= keep * 2:
+            return "*" * len(value)
+        return f"{value[:keep]}***{value[-keep:]}"
+
     def to_dict(self) -> dict:
+        """DTO administrativo completo (apenas rotas require_admin)."""
         return {
             "id": self.id,
             "tenant_id": self.tenant_id,
@@ -177,6 +217,183 @@ class PixConfig:
             "city": self.city,
             "copy_paste_code": self.copy_paste_code,
             "active": self.active,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+        }
+
+    def to_public_dict(self) -> dict:
+        """DTO sem PII/segredo: mascara chave e documento do titular."""
+        data = self.to_dict()
+        data["key"] = self._mask_secret(self.key)
+        data["holder_document"] = self._mask_secret(self.holder_document, keep=3)
+        # O copy-paste estático contém a chave PIX completa: não expor em
+        # listagens públicas; o payload é gerado sob demanda pela rota própria.
+        data["copy_paste_code"] = ""
+        return data
+
+
+@dataclass
+class PaymentReport:
+    """Declaration of a PIX transfer by the client, pending admin review."""
+
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    tenant_id: str = "default"
+    payment_id: str = ""
+    order_id: str = ""
+    order_codigo: str = ""
+
+    # Declared by client
+    declared_sender_name: str = ""
+    declared_origin_bank: str = ""
+    declared_amount_cents: Decimal = Decimal("0")  # declared amount (informational)
+    declared_reference: str = ""
+    destination_account_id: str = ""  # pix config id the client paid to
+
+    submitted_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
+
+    # Review status: PENDING, CONFIRMED, REJECTED
+    review_status: str = "PENDING"
+
+    # Verified by admin
+    verified_sender_name: str = ""
+    verified_amount_cents: Optional[Decimal] = None
+    verified_destination_account_id: str = ""
+    verified_reference: str = ""
+    verified_at: Optional[str] = None
+    verified_by_admin_id: str = ""
+    rejection_reason: str = ""
+
+    # Audit metadata
+    audit_metadata: str = ""
+
+    def __post_init__(self):
+        self.declared_amount_cents = non_negative_money(self.declared_amount_cents) if self.declared_amount_cents else Decimal("0")
+        if self.verified_amount_cents is not None:
+            self.verified_amount_cents = non_negative_money(self.verified_amount_cents)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "tenant_id": self.tenant_id,
+            "payment_id": self.payment_id,
+            "order_id": self.order_id,
+            "order_codigo": self.order_codigo,
+            "declared_sender_name": self.declared_sender_name,
+            "declared_origin_bank": self.declared_origin_bank,
+            "declared_amount_cents": money_to_json_number(self.declared_amount_cents),
+            "declared_reference": self.declared_reference,
+            "destination_account_id": self.destination_account_id,
+            "submitted_at": self.submitted_at,
+            "review_status": self.review_status,
+            "verified_sender_name": self.verified_sender_name,
+            "verified_amount_cents": (
+                money_to_json_number(self.verified_amount_cents)
+                if self.verified_amount_cents is not None
+                else None
+            ),
+            "verified_destination_account_id": self.verified_destination_account_id,
+            "verified_reference": self.verified_reference,
+            "verified_at": self.verified_at,
+            "verified_by_admin_id": self.verified_by_admin_id,
+            "rejection_reason": self.rejection_reason,
+            "audit_metadata": self.audit_metadata,
+        }
+
+
+@dataclass
+class PaymentAllocation:
+    """Componente individual de uma obrigação financeira (plano de pagamento).
+
+    Valores em Decimal (centavos). `amount_cents` é o valor deste componente,
+    que somado aos demais deve igualar `total_due_cents` do plano.
+    """
+
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    tenant_id: str = "default"
+    plan_id: str = ""
+    order_codigo: str = ""
+    method: AllocationMethod = AllocationMethod.PIX
+    amount_cents: Decimal = Decimal("0")
+    installments: int = 1
+    status: AllocationStatus = AllocationStatus.CREATED
+    payment_id: str = ""  # link ao service_payment (PIX)
+    received_at: Optional[str] = None
+    received_by: str = ""
+    settlement_reference: str = ""
+    created_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
+    updated_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
+
+    def __post_init__(self):
+        self.amount_cents = non_negative_money(self.amount_cents)
+        self.installments = int(self.installments or 1)
+
+    @property
+    def is_confirmed(self) -> bool:
+        return self.status == AllocationStatus.CONFIRMED
+
+    @property
+    def installment_amount(self) -> Decimal:
+        if self.installments <= 1:
+            return self.amount_cents
+        cents = int((quantize_money(self.amount_cents) * 100).to_integral_value())
+        base = cents // self.installments
+        remainder = cents - base * self.installments
+        first = Decimal(base + remainder) / Decimal("100")
+        return first
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "tenant_id": self.tenant_id,
+            "plan_id": self.plan_id,
+            "order_codigo": self.order_codigo,
+            "method": self.method.value,
+            "amount_cents": money_to_json_number(self.amount_cents),
+            "installments": self.installments,
+            "installment_amount": money_to_json_number(self.installment_amount),
+            "status": self.status.value,
+            "payment_id": self.payment_id,
+            "received_at": self.received_at,
+            "received_by": self.received_by,
+            "settlement_reference": self.settlement_reference,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+        }
+
+
+@dataclass
+class PaymentPlan:
+    """Plano de pagamento de um pedido: total devido + alocações por método."""
+
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    tenant_id: str = "default"
+    order_codigo: str = ""
+    pricing_plan: str = ""  # PIX, DINHEIRO, CREDITO_1X, CREDITO_2X, PIX_DINHEIRO, ...
+    installment_count: int = 1
+    base_total_cents: Decimal = Decimal("0")
+    total_due_cents: Decimal = Decimal("0")
+    currency: str = "BRL"
+    pricing_snapshot: str = ""  # JSON com preços/condições usados na criação
+    status: PaymentPlanStatus = PaymentPlanStatus.PENDING
+    created_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
+    updated_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
+
+    def __post_init__(self):
+        self.base_total_cents = non_negative_money(self.base_total_cents)
+        self.total_due_cents = non_negative_money(self.total_due_cents)
+        self.installment_count = int(self.installment_count or 1)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "tenant_id": self.tenant_id,
+            "order_codigo": self.order_codigo,
+            "pricing_plan": self.pricing_plan,
+            "installment_count": self.installment_count,
+            "base_total_cents": money_to_json_number(self.base_total_cents),
+            "total_due_cents": money_to_json_number(self.total_due_cents),
+            "currency": self.currency,
+            "status": self.status.value,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
@@ -226,7 +443,7 @@ class Payment:
 
     def confirm(self, by: str = "", notes: str = "") -> bool:
         """Confirm payment (manual or automatic)."""
-        if self.status != PaymentStatus.PENDING:
+        if self.status not in (PaymentStatus.PENDING, PaymentStatus.AWAITING_MANUAL_REVIEW):
             return False
         self.status = PaymentStatus.CONFIRMED
         self.confirmed_by = by
