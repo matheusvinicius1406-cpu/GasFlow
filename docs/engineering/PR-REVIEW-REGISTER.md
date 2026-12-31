@@ -2,15 +2,16 @@
 
 **Data:** 30/12/2026 (atualizado em 31/12/2026)
 **Repositório:** matheusvinicius1406-cpu/GasFlow
-**Total de PRs analisados:** 132 (54 MERGED, 78 CLOSED, 0 OPEN após a integração do #132)
+**Total de PRs analisados:** 132 (54 MERGED no GitHub, 78 CLOSED, 0 OPEN após a integração do #132)
 
 ## 1. Resumo de decisões
 
 | Categoria | Quantidade | Descrição |
 |---|---:|---|
-| A — Integrar diretamente | 54 | PRs já mesclados na main (inclui dependabot mesclados e o #132) |
+| A — Integrar diretamente | 53 | PRs históricos já mesclados na main antes desta missão (inclui dependabot mesclados) |
+| B/C — Revisar, corrigir e integrar | 1 | PR #132: revisado, corrigido (GFS-SEC-016/017, CVEs `ws`) e mesclado em 31/12/2026 |
 | D — Não integrar | 78 | PRs fechados sem merge (inclui dependabot fechados e PRs paralelos substituídos) |
-| B/C — Corrigir/incorporar parcialmente | 0 | Nenhum PR aberto pendente após 31/12/2026 |
+| **Total** | **132** | 54 MERGED, 78 CLOSED, 0 OPEN |
 
 ## 2. PRs não-Dependabot (análise detalhada)
 
