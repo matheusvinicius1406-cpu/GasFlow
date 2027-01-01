@@ -39,5 +39,26 @@
     "minimum_supported_version_name": "1.2.1",
     "runtime_version": "gasflow-rn076-1"
   },
-  "artifacts": []
+  "artifacts": [
+    {
+      "name": "GasFlow-Desktop-Setup-1.4.1.exe",
+      "size_bytes": 178833338,
+      "sha256": "322971657bd343c4faa2e0da0dd7fcf4396577215010455f065b98897468a918"
+    },
+    {
+      "name": "GasFlowDriver-1.4.1.apk",
+      "size_bytes": 53481323,
+      "sha256": "2f21e75465c4606b76efbcd9965fab24ace652ca6603a1f02aeefe1a9b007f20"
+    },
+    {
+      "name": "mobile_version.json",
+      "size_bytes": 1108,
+      "sha256": "e298c3970fa09814c924fc3ccf18c815a879a29a1854963d468d33954f1e1abf"
+    },
+    {
+      "name": "stable.json",
+      "size_bytes": 1154,
+      "sha256": "3499ab378055e3015bba34b08d5bdbe13d79ae0076764183f54232caa10280e8"
+    }
+  ]
 }

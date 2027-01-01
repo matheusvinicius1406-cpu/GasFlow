@@ -8,9 +8,9 @@
   "channel": "stable",
   "runtime_version": "gasflow-rn076-1",
   "download_url": "https://github.com/matheusvinicius1406-cpu/GasFlow/releases/download/mobile-v1.4.1/GasFlowDriver-1.4.1.apk",
-  "changelog": "GasFlow Driver 1.4.1 Versão unificada GasFlow 1.4.1 (versionCode 11). Distribuição corrigida: o APK é publicado na release mobile-v1.4.1 e o manifesto estável aponta para a URL exata do arquivo. Atualização usa o mesmo certificado Android da versão anterior, com validação de tamanho, SHA-256, applicationId, versionCode/Name e assinatura. Mantém a tela de atualização, notificação Android e preservação de sessão e dados no app do entregador. Inclui as correções de backend, checkout público e pagamentos da versão 1.4.1.",
-  "release_date": "2026-12-31",
+  "changelog": "GasFlow Driver 1.4.1 Versão unificada GasFlow 1.4.1 (versionCode 11). Distribuição corrigida: o APK é publicado na release `mobile-v1.4.1` e o manifesto estável aponta para a URL exata do arquivo. Atualização usa o mesmo certificado Android da versão anterior, com validação de tamanho, SHA-256, applicationId, versionCode/Name e assinatura. Mantém a tela de atualização, notificação Android e preservação de sessão e dados no app do entregador. Inclui as correções de backend, checkout público e pagamentos da versão 1.4.1.",
+  "release_date": "2027-01-01",
   "mandatory": false,
-  "apk_sha256": null,
-  "apk_size_bytes": null
+  "apk_sha256": "2f21e75465c4606b76efbcd9965fab24ace652ca6603a1f02aeefe1a9b007f20",
+  "apk_size_bytes": 53481323
 }
