@@ -88,6 +88,12 @@ class Settings(BaseModel):
 
     # Auth / Security
     admin_password: str = os.getenv("ADMIN_PASSWORD", "")
+    # Gate de troca de senha no 1º acesso do admin bootstrap. Fica ligado por
+    # padrão; só o stack E2E (admin com senha fixa, sessão única compartilhada)
+    # desliga explicitamente.
+    admin_bootstrap_require_password_change: bool = env_flag(
+        "ADMIN_BOOTSTRAP_REQUIRE_PASSWORD_CHANGE", True
+    )
     # Secret HS256 do access token do app do entregador (mini-JWT 15 min).
     # OBRIGATÓRIO em produção (ver app/presentation/api/driver_mobile_auth.py):
     # env MOBILE_JWT_SECRET (≥32 bytes) ou MOBILE_JWT_SECRET_FILE. Sem nada,
@@ -505,6 +511,9 @@ class Settings(BaseModel):
             debug=os.getenv("DEBUG", "false").lower() in ("true", "1", "yes"),
             database_url=os.getenv("DATABASE_URL", "sqlite:///./gasflow.db"),
             admin_password=admin_pw,
+            admin_bootstrap_require_password_change=env_flag(
+                "ADMIN_BOOTSTRAP_REQUIRE_PASSWORD_CHANGE", True
+            ),
             cors_origins=origins,
             # F10.4: mesmo campo documentado acima — explícito aqui para o
             # valor seguir CORS_ORIGINS no from_env (e não só no default).

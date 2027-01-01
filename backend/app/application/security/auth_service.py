@@ -259,6 +259,8 @@ class AuthService:
         de fixtures de rotas protegidas; o gate de troca é desligado apenas
         nesse ambiente, onde a senha é fixa de teste.
         """
+        if not getattr(settings, "admin_bootstrap_require_password_change", True):
+            return False
         try:
             env = (settings.environment or "").strip().lower()
         except Exception:
