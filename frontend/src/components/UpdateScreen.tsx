@@ -78,18 +78,32 @@ function UpdateBanner({
 }: { state: UpdateState } & UpdateActionsProps) {
   const percent = Math.round(state.progress)
   const isReady = state.status === 'ready'
+  const isInstalled = state.status === 'installed'
+  const showProgress = !isReady && !isInstalled
 
-  const title = isReady
-    ? `Versão v${state.version} pronta para instalar`
-    : state.status === 'downloading'
-      ? `Baixando atualização… ${percent}%`
-      : `Nova versão v${state.version} disponível`
+  const title = isInstalled
+    ? 'Atualização concluída'
+    : isReady
+      ? `Versão v${state.version} pronta para instalar`
+      : state.status === 'downloading'
+        ? `Baixando atualização… ${percent}%`
+        : state.status === 'verifying'
+          ? 'Verificando integridade da atualização…'
+          : state.status === 'preparing'
+            ? 'Preparando instalação…'
+            : `Nova versão v${state.version} disponível`
 
-  const subtitle = isReady
-    ? 'Reinicie quando quiser — a atualização será aplicada na hora.'
-    : state.status === 'downloading'
-      ? 'Roda em segundo plano: pode continuar trabalhando normalmente.'
-      : 'Preparando o download…'
+  const subtitle = isInstalled
+    ? 'O GasFlow será reiniciado para concluir a atualização.'
+    : isReady
+      ? 'Reinicie quando quiser — a atualização será aplicada na hora.'
+      : state.status === 'downloading'
+        ? 'Roda em segundo plano: pode continuar trabalhando normalmente.'
+        : state.status === 'verifying'
+          ? 'Conferindo o pacote baixado antes de instalar. Você pode continuar trabalhando.'
+          : state.status === 'preparing'
+            ? 'Quase pronto: o instalador será aberto em instantes.'
+            : 'Preparando o download…'
 
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-6 z-[420] flex justify-center px-4">
@@ -104,14 +118,14 @@ function UpdateBanner({
             aria-hidden="true"
             className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-full bg-primary/10 text-primary"
           >
-            {isReady ? <Rocket className="h-4 w-4" /> : <Download className="h-4 w-4" />}
+            {isReady || isInstalled ? <Rocket className="h-4 w-4" /> : <Download className="h-4 w-4" />}
           </span>
 
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium text-foreground">{title}</p>
             <p className="mt-0.5 text-xs text-muted-foreground">{subtitle}</p>
 
-            {!isReady && (
+            {showProgress && (
               <div className="mt-2.5">
                 <UpdateProgressBar progress={state.progress} label="Progresso do download da atualização" />
               </div>
@@ -278,16 +292,26 @@ export function UpdateScreen() {
   const [snoozedVersion, setSnoozedVersion] = useState<string | null>(null)
   const handleLater = useCallback(() => setSnoozedVersion(state.version), [state.version])
 
-  const actions = { onInstall: install, installing, installError }
+  const actions = {
+    onInstall: install,
+    installing: installing || state.status === 'installing',
+    installError,
+  }
 
-  if (state.status === 'ready') {
+  if (state.status === 'ready' || state.status === 'installing') {
     if (snoozedVersion !== state.version) {
       return <UpdateReadyOverlay state={state} onLater={handleLater} {...actions} />
     }
     return <UpdateBanner state={state} {...actions} />
   }
 
-  if (state.status === 'available' || state.status === 'downloading') {
+  if (
+    state.status === 'available' ||
+    state.status === 'downloading' ||
+    state.status === 'verifying' ||
+    state.status === 'preparing' ||
+    state.status === 'installed'
+  ) {
     return <UpdateBanner state={state} {...actions} />
   }
 

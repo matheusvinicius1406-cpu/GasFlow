@@ -13,26 +13,48 @@
  * - SHA-256 e tamanho são obrigatórios e plausíveis.
  */
 
+import { APP_VERSION } from "../generated/version.ts";
+
 export const UPDATER_APPLICATION_ID = "com.gasflowdriver";
 export const UPDATE_SCHEMA_VERSION = 1;
 
-/** Manifesto estável servido pelo GitHub Pages (independente do Home Server). */
-export const STABLE_MANIFEST_URL =
-  "https://matheusvinicius1406-cpu.github.io/GasFlow/mobile/stable.json";
+/**
+ * Servidor próprio de atualizações do GasFlow (o mesmo `publicBaseUrl` do
+ * build). Não há dependência de GitHub Releases/Pages: manifestos ficam em
+ * `/updates/mobile/{channel}.json` e APKs em `/updates/releases/...`.
+ */
+const DEFAULT_PUBLIC_BASE_URL = "https://gasflow-server.shares.zrok.io";
+export const UPDATE_PUBLIC_BASE_URL = (
+  APP_VERSION.publicBaseUrl || DEFAULT_PUBLIC_BASE_URL
+).replace(/\/+$/, "");
+
+/** Manifesto estável servido pelo servidor próprio do GasFlow. */
+export const STABLE_MANIFEST_URL = `${UPDATE_PUBLIC_BASE_URL}/updates/mobile/stable.json`;
 /** Canal beta — manifesto separado para não contaminar a produção. */
-export const BETA_MANIFEST_URL =
-  "https://matheusvinicius1406-cpu.github.io/GasFlow/mobile/beta.json";
+export const BETA_MANIFEST_URL = `${UPDATE_PUBLIC_BASE_URL}/updates/mobile/beta.json`;
+
+function hostFromUrl(value: string | undefined): string | null {
+  if (!value) return null;
+  try {
+    return new URL(value).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+}
 
 /**
- * Hosts aceitos para o APK. GitHub Releases redireciona `github.com` para
- * `objects.githubusercontent.com`, então os dois precisam estar na lista.
+ * Hosts aceitos para o APK: somente o servidor próprio configurado no build
+ * (e o fallback LAN opcional, quando existir). GitHub e hosts genéricos são
+ * recusados.
  */
-export const ALLOWED_APK_HOSTS: readonly string[] = [
-  "github.com",
-  "objects.githubusercontent.com",
-  "githubusercontent.com",
-  "matheusvinicius1406-cpu.github.io",
-];
+export const ALLOWED_APK_HOSTS: readonly string[] = Array.from(
+  new Set(
+    [
+      hostFromUrl(UPDATE_PUBLIC_BASE_URL),
+      hostFromUrl(APP_VERSION.lanFallbackBaseUrl),
+    ].filter((host): host is string => Boolean(host)),
+  ),
+);
 
 export const MIN_APK_BYTES = 5 * 1024 * 1024; // 5 MiB — APK real tem ~50 MiB
 export const MAX_APK_BYTES = 300 * 1024 * 1024; // 300 MiB — teto de sanidade

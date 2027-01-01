@@ -16,7 +16,7 @@ const VERSION = JSON.parse(readFileSync(join(MOBILE_ROOT, "version.json"), "utf8
   versionName: string;
   versionCode: number;
 };
-const APK_URL = `https://github.com/matheusvinicius1406-cpu/GasFlow/releases/download/mobile-v${VERSION.versionName}/GasFlowDriver-${VERSION.versionName}.apk`;
+const APK_URL = `https://gasflow-server.shares.zrok.io/updates/releases/stable/GasFlowDriver-${VERSION.versionName}.apk`;
 
 function run(script: string, args: string[]): string {
   return execFileSync(process.execPath, [...NODE_FLAGS, join(MOBILE_ROOT, "scripts", script), ...args], {
@@ -123,7 +123,7 @@ test("generate recusa URL HTTP e host não autorizado", () => {
     "--apk",
     apk,
     "--apk-url",
-    "http://github.com/app.apk",
+    "http://gasflow-server.shares.zrok.io/app.apk",
     "--out",
     join(dir, "http.json"),
   ]);

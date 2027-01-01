@@ -2,7 +2,7 @@
  * mobileUpdate — contrato tipado do endpoint de versão servido pelo Home Server.
  *
  * O caminho principal de OTA do APK continua sendo o manifesto estático
- * (`updateManifest.ts`, GitHub Pages + Releases): não depende do servidor de
+ * (`updateManifest.ts`, store próprio do GasFlow em `/updates/`): não depende de GitHub Releases/Pages e usa o servidor de
  * campo estar no ar. Este módulo cobre a segunda fonte, `GET
  * /api/v1/mobile/version`, usada quando o app está apontado para um Home Server
  * e o operador publica `mobile_version.json` no deploy.

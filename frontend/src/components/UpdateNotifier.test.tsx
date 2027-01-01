@@ -42,23 +42,43 @@ describe('UpdateNotifier', () => {
     expect(await screen.findByText(/verificando atualizações/i)).toBeInTheDocument()
   })
 
-  it('avisa falha de verificação', async () => {
-    stubUpdater({ status: 'error', version: null, progress: 0, error: 'offline' })
+  it('avisa falha de verificação com mensagem amigável', async () => {
+    stubUpdater({
+      status: 'error',
+      version: null,
+      progress: 0,
+      error: 'Não foi possível verificar atualizações agora. Tente novamente mais tarde.',
+    })
 
     renderNotifier()
 
-    expect(await screen.findByText(/falha ao verificar atualizações/i)).toBeInTheDocument()
+    expect(await screen.findByText(/não foi possível verificar atualizações agora/i)).toBeInTheDocument()
   })
 
   it('permite tentar a verificação de novo depois de uma falha', async () => {
     const api = stubUpdater({ status: 'error', version: null, progress: 0, error: 'offline' })
 
     renderNotifier()
-    await screen.findByText(/falha ao verificar atualizações/i)
+    await screen.findByText(/offline/i)
 
     fireEvent.click(screen.getByRole('button', { name: /tentar novamente/i }))
 
     await waitFor(() => expect(api.check).toHaveBeenCalledTimes(1))
+  })
+
+  it('mostra mensagem de incompatibilidade sem expor erro técnico', async () => {
+    stubUpdater({
+      status: 'incompatible',
+      version: '1.4.1',
+      progress: 0,
+      error: 'Esta atualização não é compatível com esta instalação.',
+      errorCode: 'platform_unsupported',
+    })
+
+    renderNotifier()
+
+    expect(await screen.findByText(/não é compatível/i)).toBeInTheDocument()
+    expect(screen.queryByText(/platform_unsupported/i)).not.toBeInTheDocument()
   })
 
   it('sai de cena nos estados que pertencem ao UpdateScreen', async () => {

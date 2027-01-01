@@ -46,14 +46,19 @@ export const MANIFEST_SIGNATURE_ALG = "ECDSA-P256-SHA256" as const;
  * chave de teste aqui: ela viraria confiança de produção silenciosa.
  * Passo a passo do dono: `mobile/docs/OTA-ASSINATURA-E-RELAY.md`.
  */
-export const OTA_MANIFEST_PUBLIC_KEY_SPKI_BASE64 = "";
+export const OTA_MANIFEST_PUBLIC_KEY_SPKI_BASE64 =
+  "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1MDRutsIADEmdSe2aWvUqsud7z/URUgpjel7ihane/FruScuKW6e9/kLw7AuITEIG/cEM+t4hDq07HdTqA0ygw==";
 
 /** Identificador da chave embutida (rotação futura: key_id novo + chave nova). */
-export const OTA_MANIFEST_KEY_ID = "";
+export const OTA_MANIFEST_KEY_ID = "ota-2027-1";
 
 /**
  * Ligar (`true`) só num release DEPOIS que os manifestos publicados já
- * estiverem assinados e a chave pública acima estiver embutida.
+ * estiverem assinados, a chave pública acima estiver embutida e houver
+ * validação em aparelho real. A partir da 1.4.2 o store próprio só publica
+ * manifestos assinados (`--require-signature` no gerador): manifesto assinado
+ * é sempre verificado fail-closed; este flag só recusa também o legado sem
+ * assinatura.
  */
 export const REQUIRE_MANIFEST_SIGNATURE = false;
 

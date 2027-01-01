@@ -14,15 +14,17 @@ export const APPLICATION_ID = "com.gasflowdriver";
 export const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
- * `releases/latest/download` não serve para o APK do Driver: o "latest" do
- * GitHub é a release mais recente de qualquer tag (inclusive a do Desktop) e o
- * asset pode não existir lá. O URL precisa apontar para a tag do release.
+ * O APK do Driver vive no store próprio do GasFlow:
+ * `/updates/releases/{stable|beta}/GasFlowDriver-{versão}.apk`.
+ * Ao mudar a versão, o espelho legado deve apontar para o novo arquivo em
+ * vez de manter o nome antigo.
  */
 export function retargetDownloadUrl(value, versionName) {
   if (typeof value !== "string" || !/\.apk$/i.test(value)) return value;
-  return value
-    .replace(/\/download\/mobile-v[^/]+\//, `/download/mobile-v${versionName}/`)
-    .replace(/GasFlowDriver-[^/]*\.apk$/i, `GasFlowDriver-${versionName}.apk`);
+  return value.replace(
+    /(\/updates\/releases\/(?:stable|beta)\/)GasFlowDriver-[^/]*\.apk$/i,
+    `$1GasFlowDriver-${versionName}.apk`,
+  );
 }
 
 export function renderMirror(version, previous, options = {}) {

@@ -28,8 +28,48 @@ export default function UpdateScreen() {
   const { state, checkNow, start, cancel, retry, dismiss, openSettings, resumeInstall } =
     useAppUpdate();
 
-  if (state.phase === "idle" || state.phase === "checking" || !state.manifest) {
+  if (state.phase === "idle" || state.phase === "checking") {
     return null;
+  }
+
+  if (state.phase === "check_failed" || !state.manifest) {
+    return (
+      <Modal
+        transparent
+        visible
+        animationType="fade"
+        onRequestClose={() => void dismiss()}
+        statusBarTranslucent
+      >
+        <View style={styles.overlay}>
+          <View style={styles.card} accessibilityViewIsModal>
+            <View style={styles.centerBlock}>
+              <Text style={styles.title} accessibilityRole="header">
+                Não foi possível verificar
+              </Text>
+              <Text style={styles.bodyText}>
+                {state.error ??
+                  "Não foi possível verificar atualizações agora. Tente novamente mais tarde."}
+              </Text>
+              <TouchableOpacity
+                style={styles.primaryButton}
+                onPress={() => void checkNow()}
+                accessibilityRole="button"
+              >
+                <Text style={styles.primaryButtonText}>Tentar novamente</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.secondaryButton}
+                onPress={() => void dismiss()}
+                accessibilityRole="button"
+              >
+                <Text style={styles.secondaryButtonText}>Fechar</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    );
   }
 
   const manifest = state.manifest;
@@ -37,7 +77,10 @@ export default function UpdateScreen() {
   const width = `${percent ?? 0}%` as `${number}%`;
   const dismissible =
     state.phase === "done" ||
-    (!state.required && state.phase !== "downloading" && state.phase !== "verifying");
+    (!state.required &&
+      state.phase !== "downloading" &&
+      state.phase !== "verifying" &&
+      state.phase !== "preparing");
 
   const close = () => {
     if (dismissible) void dismiss();
@@ -171,6 +214,16 @@ export default function UpdateScreen() {
             </View>
           ) : null}
 
+          {state.phase === "preparing" ? (
+            <View style={styles.centerBlock}>
+              <ActivityIndicator size="large" color={colors.brand} />
+              <Text style={styles.progressText}>Preparando instalação…</Text>
+              <Text style={styles.progressSubtext}>
+                Conferindo permissões do Android para abrir o instalador.
+              </Text>
+            </View>
+          ) : null}
+
           {state.phase === "permission" ? (
             <View style={styles.centerBlock}>
               <Text style={styles.bodyText}>
@@ -207,7 +260,7 @@ export default function UpdateScreen() {
 
           {state.phase === "done" ? (
             <View style={styles.centerBlock}>
-              <Text style={styles.successText}>Atualização aplicada.</Text>
+              <Text style={styles.successText}>Atualização concluída.</Text>
               <Text style={styles.progressSubtext}>
                 Reabra o app se ele não reiniciar sozinho.
               </Text>

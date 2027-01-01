@@ -94,7 +94,8 @@ function Read-LockMetadata {
 
 function Get-ProcessSnapshot {
     try {
-        return @(Get-CimInstance Win32_Process -ErrorAction Stop |
+        # Timeout explícito contra WMI/CIM travado no host (ver start-zrok-share.ps1).
+        return @(Get-CimInstance Win32_Process -OperationTimeoutSec 15 -ErrorAction Stop |
             Select-Object ProcessId, ParentProcessId, Name, CommandLine, ExecutablePath, CreationDate)
     } catch {
         Write-WatchdogLog WARN ('PROCESS_SNAPSHOT_FAILED {0}' -f $_.Exception.Message)

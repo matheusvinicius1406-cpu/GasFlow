@@ -171,6 +171,8 @@ PATH_POLICIES = {
     "/lgpd": "mutation",
     "/leads": "mutation",
     "/mobile": "read",
+    "/system": "public",
+    "/updates": "public",
     "/metrics": "read",
     "/health": "public",
     "/ready": "public",

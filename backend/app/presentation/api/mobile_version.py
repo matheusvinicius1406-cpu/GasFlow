@@ -16,9 +16,10 @@ espelho existente. Antes desta resolucao o container nao enxergava nenhum dos
 dois arquivos (o contexto de build e `./backend`), caia no `_DEFAULT_VERSION`
 e anunciava 1.2.1 enquanto o app era 1.2.3.
 
-O caminho principal de OTA continua sendo o manifesto estatico assinado
-(`https://.../mobile/stable.json`, GitHub Pages + Releases): este endpoint e a
-segunda fonte, usada quando o app esta apontado para um Home Server.
+O caminho principal de OTA e o store proprio do GasFlow
+(`https://.../updates/mobile/stable.json` e `/updates/releases/...`), sem
+GitHub Releases/Pages. Este endpoint continua como contrato legado, apontando
+para a mesma URL propria e a mesma integridade do store.
 """
 
 from __future__ import annotations

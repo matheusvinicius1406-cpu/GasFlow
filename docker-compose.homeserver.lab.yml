@@ -43,6 +43,11 @@ services:
 
   backend:
     container_name: gasflow-hs-lab-backend
+    # O prod monta o store de updates do host em /app/updates (bind). No lab
+    # isso é dado operacional do servidor e não pode entrar: o container usa o
+    # espelho embutido na imagem. `!override` substitui a lista herdada.
+    volumes: !override
+      - backups_data:/app/backups
     # Banco descartável de laboratório: migrations explícitas são seguras aqui.
     command: >
       sh -c "alembic upgrade head &&

@@ -1,17 +1,17 @@
 {
   "schema_version": 1,
   "product": "GasFlow",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "release_channel": "stable",
-  "release_date": "2026-12-31",
+  "release_date": "2027-01-01",
   "components": {
-    "backend": "1.4.1",
-    "frontend": "1.4.1",
-    "desktop": "1.4.1",
-    "mobile": "1.4.1",
-    "server-app": "1.4.1",
-    "whatsapp": "1.4.1",
-    "agent": "1.4.1"
+    "backend": "1.4.2",
+    "frontend": "1.4.2",
+    "desktop": "1.4.2",
+    "mobile": "1.4.2",
+    "server-app": "1.4.2",
+    "whatsapp": "1.4.2",
+    "agent": "1.4.2"
   },
   "compatibility": {
     "backend_min": "1.4.0",
@@ -34,31 +34,26 @@
   },
   "mobile": {
     "application_id": "com.gasflowdriver",
-    "version_code": 11,
+    "version_code": 12,
     "minimum_supported_version_code": 4,
     "minimum_supported_version_name": "1.2.1",
     "runtime_version": "gasflow-rn076-1"
   },
   "artifacts": [
     {
-      "name": "GasFlow-Desktop-Setup-1.4.1.exe",
-      "size_bytes": 178833338,
-      "sha256": "322971657bd343c4faa2e0da0dd7fcf4396577215010455f065b98897468a918"
+      "name": "GasFlow-Desktop-Setup-1.4.2.exe",
+      "size_bytes": 188247224,
+      "sha256": "0892c0c61ae60dc61641ed1aa492330119635897fa973fe3e4ebb11d7560e6d8"
     },
     {
-      "name": "GasFlowDriver-1.4.1.apk",
-      "size_bytes": 53481323,
-      "sha256": "2f21e75465c4606b76efbcd9965fab24ace652ca6603a1f02aeefe1a9b007f20"
+      "name": "GasFlowDriver-1.4.2.apk",
+      "size_bytes": 53482959,
+      "sha256": "bf40f92eddad4ba082372bda527d71a312926fa6e9dbf1f8117557725d48999b"
     },
     {
-      "name": "mobile_version.json",
-      "size_bytes": 1108,
-      "sha256": "e298c3970fa09814c924fc3ccf18c815a879a29a1854963d468d33954f1e1abf"
-    },
-    {
-      "name": "stable.json",
-      "size_bytes": 1154,
-      "sha256": "3499ab378055e3015bba34b08d5bdbe13d79ae0076764183f54232caa10280e8"
+      "name": "SHA256SUMS.txt",
+      "size_bytes": 188,
+      "sha256": "8e65d0cda1195217774593d3031345e50ad4d0847c0b64a99d30100793780f40"
     }
   ]
 }

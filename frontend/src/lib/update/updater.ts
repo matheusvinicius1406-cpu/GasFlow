@@ -15,7 +15,12 @@ export type UpdateStatus =
   | 'checking'
   | 'available'
   | 'downloading'
+  | 'verifying'
+  | 'preparing'
   | 'ready'
+  | 'installing'
+  | 'installed'
+  | 'incompatible'
   | 'error'
   | 'up-to-date'
 
@@ -26,10 +31,19 @@ export interface UpdateState {
   /** Percentual do download (0–100). */
   progress: number
   error: string | null
+  /** Código técnico para diagnóstico; nunca exibido cru ao usuário. */
+  errorCode?: string | null
   /** Versão instalada nesta máquina (identificação do cliente). */
   currentVersion?: string | null
-  /** Canal de atualização em uso (`latest`, `beta`, …). */
+  /** Canal de atualização em uso (`stable`, `beta`). */
   channel?: string | null
+  /** Atualização obrigatória (não impede o app de funcionar localmente). */
+  mandatory?: boolean
+  /** Notas de release amigáveis. */
+  notes?: string[]
+  /** Última consulta veio do cache (servidor indisponível). */
+  fromCache?: boolean
+  checkedAt?: string | null
 }
 
 /** Identidade da instalação, disponível mesmo sem haver atualização. */
@@ -41,6 +55,8 @@ export interface UpdateInfo {
 export interface GasflowUpdaterApi {
   check: () => Promise<{ ok: boolean; state?: UpdateState; error?: string }>
   install: () => Promise<{ ok: boolean; error?: string }>
+  /** Volta para o release estável publicado no servidor (rollback). */
+  rollback?: () => Promise<{ ok: boolean; state?: UpdateState; error?: string }>
   getState: () => Promise<UpdateState>
   /** Versão instalada + canal (canais `update:info`). */
   info?: () => Promise<UpdateInfo>

@@ -16,6 +16,7 @@ from prometheus_client import (
     CONTENT_TYPE_LATEST,
     CollectorRegistry,
     Counter,
+    Gauge,
     Histogram,
     generate_latest,
     multiprocess,
@@ -61,11 +62,51 @@ WHATSAPP_SEND_TOTAL = Counter(
     labelnames=("provider", "status"),
 )
 
+UPDATES_STORE_AVAILABLE = Gauge(
+    "gasflow_updates_store_available",
+    "1 quando o manifesto do store proprio de atualizacoes esta legivel",
+)
+UPDATES_STORE_RELEASES = Gauge(
+    "gasflow_updates_store_releases",
+    "Quantidade de releases publicadas no manifesto do store de atualizacoes",
+)
+UPDATES_STORE_LAST_MODIFIED = Gauge(
+    "gasflow_updates_store_last_modified_timestamp_seconds",
+    "Ultima modificacao do manifest.json do store de atualizacoes (epoch)",
+)
+
+
+def refresh_updates_store_metrics() -> None:
+    """Atualiza as gauges do store antes de cada scrape do /metrics."""
+    try:
+        from app.application.system import updates_service
+
+        directory = updates_service.updates_dir()
+        manifest_path = directory / "manifest.json"
+        manifest = updates_service.load_manifest_store()
+        available = bool(manifest)
+        releases = 0
+        if manifest is not None and isinstance(manifest.get("components"), dict):
+            for by_channel in manifest["components"].values():
+                if isinstance(by_channel, dict):
+                    releases += len(by_channel)
+        try:
+            modified = manifest_path.stat().st_mtime if manifest_path.is_file() else 0.0
+        except OSError:
+            modified = 0.0
+        UPDATES_STORE_AVAILABLE.set(1 if available else 0)
+        UPDATES_STORE_RELEASES.set(releases)
+        UPDATES_STORE_LAST_MODIFIED.set(modified)
+    except Exception:  # noqa: BLE001 - metricas nunca derrubam o /metrics
+        logger.warning("falha ao atualizar metricas do store de atualizacoes", exc_info=True)
+
+
 # ── Endpoint /metrics ────────────────────────────────────
 
 
 def render_metrics() -> tuple:
     """Retorna (body, content_type) para a resposta do /metrics."""
+    refresh_updates_store_metrics()
     return generate_latest(_registry()), CONTENT_TYPE_LATEST
 
 

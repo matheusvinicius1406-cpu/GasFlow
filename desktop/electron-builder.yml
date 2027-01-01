@@ -6,13 +6,10 @@ directories:
 # electron-builder 26 ignora node_modules nos filtros de extraResources —
 # o hook instala as deps de produção de agent/whatsapp dentro do pacote.
 afterPack: scripts/after-pack.js
-# Auto-update (electron-updater): releases publicados no GitHub.
-# releaseType: release evita draft (drafts não são vistos pelo updater).
-publish:
-  provider: github
-  owner: matheusvinicius1406-cpu
-  repo: GasFlow
-  releaseType: release
+# Auto-update próprio do GasFlow: o instalador é publicado no servidor de
+# atualizações (`updates/releases/stable|beta/`) e consultado via
+# `/api/v1/system/updates/check`. Não há provider de publish embutido
+# (GitHub Releases não é fonte de atualização).
 files:
   - dist/**
   - package.json

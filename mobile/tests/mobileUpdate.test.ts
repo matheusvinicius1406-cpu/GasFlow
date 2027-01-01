@@ -20,7 +20,7 @@ import {
 function payload(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     latest_version: "1.2.2",
-    download_url: "https://github.com/matheusvinicius1406-cpu/GasFlow/releases/download/mobile-v1.2.2/GasFlowDriver-1.2.2.apk",
+    download_url: "https://gasflow-server.shares.zrok.io/updates/releases/stable/GasFlowDriver-1.2.2.apk",
     changelog: "Correção do /arrive e fila offline.",
     min_required: "1.2.0",
     release_date: "2026-11-13",
@@ -189,13 +189,22 @@ test("download_url protocol-relative, backslash e host fora da allowlist são re
       url,
     );
   }
-  // Hosts da allowlist do manifesto e caminho relativo continuam válidos.
+  // Host do servidor próprio e caminho relativo continuam válidos.
   assert.equal(parseMobileVersionInfo(payload()).ok, true);
+  assert.equal(
+    parseMobileVersionInfo(
+      payload({
+        download_url: "https://gasflow-server.shares.zrok.io/updates/releases/stable/GasFlowDriver-1.4.1.apk",
+      }),
+    ).ok,
+    true,
+  );
+  // GitHub e hosts genéricos não são mais aceitos como fonte de atualização.
   assert.equal(
     parseMobileVersionInfo(
       payload({ download_url: "https://objects.githubusercontent.com/app.apk" }),
     ).ok,
-    true,
+    false,
   );
   assert.equal(
     parseMobileVersionInfo(payload({ download_url: "/downloads/app.apk" })).ok,

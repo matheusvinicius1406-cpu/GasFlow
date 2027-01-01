@@ -1,9 +1,9 @@
 # Arquitetura do Desktop
 
-**Stack:** Electron 44, electron-builder 26 (NSIS), electron-updater,
-TypeScript 6. O Desktop é o "modo central" para operação em uma máquina
-Windows: ele embarca o backend FastAPI (PyInstaller), o agente de impressão e
-o serviço WhatsApp como subprocessos.
+**Stack:** Electron 44, electron-builder 26 (NSIS), updater próprio
+(store `/updates/` do GasFlow), TypeScript 6. O Desktop é o "modo central"
+para operação em uma máquina Windows: ele embarca o backend FastAPI
+(PyInstaller), o agente de impressão e o serviço WhatsApp como subprocessos.
 
 ## Estrutura
 
@@ -27,7 +27,7 @@ flowchart LR
     MAIN --> BE["gasflow-backend.exe<br/>(FastAPI embutido)"]
     MAIN --> AG["agente Node<br/>(impressão/etiquetas)"]
     MAIN --> WA["serviço WhatsApp<br/>(Baileys)"]
-    MAIN --> UP["electron-updater"]
+    MAIN --> UP["updater próprio<br/>(/api/v1/system/updates/check)"]
     WIN -->|preload IPC| MAIN
 ```
 
@@ -36,7 +36,7 @@ flowchart LR
 | Janela e ciclo de vida | `src/main` |
 | Subprocessos e health checks | `src/main` |
 | Segredos locais | `src/main/secrets-store.ts` |
-| Auto-update | `electron-updater` + `latest.yml` |
+| Auto-update | updater próprio + store `updates/` servido em `/updates/` |
 | Build do instalador | `electron-builder.yml`, `npm run dist` |
 | Impressão RAW | `agent/` |
 
@@ -44,16 +44,21 @@ flowchart LR
 
 - `npm run dist` builda agente, WhatsApp, frontend e empacota com
   electron-builder.
-- Tag `vX.Y.Z` dispara `.github/workflows/release.yml`, que publica
-  `GasFlow Desktop Setup <versão>.exe`, `latest.yml` e `*.blockmap`.
-- Versão em lockstep com frontend/mobile (`1.2.1`).
+- Tag `vX.Y.Z` dispara `.github/workflows/release.yml`, que compila o
+  instalador (`--publish never`), gera o store próprio em `updates/`
+  (`manifest.json`, `versions.json`, `changelog.json`, `.sha256`) e publica o
+  artefato/volume no servidor GasFlow.
+- Versão em lockstep com frontend/mobile (`version.json`).
 
 ## Auto-update
 
-1. 15 s após abrir e a cada 6 h, `electron-updater` consulta o canal `latest`.
-2. Download em background; instalação ao clicar "Reiniciar e instalar" ou ao
-   fechar.
-3. Falha de rede é silenciosa e re-tentada no próximo ciclo.
+1. 15 s após abrir e a cada 6 h, o updater próprio consulta
+   `GET /api/v1/system/updates/check?component=desktop&channel=stable`.
+2. A consulta é não bloqueante: timeout, retry/backoff e cache local; sem
+   internet/servidor o app abre normalmente.
+3. Com atualização disponível, baixa o pacote por streaming, valida tamanho,
+   SHA-256 e assinatura quando aplicável e prepara o instalador.
+4. Instalação ao clicar "Reiniciar e instalar"; rollback explícito disponível.
 
 Ver [AUTO_UPDATES.md](AUTO_UPDATES.md).
 

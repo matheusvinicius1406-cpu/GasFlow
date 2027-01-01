@@ -9,12 +9,15 @@ on:
 # `permissions` zera todo escopo não listado, e sem ele a consulta à API
 # voltaria 403.
 permissions:
-  contents: write
+  contents: read
   actions: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
+
+env:
+  UPDATES_PUBLIC_BASE_URL: ${{ vars.GASFLOW_PUBLIC_BASE_URL || 'https://gasflow-server.shares.zrok.io' }}
 
 jobs:
   ci-gate:
@@ -38,7 +41,7 @@ jobs:
         run: python3 .github/scripts/ci_gate.py
 
   build-windows:
-    name: Build & publish Windows installer
+    name: Build Windows installer + gerar store próprio
     runs-on: windows-latest
     needs: [ci-gate]
     defaults:
@@ -110,10 +113,8 @@ jobs:
         # comportamento dele em falha de comando nativo mudou no 7.4 — em bash
         # o retry fica explícito e não depende dessa diferença.
         shell: bash
-        # --publish never: em build de tag o electron-builder tentaria publicar
-        # aqui e morreria sem GH_TOKEN (o publish correto é o step seguinte).
-        # Retry porque a falha conhecida deste passo é de rede (50x no download
-        # do toolchain) — não vale perder o release por isso.
+        # --publish never: o store próprio do GasFlow é a única fonte de
+        # atualização. O electron-builder só compila o instalador localmente.
         run: |
           for attempt in 1 2 3; do
             if npm run build:win -- --publish never; then
@@ -125,112 +126,68 @@ jobs:
           echo "::error::build do instalador falhou nas 3 tentativas"
           exit 1
 
-      - name: Publish installer
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CSC_LINK: ${{ secrets.WINDOWS_CODESIGN_CERTIFICATE_BASE64 }}
-          CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CODESIGN_CERTIFICATE_PASSWORD }}
-          TAG: ${{ github.ref_name }}
-        shell: bash
-        # A duplicação de releases (v1.1.3/v1.1.4/v1.1.6 ficaram com dois IDs
-        # cada) vinha daqui: quando o electron-builder não encontra release
-        # para a tag ele CRIA uma; se o step anterior criou/adicionou algo (ou
-        # um re-run parcial subiu assets), o builder criava OUTRA em vez de
-        # reusar. Pré-criar a release publicada para a tag ANTES do publish
-        # garante que o builder encontre-a e apenas ANEXE os assets.
-        run: |
-          if gh release view "$TAG" --json id --jq '.id' >/dev/null 2>&1; then
-            echo "release $TAG já existe — electron-builder vai anexar assets"
-          else
-            gh release create "$TAG" --title "$TAG" --generate-notes --draft=false
-            echo "release $TAG pré-criada (pública) para o publish anexar"
-          fi
-          npx electron-builder --win --publish always
-
-      - name: Upload artifacts (backup)
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: gasflow-windows-installer
-          path: |
-            desktop/release/*.exe
-            desktop/release/latest.yml
-          retention-days: 30
-
-      # O publish do electron-builder pode terminar com sucesso deixando o
-      # release incompleto: na v1.1.7 só o `.blockmap` subiu (o `.exe` de ~170MB
-      # é o que falha primeiro) e o job passou verde — release publicado sem
-      # instalador, e o auto-update sem `latest.yml` para ler. Falhar aqui é
-      # melhor do que descobrir isso no cliente.
-      - name: Confere que o release está publicado e completo
-        # `shell: bash` é obrigatório: o runner é windows-latest e o shell
-        # padrão lá é PowerShell, que não entende `$(...)`, `for ... do` nem
-        # `grep -Eq` — o step morria em 1s sem checar nada.
+      - name: Configurar chave de assinatura do store
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
+          MANIFEST_SIGNING_KEY: ${{ secrets.GASFLOW_MANIFEST_SIGNING_KEY }}
+          MANIFEST_KEY_ID: ${{ vars.GASFLOW_MANIFEST_KEY_ID || 'ota-2027-1' }}
         run: |
-          assets=$(gh release view "$TAG" --json assets --jq '.assets[].name')
-          echo "ativos em $TAG:"; printf '%s\n' "$assets"
-          missing=""
-          for pattern in '\.exe$' '\.exe\.blockmap$' '^latest\.yml$'; do
-            printf '%s\n' "$assets" | grep -Eq "$pattern" || missing="$missing $pattern"
-          done
-          if [ -n "$missing" ]; then
-            echo "::error::release $TAG incompleto — faltando:$missing"
+          if [ -z "$MANIFEST_SIGNING_KEY" ]; then
+            echo "::error::secret GASFLOW_MANIFEST_SIGNING_KEY ausente — manifesto/instalador não podem ser assinados; configure a chave privada ECDSA P-256 fora do repositório (ver docs/operations/PRODUCTION_RUNBOOK.md)"
             exit 1
           fi
+          KEY_PATH_UNIX="$(cygpath -u "$RUNNER_TEMP")/ota-signing-private.pem"
+          printf '%s' "$MANIFEST_SIGNING_KEY" > "$KEY_PATH_UNIX"
+          chmod 600 "$KEY_PATH_UNIX"
+          KEY_PATH_WIN="$(node -p "require('path').resolve(process.env.RUNNER_TEMP, 'ota-signing-private.pem')")"
+          echo "GASFLOW_MANIFEST_SIGNING_KEY=$KEY_PATH_WIN" >> "$GITHUB_ENV"
+          echo "GASFLOW_MANIFEST_KEY_ID=$MANIFEST_KEY_ID" >> "$GITHUB_ENV"
 
-          # Rascunho é pior que release ausente: o `gh` (autenticado) enxerga e
-          # os ativos estão lá, mas o updater e o cliente não — release criado
-          # pelo electron-builder sobre um rascunho anterior ficaria invisível.
-          # `releaseType: release` no electron-builder.yml já evita isso; aqui a
-          # asserção deixa o caso explícito e se autocorrige.
-          draft=$(gh release view "$TAG" --json isDraft --jq '.isDraft')
-          if [ "$draft" = "true" ]; then
-            echo "::warning::release $TAG estava como rascunho — publicando."
-            gh release edit "$TAG" --draft=false
-            draft=$(gh release view "$TAG" --json isDraft --jq '.isDraft')
-          fi
-          if [ "$draft" != "false" ]; then
-            echo "::error::release $TAG não está publicado (isDraft=$draft)."
-            exit 1
-          fi
-
-          url=$(gh release view "$TAG" --json url --jq '.url')
-          echo "::notice::release $TAG publicado com instalador, blockmap e latest.yml — $url"
-
-          # Unicidade: a história já teve releases duplicadas (mesma tag, dois
-          # IDs). Se acontecer de novo, que o workflow aponte — mas não falhe
-          # o release por isso (a mais recente é a que o updater lê).
-          count=$(gh api "repos/${{ github.repository }}/releases/tags/$TAG" --jq 'length' 2>/dev/null || echo "?")
-          if [ "$count" != "1" ]; then
-            echo "::warning::release $TAG duplicada (count=$count) — investigar publish concorrente."
-          fi
-
-          echo "### Release publicado" >> "$GITHUB_STEP_SUMMARY"
-          echo "[$TAG]($url) — instalador, blockmap e latest.yml." >> "$GITHUB_STEP_SUMMARY"
+      - name: Gerar store próprio de atualizações
+        shell: bash
+        env:
+          GASFLOW_REQUIRE_MANIFEST_SIGNATURE: "true"
+        run: |
+          VERSION=$(node -p "require('../version.json').version")
+          CHANNEL=$(node -p "require('../version.json').releaseChannel || 'stable'")
+          EXE=$(ls release/*.exe | head -n 1)
+          test -f "$EXE"
+          rm -rf "$GITHUB_WORKSPACE/updates-publish" "$GITHUB_WORKSPACE/updates-publish-shipped"
+          node "$GITHUB_WORKSPACE/scripts/updates/generate-updates-store.mjs" \
+            --desktop "$EXE" \
+            --channel "$CHANNEL" \
+            --out-dir "$GITHUB_WORKSPACE/updates-publish" \
+            --shipped-dir "$GITHUB_WORKSPACE/updates-publish-shipped" \
+            --public-base-url "$UPDATES_PUBLIC_BASE_URL" \
+            --require-signature
+          test -f "$GITHUB_WORKSPACE/updates-publish/releases/$CHANNEL/GasFlow-Desktop-Setup-$VERSION.exe.sha256"
 
       # Integridade e assinatura: publica SHA-256 do instalador e declara o
-      # estado da assinatura Authenticode. Sem certificado confiável o
-      # instalador sai sem assinatura (e o release diz isso); com certificado
-      # válido, publisher e timestamp são verificados. O modo obrigatório só
-      # é ativado por `vars.REQUIRE_CODESIGN=true` (variável do repositório).
-      - name: Publicar SHA-256 e estado da assinatura do instalador
+      # estado da assinatura Authenticode no store. Sem certificado confiável o
+      # instalador sai sem assinatura (e o store diz isso); com certificado
+      # válido, publisher e timestamp são verificados. O modo obrigatório só é
+      # ativado por `vars.REQUIRE_CODESIGN=true` (variável do repositório).
+      - name: Conferir SHA-256 e estado da assinatura do instalador
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
           REQUIRE_CODESIGN: ${{ vars.REQUIRE_CODESIGN }}
         run: |
+          $workspace = Split-Path -Parent (Get-Location).Path
           $exe = Get-ChildItem -Path "release/*.exe" | Select-Object -First 1
           if (-not $exe) {
             Write-Error "Instalador .exe não encontrado em release/"
             exit 1
           }
           $hash = (Get-FileHash -Path $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          $shaFile = Join-Path $exe.DirectoryName "SHA256SUMS.txt"
-          "$hash *$($exe.Name)" | Set-Content -Path $shaFile -Encoding ascii -NoNewline
+          $manifestPath = Join-Path $workspace "updates-publish/manifest.json"
+          $manifest = Get-Content -Path $manifestPath -Raw | ConvertFrom-Json
+          $channel = (Get-Content -Path (Join-Path $workspace "version.json") -Raw | ConvertFrom-Json).releaseChannel
+          if (-not $channel) { $channel = "stable" }
+          $manifestHash = $manifest.components.desktop.$channel.sha256
+          if ($hash -ne $manifestHash) {
+            Write-Error "SHA-256 do instalador ($hash) diverge do manifesto ($manifestHash)"
+            exit 1
+          }
 
           $sig = Get-AuthenticodeSignature -FilePath $exe.FullName
           $valid = ($sig.Status -eq 'Valid')
@@ -249,21 +206,65 @@ jobs:
             exit 1
           }
 
-          gh release upload "$env:TAG" "$shaFile" --clobber
-          $body = gh release view "$env:TAG" --json body --jq '.body'
-          $note = @"
-
-          ---
-          **Integridade e assinatura**
-          - Instalador: `$($exe.Name)`
-          - SHA-256: `$hash`
-          - Assinatura Authenticode: $status
-          - Publisher: $publisher | Timestamp: $timestamp
-          - Verificação local: `Get-FileHash -Algorithm SHA256 "$($exe.Name)"` (PowerShell) ou `sha256sum "$($exe.Name)"`.
-          O SHA-256 confere a integridade do download; não substitui assinatura digital e não remove avisos do Windows/SmartScreen.
-          "@
-          $bodyFile = Join-Path $exe.DirectoryName "release-body.md"
-          "$body$note" | Set-Content -Path $bodyFile -Encoding utf8
-          gh release edit "$env:TAG" --notes-file "$bodyFile"
+          $releaseDir = Join-Path $workspace "updates-publish/releases/$channel"
+          $shaFile = Join-Path $releaseDir "SHA256SUMS.txt"
+          "$hash *$($exe.Name)" | Set-Content -Path $shaFile -Encoding ascii -NoNewline
+          $statusFile = Join-Path $releaseDir "signature-status.txt"
+          @(
+            "instalador: $($exe.Name)",
+            "sha256: $hash",
+            "assinatura: $status",
+            "publisher: $publisher",
+            "timestamp: $timestamp"
+          ) | Set-Content -Path $statusFile -Encoding utf8
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "- SHA-256: ``$hash``"
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "- Assinatura: $status"
+
+      - name: Publicar artefatos da run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: gasflow-desktop-updates-store
+          path: updates-publish/
+          retention-days: 30
+
+  publish:
+    name: Publicar store no servidor próprio (opcional)
+    needs: build-windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: gasflow-desktop-updates-store
+          path: incoming-updates
+
+      - name: Publicar store de forma atômica (rsync/SSH + lock/merge)
+        env:
+          DEPLOY_HOST: ${{ secrets.UPDATES_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.UPDATES_DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.UPDATES_DEPLOY_SSH_KEY }}
+          DEPLOY_PATH: ${{ secrets.UPDATES_DEPLOY_PATH }}
+          DEPLOY_PORT: ${{ secrets.UPDATES_DEPLOY_PORT }}
+        run: |
+          if [ -z "$DEPLOY_HOST" ] || [ -z "$DEPLOY_USER" ] || [ -z "$DEPLOY_SSH_KEY" ] || [ -z "$DEPLOY_PATH" ]; then
+            echo "::notice::Deploy automático não configurado (UPDATES_DEPLOY_HOST/USER/SSH_KEY/PATH ausentes) — baixe o artefato gasflow-desktop-updates-store e publique com scripts/updates/publish-store.mjs em $UPDATES_PUBLIC_BASE_URL/updates/"
+            exit 0
+          fi
+          PORT="${DEPLOY_PORT:-22}"
+          mkdir -p ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -p "$PORT" -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+          node scripts/updates/publish-store.mjs \
+            --source incoming-updates \
+            --ssh-target "$DEPLOY_USER@$DEPLOY_HOST" \
+            --remote-dir "$DEPLOY_PATH" \
+            --port "$PORT" \
+            --identity "$HOME/.ssh/id_ed25519"
+          echo "Store publicado em $DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH"
