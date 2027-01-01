@@ -100,28 +100,40 @@ Scripts:
   retorna `429` com `Retry-After`. O assistente IA do desktop não duplica
   resposta: só fala quando o backend ainda não respondeu àquela mensagem.
 
-## Auto-update (electron-updater + GitHub Releases)
+## Auto-update (updater próprio + store do GasFlow)
 
-Fluxo completo de atualização do app instalado:
+Fluxo completo de atualização do app instalado, sem `electron-updater` e sem
+GitHub Releases:
 
-1. **Bump de versão** (`desktop/package.json` e `package-lock.json`) + commit.
+1. **Bump de versão** (`version.json`, `desktop/package.json` e
+   `package-lock.json`) + commit.
 2. **Push de tag** `v<versão>` → o workflow `release.yml` builda o instalador
-   no GitHub Actions e publica na Release correspondente (com `latest.yml` e
-   `*.blockmap`).
-3. **Apps instalados detectam**: 15s após abrir (e a cada 6h) o
-   `electron-updater` consulta o canal (default `latest`) no GitHub Releases.
-4. **Download automático** (`autoDownload=true`); o usuário vê o progresso e
-   clica em **"Reiniciar e instalar"** — ou instala ao fechar o app
-   (`autoInstallOnAppQuit=true`).
+   (`--publish never`) e gera o store próprio em `updates/` com
+   SHA-256/tamanho reais (`scripts/updates/generate-updates-store.mjs`).
+3. **Publicação**: o store é enviado ao servidor/volume do GasFlow
+   (`UPDATES_DIR` ou rsync/SSH opcional do workflow).
+4. **Apps instalados detectam**: 15s após abrir (e a cada 6h) o updater próprio
+   consulta `GET {backendUrl}/api/v1/system/updates/check?component=desktop`.
+   A consulta tem timeout, retry/backoff exponencial e cache local; falha de
+   rede/servidor não bloqueia o app.
+5. **Download e validação**: streaming para o diretório de updates com timeout
+   de inatividade; valida tamanho, SHA-256, URL HTTPS/loopback e assinatura
+   quando aplicável.
+6. **Instalação**: botão **"Reiniciar e instalar"** dispara o instalador NSIS;
+   falha de instalação é tratada sem corromper a instalação atual.
 
 Logs para diagnosticar: `updater.checking` / `updater.available` /
-`updater.ready` / `updater.error` (arquivo de log em `%APPDATA%/gasflow-desktop/logs/`).
+`updater.ready` / `updater.installed` / `updater.error` (arquivo de log em
+`%APPDATA%/gasflow-desktop/logs/`).
 
-- `allowDowngrade=false`: versão anterior nunca é instalada por cima.
-- **Rollback**: publique uma release nova com versão maior — o updater não
-  rebaixa versão sozinho.
+- `allowDowngrade=false` por padrão: versão anterior nunca é instalada sozinha.
+- **Rollback**: o updater expõe `rollback` (`allow_downgrade=true`), que
+  retorna para a versão estável anterior publicada no store.
 - Dev (app não empacotado): auto-update desligado de propósito (log
   `app não empacotado — auto-update desligado (dev)`).
+
+Ver [`docs/architecture/AUTO_UPDATES.md`](../docs/architecture/AUTO_UPDATES.md)
+para o formato do store, endpoints e procedimento de publicação.
 
 ## Migration de schema (SQLite local)
 

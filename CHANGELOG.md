@@ -2,6 +2,18 @@
 
 Todas as mudanças relevantes do GasFlow, agrupadas por release.
 
+## [1.4.2] - 2027-01-01
+
+### Store próprio de atualizações, assinatura de manifestos e bootstrap seguro
+
+- **Store próprio de atualizações:** `updates/` vira a única fonte de OTA (manifest.json, versions.json, changelog.json, mobile/{stable,beta}.json, releases/{stable,beta,archive}), servido pelo backend em `/updates/*` e espelhado em `backend/app/presentation/api/updates_store/`. Novos endpoints públicos `GET /api/v1/system/{version,health,updates/check,updates/manifest,updates/history}` com estados `up_to_date`, `update_available`, `mandatory_update`, `unavailable`, `incompatible` e `invalid_package`.
+- **Publicação atômica e verificável:** artefatos e `.sha256` gravados antes dos manifestos, escrita JSON temp+rename, snapshot do store anterior em `releases/archive/`, proteção contra downgrade/republicação e verificação remota de hashes antes de trocar manifestos.
+- **Assinatura:** manifestos mobile assinados com ECDSA P-256/SHA-256 e chave pública embutida no app; instalador Desktop assinado no manifesto (`release.signature`) e verificado pelo updater com chave pública embutida. Chave privada permanece fora do repositório (`C:\GasFlowData\keys`).
+- **Desktop:** updater próprio (sem `electron-updater`/GitHub Releases) com timeout, retry/backoff, cache, download em streaming, SHA-256, assinatura de pacote e rollback para o canal stable; `electron-builder.yml` sem provider de publicação.
+- **Mobile:** store próprio derivado de `publicBaseUrl`, allowlist de hosts, retry/backoff e cache revalidado, verificação de assinatura do manifesto fail-closed; `versionName 1.4.2`, `versionCode 12`.
+- **Segurança do bootstrap:** senha inicial exposta foi rotacionada (sem registro em código/log/relatório), hash bcrypt, marcador `auth.bootstrap_admin_password_initialized` e `must_change_password=true` no primeiro acesso, sem criar segundo admin.
+- **Operação:** compose de produção monta `./updates` em `/app/updates:ro` com `UPDATES_DIR`/`GASFLOW_PUBLIC_BASE_URL`; nginx do frontend faz proxy de `/updates/`; runbook e checklist de produção adicionados em `docs/operations/`; alertas de updates/backup adicionados ao Prometheus.
+
 ## [1.4.1] - 2026-12-31
 
 ### PIX manual, planos de pagamento e distribuição corrigida

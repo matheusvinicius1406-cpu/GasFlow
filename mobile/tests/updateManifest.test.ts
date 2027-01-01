@@ -18,7 +18,7 @@ import {
 
 const VALID_SHA = "a".repeat(64);
 const VALID_URL =
-  "https://github.com/matheusvinicius1406-cpu/GasFlow/releases/download/mobile-v1.2.2/GasFlowDriver-1.2.2.apk";
+  "https://gasflow-server.shares.zrok.io/updates/releases/stable/GasFlowDriver-1.2.2.apk";
 
 function makeManifest(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -106,12 +106,12 @@ test("host não autorizado é rejeitado", () => {
 test("URL com credenciais ou porta inesperada é rejeitada", () => {
   assert.ok(
     parseUpdateManifest(
-      makeManifest({ apk_url: "https://user:pass@github.com/app.apk" }),
+      makeManifest({ apk_url: "https://user:pass@gasflow-server.shares.zrok.io/app.apk" }),
     ).errors.includes("apk_url_has_credentials"),
   );
   assert.ok(
     parseUpdateManifest(
-      makeManifest({ apk_url: "https://github.com:8443/app.apk" }),
+      makeManifest({ apk_url: "https://gasflow-server.shares.zrok.io:8443/app.apk" }),
     ).errors.includes("apk_url_unexpected_port"),
   );
 });
@@ -224,10 +224,11 @@ test("Android abaixo do mínimo declarado não recebe a atualização", () => {
 });
 
 test("URLs dos canais e hosts autorizados", () => {
-  assert.match(manifestUrlForChannel("stable"), /\/mobile\/stable\.json$/);
-  assert.match(manifestUrlForChannel("beta"), /\/mobile\/beta\.json$/);
-  assert.ok(ALLOWED_APK_HOSTS.includes("github.com"));
-  assert.ok(ALLOWED_APK_HOSTS.includes("objects.githubusercontent.com"));
+  assert.match(manifestUrlForChannel("stable"), /\/updates\/mobile\/stable\.json$/);
+  assert.match(manifestUrlForChannel("beta"), /\/updates\/mobile\/beta\.json$/);
+  assert.ok(ALLOWED_APK_HOSTS.includes("gasflow-server.shares.zrok.io"));
+  assert.ok(!ALLOWED_APK_HOSTS.includes("github.com"));
+  assert.ok(!ALLOWED_APK_HOSTS.includes("objects.githubusercontent.com"));
   assert.equal(normalizeSha256("AA:BB"), "aabb");
 });
 

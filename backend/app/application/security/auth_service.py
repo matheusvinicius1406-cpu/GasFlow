@@ -96,6 +96,11 @@ class AuthService:
     MAX_FAILED_ATTEMPTS = 5
     LOCKOUT_MINUTES = 15
     MAX_SESSIONS_PER_USER = 5
+    # Marcador idempotente em system_settings: a senha bootstrap do ambiente
+    # (ADMIN_PASSWORD) é aplicada UMA vez. Depois disso, a senha persistida
+    # (inclusive após /auth/change-password) é a fonte da verdade — o boot não
+    # pode mais sobrescrevê-la.
+    BOOTSTRAP_PASSWORD_MARKER = "auth.bootstrap_admin_password_initialized"
 
     def __init__(self, db=None):
         self._db = db
@@ -246,13 +251,49 @@ class AuthService:
 
         self._reconcile_bootstrap_admin(admin_by_id, membership_repo, admin_role)
 
+    @staticmethod
+    def _enforce_initial_password_change() -> bool:
+        """Em produção/desenvolvimento a senha bootstrap exige troca no 1º acesso.
+
+        A suíte de testes (ENVIRONMENT=test) usa o admin bootstrap para dezenas
+        de fixtures de rotas protegidas; o gate de troca é desligado apenas
+        nesse ambiente, onde a senha é fixa de teste.
+        """
+        if not getattr(settings, "admin_bootstrap_require_password_change", True):
+            return False
+        try:
+            env = (settings.environment or "").strip().lower()
+        except Exception:
+            env = ""
+        return env not in ("test", "testing")
+
+    def _bootstrap_password_marker_exists(self) -> bool:
+        from app.infrastructure.repositories.settings_model import SystemSettingModel
+
+        return self._db.get(SystemSettingModel, self.BOOTSTRAP_PASSWORD_MARKER) is not None
+
+    def _mark_bootstrap_password_initialized(self) -> None:
+        from app.infrastructure.repositories.settings_model import SystemSettingModel
+
+        if self._db.get(SystemSettingModel, self.BOOTSTRAP_PASSWORD_MARKER) is None:
+            self._db.add(
+                SystemSettingModel(
+                    id=self.BOOTSTRAP_PASSWORD_MARKER,
+                    category="security",
+                    value={"initialized": True},
+                    description="Senha bootstrap do admin aplicada; não sobrescrever no boot.",
+                    is_editable=False,
+                    updated_by="system",
+                )
+            )
+
     def _create_bootstrap_admin(self, user_repo, membership_repo, admin_role) -> None:
         if not admin_role:
             return
-        # Usuário + membership + audit numa transação só: boot
+        # Usuário + membership + audit + marcador numa transação só: boot
         # interrompido no meio não deixa admin órfão commitado.
         try:
-            user_repo.create(
+            created = user_repo.create(
                 user_id="admin-001",
                 username="admin",
                 email="admin@gasflow.local",
@@ -261,9 +302,12 @@ class AuthService:
                 role_id=admin_role.id,
                 commit=False,
             )
+            if self._enforce_initial_password_change():
+                created.must_change_password = True
             membership_repo.create(
                 "admin-001", COMPANY_TENANT_ID, admin_role.id, commit=False
             )
+            self._mark_bootstrap_password_initialized()
             self._audit(
                 "admin-001",
                 COMPANY_TENANT_ID,
@@ -280,14 +324,19 @@ class AuthService:
             raise
 
     def _reconcile_bootstrap_admin(self, admin_user, membership_repo, admin_role) -> None:
-        # ADMIN_PASSWORD é autoritativa a cada boot: se a senha do env
-        # mudou (ex.: GasFlow Desktop regenerando settings.json), sincroniza
-        # o hash persistido — sem isso o login ignora a nova senha.
-        password_changed = not verify_password(
-            settings.admin_password, admin_user.password_hash
-        )
-        if password_changed:
-            admin_user.password_hash = hash_password(settings.admin_password)
+        # ADMIN_PASSWORD é aplicada UMA vez (primeiro boot ou banco legado sem
+        # marcador). Depois, troca de senha do usuário é preservada: o boot
+        # nunca ressuscita a senha do ambiente. A aplicação e o marcador
+        # entram na mesma transação do reconcile de membership.
+        if not self._bootstrap_password_marker_exists():
+            password_changed = not verify_password(
+                settings.admin_password, admin_user.password_hash
+            )
+            if password_changed:
+                admin_user.password_hash = hash_password(settings.admin_password)
+            if password_changed or self._enforce_initial_password_change():
+                admin_user.must_change_password = True
+            self._mark_bootstrap_password_initialized()
 
         memberships = membership_repo.list_for_user(admin_user.id)
         if len(memberships) == 1 and memberships[0].tenant_id == COMPANY_TENANT_ID:

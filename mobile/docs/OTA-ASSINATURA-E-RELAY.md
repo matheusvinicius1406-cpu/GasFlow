@@ -4,20 +4,28 @@
 
 ### O que mudou
 
-O manifesto (`stable.json`/`beta.json`) pode carregar `manifest_signature`
+O manifesto (`stable.json`/`beta.json`) carrega `manifest_signature`
 (ECDSA P-256 + SHA-256, assinatura DER em base64) sobre todos os campos de
 decisão — inclusive `apk_sha256`, `apk_url` e `version_code`. O app verifica
 no módulo nativo Kotlin (`java.security`, sem dependência nova) antes de
 cachear, avaliar ou baixar.
 
+A partir da 1.4.2 a chave pública de produção já está embutida em
+`src/logic/manifestSignature.ts` (`key_id = ota-2027-1`; chave privada fora do
+repositório). O store 1.4.2 só é gerado com `--require-signature`, portanto
+todo manifesto publicado já sai assinado. A flag `REQUIRE_MANIFEST_SIGNATURE`
+permanece `false` até o ciclo de homologação em aparelho físico comprovar a
+chave — mas manifesto assinado com chave desconhecida/adulterado continua
+recusado de forma fail-closed.
+
 Política de transição (parque instalado não quebra):
 
 | Manifesto | Chave pública embutida | Resultado |
 |---|---|---|
-| sem assinatura | qualquer | legado aceito (HTTPS/pinagem + SHA-256 + certificado), enquanto `REQUIRE_MANIFEST_SIGNATURE=false` |
-| assinado válido | sim | aceito (`verified`) |
+| sem assinatura | sim | legado aceito (HTTPS/pinagem + SHA-256 + certificado), enquanto `REQUIRE_MANIFEST_SIGNATURE=false` |
+| assinado válido | sim (`ota-2027-1`) | aceito (`verified`) |
 | assinado adulterado / hash trocado | sim | **recusado** |
-| assinado | **não** (estado atual) | **recusado** (fail-closed — nunca vira legado) |
+| assinado com chave desconhecida | não | **recusado** (fail-closed — nunca vira legado) |
 | sem assinatura | sim + `REQUIRE_MANIFEST_SIGNATURE=true` | **recusado** |
 
 Anti-downgrade continua valendo igual: assinatura válida não autoriza
@@ -41,7 +49,21 @@ assinatura em si pode ser reemitida por ser aleatória). Sem cache válido
 a ainda bloqueia downgrade por `version_code` e HTTPS/pinagem + assinatura
 protegem o caminho.
 
-### Passo do dono para ativar (na ordem)
+### Estado atual e passo do dono (na ordem)
+
+Estado da chave em produção (1.4.2):
+
+- `key_id`: `ota-2027-1`;
+- pública: `OTA_MANIFEST_PUBLIC_KEY_SPKI_BASE64` em
+  `src/logic/manifestSignature.ts` (EC P-256 SPKI, 124 caracteres, termina em
+  `==`), espelhada em `scripts/updates/trusted-keys.json` e
+  `desktop/src/main/updater.ts`;
+- privada: **fora do repositório**, em `C:\GasFlowData\keys\`
+  (`ota-signing-private.pem`, nunca commitar/imprimir) e no secret de CI
+  `GASFLOW_MANIFEST_SIGNING_KEY`;
+- `REQUIRE_MANIFEST_SIGNATURE=false` (fechar só após o passo 5).
+
+Procedimento (novo par ou rotação):
 
 1. **Gerar o par fora do repositório** (o script recusa gerar dentro dele):
    ```bash
@@ -55,34 +77,44 @@ protegem o caminho.
    instalar, mas a camada cai).
 2. **Embutir a pública**: cole o conteúdo de `ota-signing-public.spki.b64`
    em `OTA_MANIFEST_PUBLIC_KEY_SPKI_BASE64` e defina `OTA_MANIFEST_KEY_ID`
-   (ex.: `ota-2026-1`) em `src/logic/manifestSignature.ts`. Gere um
-   **release do app** com isso e distribua. (App sem a chave recusa
-   manifesto assinado — por isso a chave entra no app ANTES de assinar
-   o manifesto publicado.)
-3. **Assinar ao publicar**, de uma das formas:
+   em `src/logic/manifestSignature.ts`; registre a mesma pública em
+   `scripts/updates/trusted-keys.json` (o gerador recusa assinar se a privada
+   não corresponder). Gere um **release do app** com isso e distribua. (App
+   sem a chave recusa manifesto assinado — por isso a chave entra no app ANTES
+   de assinar o manifesto publicado.)
+3. **Assinar ao publicar**: use o gerador de store oficial, que assina o
+   manifesto e o pacote desktop e só publica com `--require-signature`:
    ```bash
-   node scripts/generate-manifest.mjs --apk ... --apk-url ... \
-     --sign-key ~/gasflow-ota-keys/ota-signing-private.pem --key-id ota-2026-1 \
+   node scripts/updates/generate-updates-store.mjs \
+     --desktop ... --mobile ... --channel stable \
+     --public-base-url https://seu-dominio \
+     --sign-key "C:\GasFlowData\keys\ota-signing-private.pem" \
+     --key-id ota-2027-1 --require-signature
+   ```
+   Alternativa manual para manifesto avulso:
+   ```bash
+   node mobile/scripts/generate-manifest.mjs --apk ... --apk-url ... \
+     --sign-key ~/gasflow-ota-keys/ota-signing-private.pem --key-id ota-2027-1 \
      --out dist/mobile/stable.json
-   # ou, manifesto já gerado:
-   node scripts/sign-manifest.mjs dist/mobile/stable.json \
-     --key ~/gasflow-ota-keys/ota-signing-private.pem --key-id ota-2026-1
+   node mobile/scripts/sign-manifest.mjs dist/mobile/stable.json \
+     --key ~/gasflow-ota-keys/ota-signing-private.pem --key-id ota-2027-1
    ```
 4. **Conferir antes de publicar** (os dois canais, se beta estiver ativo):
    ```bash
-   node scripts/validate-manifest.mjs dist/mobile/stable.json \
+   node mobile/scripts/validate-manifest.mjs dist/mobile/stable.json \
      --public-key ~/gasflow-ota-keys/ota-signing-public.spki.b64 \
-     --key-id ota-2026-1
+     --key-id ota-2027-1
    ```
    Confira também que a constante embutida é EXATAMENTE o arquivo:
    `grep OTA_MANIFEST_PUBLIC_KEY_SPKI_BASE64 src/logic/manifestSignature.ts`
-   deve mostrar o mesmo conteúdo de `ota-signing-public.spki.b64`
-   (124 caracteres, termina em `==`), e `OTA_MANIFEST_KEY_ID` o mesmo
-   `--key-id` usado ao assinar. Chave embutida vazia/malformada ou
-   `key_id` embutido vazio = manifesto assinado recusado (fail-closed).
-5. **Testar em aparelho real** (Galaxy S10): app com a chave aceita o
+   deve mostrar o mesmo conteúdo de `ota-signing-public.spki.b64`, e
+   `OTA_MANIFEST_KEY_ID` o mesmo `--key-id` usado ao assinar. Chave embutida
+   vazia/malformada ou `key_id` embutido vazio = manifesto assinado recusado
+   (fail-closed).
+5. **Testar em aparelho real** (ex.: Galaxy S10): app com a chave aceita o
    manifesto assinado; adulterar um byte do manifesto publicado de teste
-   faz o app recusar. Só depois disso o passo 6.
+   faz o app recusar. Só depois disso o passo 6. **Sem aparelho físico
+   conectado, este passo permanece `BLOQUEADO POR DEPENDÊNCIA EXTERNA`.**
 6. **Fechar o legado** (um ciclo depois, com o parque já na versão com a
    chave): mude `REQUIRE_MANIFEST_SIGNATURE` para `true` em
    `manifestSignature.ts` e gere novo release. Pré-condições, TODAS:

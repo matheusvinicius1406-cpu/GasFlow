@@ -23,7 +23,7 @@ const manifest: UpdateManifest = {
   minimum_supported_version_code: 4,
   runtime_version: "gasflow-rn076-1",
   apk_url:
-    "https://github.com/matheusvinicius1406-cpu/GasFlow/releases/download/mobile-v1.2.2/GasFlowDriver-1.2.2.apk",
+    "https://gasflow-server.shares.zrok.io/updates/releases/stable/GasFlowDriver-1.2.2.apk",
   apk_sha256: SHA,
   apk_size_bytes: 52_000_000,
   release_date: "2026-11-05",

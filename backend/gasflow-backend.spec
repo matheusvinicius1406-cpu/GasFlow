@@ -19,6 +19,19 @@ hiddenimports = (
 datas = [
     (os.path.join(SRC, "alembic.ini"), "migrations_bundle"),
     (os.path.join(SRC, "migrations"), "migrations_bundle/migrations"),
+    # Espelhos de manifesto lidos em runtime pelos endpoints do desktop exe.
+    (
+        os.path.join(SRC, "app", "presentation", "api", "release_manifest.json"),
+        "app/presentation/api",
+    ),
+    (
+        os.path.join(SRC, "app", "presentation", "api", "mobile_version.json"),
+        "app/presentation/api",
+    ),
+    (
+        os.path.join(SRC, "app", "presentation", "api", "updates_store"),
+        "app/presentation/api/updates_store",
+    ),
 ]
 
 a = Analysis(

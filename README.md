@@ -17,7 +17,7 @@
   <a href="https://github.com/matheusvinicius1406-cpu/GasFlow/actions/workflows/ci.yml"><img src="https://github.com/matheusvinicius1406-cpu/GasFlow/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/matheusvinicius1406-cpu/GasFlow/actions/workflows/build-push.yml"><img src="https://github.com/matheusvinicius1406-cpu/GasFlow/actions/workflows/build-push.yml/badge.svg" alt="Build & Push"></a>
   <a href="https://github.com/matheusvinicius1406-cpu/GasFlow/actions/workflows/e2e.yml"><img src="https://github.com/matheusvinicius1406-cpu/GasFlow/actions/workflows/e2e.yml/badge.svg" alt="E2E"></a>
-  <a href="https://github.com/matheusvinicius1406-cpu/GasFlow/releases"><img src="https://img.shields.io/badge/version-1.4.1-blue" alt="Versão"></a>
+  <a href="https://github.com/matheusvinicius1406-cpu/GasFlow/releases"><img src="https://img.shields.io/badge/version-1.4.2-blue" alt="Versão"></a>
 </p>
 
 <details>
@@ -61,7 +61,7 @@ rastreamento e regras comerciais no próprio sistema.
 | Aplicação | Papel |
 |-----------|-------|
 | **Painel web** (`frontend/`) | React 19 + Vite — clientes, pedidos, produtos, entregadores, mapa de rastreio, Integrações e Automações, além do catálogo e acompanhamento públicos. |
-| **Desktop Windows** (`desktop/`) | Electron — o painel original embarcado com backend FastAPI, agente de impressão/etiqueta e serviço WhatsApp como subprocessos, com **auto-update** via GitHub Releases. |
+| **Desktop Windows** (`desktop/`) | Electron — o painel original embarcado com backend FastAPI, agente de impressão/etiqueta e serviço WhatsApp como subprocessos, com **auto-update** pelo servidor próprio de atualizações do GasFlow. |
 | **App do Entregador** (`mobile/`) | React Native (Android) — rota do dia, ações de entrega e envio de localização, com **auto-update de APK** pelo `GET /mobile/version`. |
 | **Serviço WhatsApp** (`whatsapp/`) | Node.js + Baileys — conexão da conta, contatos/CRM, listas, campanhas e automações (canal não-oficial embutido). |
 | **Agent** (`agent/`) | Node.js + TypeScript — importa pedidos de uma origem autorizada (ex.: site do próprio revendedor) para o GasFlow, com normalização e preço de origem validado. |
@@ -74,11 +74,11 @@ o `mobile_version.json` que alimenta o updater do app.
 | Diretório | Stack | Papel | Versão |
 |-----------|-------|-------|--------|
 | `backend/` | Python 3.12+ · FastAPI · SQLAlchemy · Pydantic | API + domínio (DDD) + SQLite/PostgreSQL | serviço |
-| `frontend/` | React 19 · Vite · TypeScript | Painel web (SPA) | **1.4.1** |
-| `desktop/` | Electron 44 · electron-builder 26 | App Windows com backend embutido + auto-update | **1.4.1** |
-| `mobile/` | React Native 0.76 | App Android do entregador + APK | **1.4.1** |
-| `whatsapp/` | Node.js · Baileys · Express 5 | Conexão WhatsApp, CRM, campanhas | **1.4.1** |
-| `agent/` | Node.js · TypeScript | Agente de importação de pedidos (scraping autorizado da origem) | **1.4.1** |
+| `frontend/` | React 19 · Vite · TypeScript | Painel web (SPA) | **1.4.2** |
+| `desktop/` | Electron 44 · electron-builder 26 | App Windows com backend embutido + auto-update | **1.4.2** |
+| `mobile/` | React Native 0.76 | App Android do entregador + APK | **1.4.2** |
+| `whatsapp/` | Node.js · Baileys · Express 5 | Conexão WhatsApp, CRM, campanhas | **1.4.2** |
+| `agent/` | Node.js · TypeScript | Agente de importação de pedidos (scraping autorizado da origem) | **1.4.2** |
 | `e2e/` | Playwright | Testes E2E sobre a stack real em Docker | 1.0.0-rc.3 |
 | `relay/` | Python · FastAPI | Relay de rastreio (opcional, fora do compose padrão) | infra |
 | `monitoring/` | Prometheus · Alertmanager · Grafana | Observabilidade (profile opcional) | infra |
@@ -232,7 +232,7 @@ A receita de build (caminho ASCII, JDK 17, `newArchEnabled=false`) está em
 
 **Plataforma**
 
-- ✅ App Desktop Windows com auto-update (GitHub Releases)
+- ✅ App Desktop Windows com auto-update (servidor próprio GasFlow)
 - ✅ App Android do entregador com auto-update de APK
 - ✅ Multiusuário com RBAC (roles/permissões) e audit
 - ✅ Logs estruturados, métricas Prometheus/Grafana e relay para a nuvem
@@ -343,7 +343,7 @@ Comportamento atual:
 |--------|-------------|
 | Backend | Python · FastAPI · SQLAlchemy · Pydantic · PostgreSQL/SQLite · Alembic · PyInstaller (`gasflow-backend.exe` embutido no Desktop) |
 | Frontend | React 19 · Vite · TypeScript |
-| Desktop | Electron 44 · electron-builder 26 (NSIS + blockmap) · electron-updater (auto-update via GitHub Releases) |
+| Desktop | Electron 44 · electron-builder 26 (NSIS) · updater próprio (store `/updates/` no servidor GasFlow) |
 | App do entregador | React Native 0.76 (Android) |
 | WhatsApp | Node.js · Baileys · Express 5 · SQLite |
 | Agent | Node.js · TypeScript |
@@ -427,25 +427,36 @@ A UI do app do entregador segue o design system escuro em `mobile/src/theme`
   (`versionName` + `versionCode`), `mobile/src/logic/config.ts` e
   `mobile_version.json` (+ fallback em `backend/app/presentation/api/mobile_version.py`).
 - **Tag `vX.Y.Z`** dispara o `release.yml`: builda o instalador
-  (`GasFlow Desktop Setup <versão>.exe` + `latest.yml` + `*.blockmap`) e
-  publica a Release com `SHA256SUMS.txt` e o estado da assinatura Authenticode.
-  Sem certificado confiável o instalador sai **não assinado** (o SHA-256 só
-  confere a integridade do download; não substitui assinatura digital nem
-  remove avisos do Windows/SmartScreen). Verifique com
+  (`GasFlow Desktop Setup <versão>.exe`), exige assinatura Authenticode
+  válida, gera o store próprio em `updates/` (com assinatura ECDSA P-256 do
+  pacote e manifestos) e publica o store via `scripts/updates/publish-store.mjs`
+  (ou deixa o artefato da run para publicação manual no volume do servidor).
+  **GitHub Releases/Pages não são fonte de atualização.** Sem certificado
+  confiável o instalador sai **não assinado** e não é aprovado para produção
+  (o updater recusa executar pacote sem Authenticode válido). Verifique com
   `Get-FileHash -Algorithm SHA256 "GasFlow Desktop Setup <versão>.exe"`
-  (PowerShell) ou `sha256sum` (Linux/Git Bash) e compare com o `SHA256SUMS.txt`
-  da Release. O modo de assinatura obrigatório é ligado pela variável do
-  repositório `REQUIRE_CODESIGN=true` (falha o release sem assinatura válida).
-- **Auto-update do desktop**: apps instalados checam o canal `latest` 15s
-  após abrir (e a cada 6h), baixam e instalam ao clicar em "Reiniciar e
-  instalar" (ou ao fechar). Gerador local: `cd desktop && npm run dist`.
-- **Auto-update do APK**: anexar `app-release.apk` na Release — o
-  `GET /mobile/version` lê `mobile_version.json` e o app baixa o
-  `download_url` (`releases/latest/download/app-release.apk`).
+  (PowerShell) ou `sha256sum` (Linux/Git Bash) e compare com o
+  `SHA256SUMS.txt`/`.sha256` do store próprio (`updates/releases/`). O modo de
+  assinatura obrigatório é ligado pela variável do repositório
+  `REQUIRE_CODESIGN=true` (falha o release sem assinatura válida).
+- **Auto-update do desktop**: apps instalados consultam o store próprio do
+  GasFlow (`GET /api/v1/system/updates/check`) 15s após abrir (e a cada 6h),
+  baixam o instalador, validam SHA-256/assinatura e instalam ao clicar em
+  "Reiniciar e instalar". O store fica em `updates/` e é servido em `/updates/`.
+- **Auto-update do APK**: o app consulta
+  `{publicBaseUrl}/updates/mobile/stable.json` e baixa o APK de
+  `/updates/releases/stable/GasFlowDriver-<versão>.apk`, validando tamanho,
+  SHA-256, applicationId, versão e certificado. O endpoint legado
+  `GET /api/v1/mobile/version` continua disponível.
+- **Publicação do store**: `scripts/updates/generate-updates-store.mjs` gera
+  manifestos, checksums, assinaturas e espelhos (com `--require-signature` no
+  CI); `scripts/updates/publish-store.mjs` publica no servidor com lock e merge
+  atômico; ver [`docs/architecture/AUTO_UPDATES.md`](docs/architecture/AUTO_UPDATES.md)
+  e [`docs/operations/PRODUCTION_RUNBOOK.md`](docs/operations/PRODUCTION_RUNBOOK.md).
 - **CHANGELOG**: seções `## [X.Y.Z] - data` no estilo Keep a Changelog
   (ver [CHANGELOG.md](CHANGELOG.md)).
 
-Detalhes do updater: [`desktop/README.md`](desktop/README.md#auto-update-electron-updater--github-releases).
+Detalhes do updater: [`docs/architecture/AUTO_UPDATES.md`](docs/architecture/AUTO_UPDATES.md).
 
 ## Estado real do projeto
 

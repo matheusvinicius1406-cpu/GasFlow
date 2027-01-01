@@ -147,6 +147,14 @@ docs/reports/**/*.apk
 # Artefatos locais de release (APK/instalador)
 /dist-release/
 
+# Store próprio de atualizações: manifestos/checksums/histórico são versionados,
+# os binários publicados (APK/instalador) ficam no servidor/volume, não no Git.
+/updates/releases/*/*
+!/updates/releases/*/.gitkeep
+!/updates/releases/*/*.sha256
+!/updates/releases/*/SHA256SUMS.txt
+!/updates/releases/*/signature-status.txt
+
 # Build Rust local (target do Cargo)
 /services/gasflow-pay-core/target/
 

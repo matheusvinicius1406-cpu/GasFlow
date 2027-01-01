@@ -1,9 +1,11 @@
 /**
  * updateService — orquestra a checagem de atualização.
  *
- * Independente do Home Server: o manifesto vive no GitHub Pages e o APK nas
- * Releases. Se a rede falhar, o último manifesto válido em cache ainda permite
- * avisar o entregador — mas cache NUNCA é aceito sem revalidação.
+ * A fonte é o servidor próprio do GasFlow: manifesto em
+ * `/updates/mobile/{channel}.json` e APK em `/updates/releases/...`.
+ * A consulta é não bloqueante: timeout por tentativa, retry com backoff
+ * exponencial e cache do último manifesto válido. Cache NUNCA é aceito sem
+ * revalidação (schema + assinatura + anti-replay).
  *
  * Módulo puro (fetch e storage injetados) para rodar em `node --test` e no app.
  */
@@ -50,6 +52,11 @@ export interface UpdateServiceDeps {
   urlForChannel?: (channel: CurrentAppInfo["channel"]) => string;
   timeoutMs?: number;
   androidSdk?: number;
+  /** Tentativas totais da consulta (backoff exponencial entre elas). */
+  maxAttempts?: number;
+  /** Atraso base do backoff; tentativa N espera base * 2^(N-1). */
+  retryBaseDelayMs?: number;
+  sleep?: (ms: number) => Promise<void>;
   /** Verificador ECDSA (nativo no app; Node crypto nos testes). */
   verifyManifestSignature?: ManifestSignatureVerifier | null;
   /** Override de config p/ testes; produção usa a constante embutida. */
@@ -57,8 +64,14 @@ export interface UpdateServiceDeps {
 }
 
 const DEFAULT_TIMEOUT_MS = 8_000;
+const DEFAULT_MAX_ATTEMPTS = 3;
+const DEFAULT_RETRY_BASE_DELAY_MS = 150;
 
-async function fetchJson(
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchJsonOnce(
   url: string,
   fetchFn: typeof fetch,
   timeoutMs: number,
@@ -71,11 +84,47 @@ async function fetchJson(
       headers: { Accept: "application/json", "Cache-Control": "no-cache" },
       signal: controller.signal,
     });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (!response.ok) {
+      const error = new Error(`HTTP ${response.status}`) as Error & { httpStatus?: number };
+      error.httpStatus = response.status;
+      throw error;
+    }
     return (await response.json()) as unknown;
   } finally {
     clearTimeout(timer);
   }
+}
+
+function shouldRetry(error: unknown): boolean {
+  const status = (error as { httpStatus?: number } | null)?.httpStatus;
+  if (typeof status === "number") {
+    // 4xx (exceto timeout/rate limit) é resposta definitiva: não répete.
+    return !(status >= 400 && status < 500 && status !== 408 && status !== 429);
+  }
+  return true;
+}
+
+async function fetchJson(
+  url: string,
+  fetchFn: typeof fetch,
+  timeoutMs: number,
+  maxAttempts: number,
+  retryBaseDelayMs: number,
+  sleep: (ms: number) => Promise<void>,
+): Promise<unknown> {
+  const attempts = Math.max(1, maxAttempts);
+  let lastError: unknown = new Error("falha de rede");
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await fetchJsonOnce(url, fetchFn, timeoutMs);
+    } catch (error) {
+      lastError = error;
+      if (attempt >= attempts || !shouldRetry(error)) break;
+      const delay = Math.max(0, retryBaseDelayMs) * 2 ** (attempt - 1);
+      if (delay > 0) await sleep(delay);
+    }
+  }
+  throw lastError;
 }
 
 function buildOutcome(
@@ -104,13 +153,16 @@ export async function checkForAppUpdate(
   const checkedAt = deps.now ? deps.now() : Date.now();
   const url = (deps.urlForChannel ?? manifestUrlForChannel)(current.channel);
   const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const maxAttempts = deps.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
+  const retryBaseDelayMs = deps.retryBaseDelayMs ?? DEFAULT_RETRY_BASE_DELAY_MS;
+  const sleep = deps.sleep ?? defaultSleep;
 
   let networkError: string | null = null;
   let invalidManifest = false;
   let replay: ManifestReplayDecision = "accept";
 
   try {
-    const raw = await fetchJson(url, deps.fetchFn, timeoutMs);
+    const raw = await fetchJson(url, deps.fetchFn, timeoutMs, maxAttempts, retryBaseDelayMs, sleep);
     const parsed = parseUpdateManifest(raw, {
       expectedApplicationId: currentApplicationId(),
     });

@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "components": {
+    "desktop": {
+      "stable": {
+        "component": "desktop",
+        "channel": "stable",
+        "version": "1.4.1",
+        "build_id": "1.4.1+mycx01mp",
+        "release_date": "2027-01-01",
+        "published_at": "2027-01-01T11:33:52.538Z",
+        "status": "published",
+        "mandatory": false,
+        "minimum_supported_version": "1.4.0",
+        "platforms": [
+          "win32"
+        ],
+        "sha256": "322971657bd343c4faa2e0da0dd7fcf4396577215010455f065b98897468a918",
+        "size_bytes": 178833338,
+        "url": "https://gasflow-server.shares.zrok.io/updates/releases/stable/GasFlow-Desktop-Setup-1.4.1.exe",
+        "notes": [
+          "Atualização 1.4.1 do GasFlow Desktop."
+        ],
+        "rollout": {
+          "percentage": 100
+        }
+      }
+    },
+    "mobile": {
+      "stable": {
+        "component": "mobile",
+        "channel": "stable",
+        "version": "1.4.2",
+        "version_code": 12,
+        "build_id": "1.4.2+12",
+        "release_date": "2027-01-01",
+        "published_at": "2027-01-01T13:54:52.082Z",
+        "status": "published",
+        "mandatory": false,
+        "minimum_supported_version": "1.2.1",
+        "minimum_supported_version_code": 4,
+        "minimum_supported_android": 24,
+        "runtime_version": "gasflow-rn076-1",
+        "sha256": "bf40f92eddad4ba082372bda527d71a312926fa6e9dbf1f8117557725d48999b",
+        "size_bytes": 53482959,
+        "url": "https://gasflow-server.shares.zrok.io/updates/releases/stable/GasFlowDriver-1.4.2.apk",
+        "notes": [
+          "GasFlow Driver 1.4.2",
+          "Versao unificada GasFlow 1.4.2 (versionCode 12).",
+          "Atualizacoes distribuídas pelo servidor proprio do GasFlow em `/updates/`, com manifesto assinado (ECDSA P-256/SHA-256) e chave publica embutida no app.",
+          "Instalacao valida assinatura do manifesto, tamanho, SHA-256, applicationId, versionCode/Name e certificado Android oficial.",
+          "Mantem tela de atualizacao, notificacao Android, preservacao de sessao e dados do entregador.",
+          "Clientes 1.4.1 precisam de instalacao manual desta versao (primeira release com o store proprio de atualizacoes)."
+        ],
+        "rollout": {
+          "percentage": 100
+        }
+      }
+    }
+  },
+  "generated_at": "2027-01-01T13:54:52.082Z",
+  "public_base_url": "https://gasflow-server.shares.zrok.io",
+  "signing": {
+    "alg": "ECDSA-P256-SHA256",
+    "key_id": "ota-2027-1"
+  }
+}

@@ -102,9 +102,13 @@ para `/app/finance` e `/app/finance?secao=mapa-de-calor`).
 
 ## Contrato de atualização de versão
 
-`GET /mobile/version` lê `mobile_version.json` e devolve a versão publicada e o
-`download_url` do APK. O desktop usa `latest.yml` do GitHub Releases. Ver
-[AUTO_UPDATES.md](AUTO_UPDATES.md).
+O store próprio do GasFlow expõe `GET /api/v1/system/version`,
+`GET /api/v1/system/health`, `GET /api/v1/system/updates/check`,
+`GET /api/v1/system/updates/manifest`, `GET /api/v1/system/updates/history` e
+os arquivos estáticos em `/updates/*` (manifestos, `.sha256`, APK e
+instalador). O contrato legado `GET /mobile/version` lê `mobile_version.json` e
+devolve a versão publicada e o `download_url` do APK no mesmo store. Nenhum
+cliente depende de GitHub Releases. Ver [AUTO_UPDATES.md](AUTO_UPDATES.md).
 
 ## Riscos de contrato
 

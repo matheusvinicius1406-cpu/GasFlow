@@ -52,3 +52,53 @@ groups:
           severity: warning
         annotations:
           summary: "p95 de latência HTTP > 2s"
+
+      - alert: UpdatesStoreUnavailable
+        expr: gasflow_updates_store_available == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Store próprio de atualizações indisponível"
+          description: "O backend não consegue ler updates/manifest.json há mais de 5 minutos; clientes receberão estado unavailable. Verifique o volume UPDATES_DIR e os manifestos publicados."
+
+      - alert: UpdatesStoreNoReleases
+        expr: gasflow_updates_store_available == 1 and gasflow_updates_store_releases == 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Store de atualizações sem releases publicadas"
+          description: "O manifesto existe, mas não há componentes/canais publicados."
+
+      - alert: UpdatesStoreStale
+        expr: |
+          gasflow_updates_store_last_modified_timestamp_seconds > 0
+            and (time() - gasflow_updates_store_last_modified_timestamp_seconds) > 45 * 24 * 3600
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Store de atualizações sem publicação há mais de 45 dias"
+          description: "Confirme se houve lançamento no período ou se a publicação automática/manual está parada."
+
+      - alert: BackupStale
+        expr: |
+          time() - max(gasflow_backup_last_success_timestamp_seconds) > 2 * 24 * 3600
+        for: 30m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Backup verificado ausente há mais de 2 dias"
+          description: "Nenhum backup verificado recentemente (métrica exportada pelo coletor de backup do host; ver docs/operations/PRODUCTION_RUNBOOK.md)."
+
+      - alert: BackupVolumeSpaceLow
+        expr: |
+          node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}
+            / clamp_min(node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"}, 1) < 0.10
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Volume de backup/dados com menos de 10% livre"
+          description: "Libere espaço ou amplie o volume antes que backup, uploads do WhatsApp e SQLite falhem."

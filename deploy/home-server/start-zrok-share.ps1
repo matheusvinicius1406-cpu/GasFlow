@@ -142,7 +142,10 @@ function Write-Log {
 
 function Get-ProcessSnapshot {
     try {
-        return @(Get-CimInstance Win32_Process -ErrorAction Stop |
+        # Timeout explícito: neste host o WMI/CIM pode travar por minutos
+        # sob pressão de memória; sem limite o supervisor inteiro congela
+        # (nem o loop de saúde nem a rotação de log andam).
+        return @(Get-CimInstance Win32_Process -OperationTimeoutSec 15 -ErrorAction Stop |
             Select-Object ProcessId, ParentProcessId, Name, CommandLine, ExecutablePath, CreationDate)
     } catch {
         Write-Log WARN ("PROCESS_SNAPSHOT_FAILED {0}" -f $_.Exception.Message)
@@ -513,7 +516,7 @@ function Test-LockOwnerAlive {
     if (-not [int]::TryParse([string]$Metadata.pid, [ref]$ownerPid)) { return $false }
     if ($ownerPid -le 0) { return $false }
     try {
-        $process = Get-CimInstance Win32_Process -Filter ('ProcessId={0}' -f $ownerPid) -ErrorAction Stop
+        $process = Get-CimInstance Win32_Process -OperationTimeoutSec 5 -Filter ('ProcessId={0}' -f $ownerPid) -ErrorAction Stop
     } catch {
         return $true
     }

@@ -56,6 +56,10 @@ services:
       - DEBUG=false
       - DATABASE_URL=postgresql+psycopg2://gasflow:e2e_password@postgres:5432/gasflow_e2e_core
       - ADMIN_PASSWORD=admin123
+      # O E2E usa o admin bootstrap com senha fixa em sessão compartilhada;
+      # não há fluxo de troca de senha no global-setup. Em produção o gate
+      # continua ligado por padrão.
+      - ADMIN_BOOTSTRAP_REQUIRE_PASSWORD_CHANGE=false
       - CORS_ORIGINS=http://localhost:8080
       - LOG_LEVEL=INFO
       - WHATSAPP_SERVICE_URL=http://whatsapp:3000

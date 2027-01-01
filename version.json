@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
   "product": "GasFlow",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "releaseChannel": "stable",
-  "releaseDate": "2026-12-31",
+  "releaseDate": "2027-01-01",
   "components": {
-    "backend": "1.4.1",
-    "frontend": "1.4.1",
-    "desktop": "1.4.1",
-    "mobile": "1.4.1",
-    "server-app": "1.4.1",
-    "whatsapp": "1.4.1",
-    "agent": "1.4.1"
+    "backend": "1.4.2",
+    "frontend": "1.4.2",
+    "desktop": "1.4.2",
+    "mobile": "1.4.2",
+    "server-app": "1.4.2",
+    "whatsapp": "1.4.2",
+    "agent": "1.4.2"
   },
   "compatibility": {
     "backend_min": "1.4.0",
@@ -23,7 +23,7 @@
     "agent_min": "1.4.0"
   },
   "mobile": {
-    "versionCode": 11,
+    "versionCode": 12,
     "runtimeVersion": "gasflow-rn076-1",
     "minimumSupportedVersionCode": 4,
     "minimumSupportedVersionName": "1.2.1",

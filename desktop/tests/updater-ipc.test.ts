@@ -1,39 +1,19 @@
 /**
- * Testes do IPC do auto-update (dist/main/updater.js): o que o renderer
- * recebe nos canais update:check / update:install / update:state.
- * A máquina de estados em si já é coberta em updater.test.ts; aqui vale o
- * contrato da barreira IPC (retorno { ok, ... }, idempotência do registro e
- * propagação de erro do electron-updater).
- * Stubs de electron/electron-updater instalados ANTES do require.
+ * Testes do IPC do auto-update próprio (dist/main/updater.js): o que o
+ * renderer recebe nos canais update:check / update:install / update:rollback /
+ * update:state / update:info.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
+import os from "node:os";
 import Module from "node:module";
 import { createRequire } from "node:module";
 
 type Handler = (event: unknown, ...args: unknown[]) => unknown | Promise<unknown>;
 
 const handlers = new Map<string, Handler>();
-let checkResult: { fail?: string } = {};
-let installResult: { fail?: string } = {};
-const installCalls: unknown[] = [];
-const checkCalls: unknown[] = [];
-
-const fakeAutoUpdater = Object.assign(new EventEmitter(), {
-  checkForUpdates: async () => {
-    checkCalls.push(true);
-    if (checkResult.fail) throw new Error(checkResult.fail);
-  },
-  quitAndInstall: (...args: unknown[]) => {
-    installCalls.push(args);
-    if (installResult.fail) throw new Error(installResult.fail);
-  },
-  checkForUpdatesAndNotify: async () => undefined,
-});
-
 const electronStub = {
-  app: { isPackaged: false },
+  app: { isPackaged: false, getPath: () => os.tmpdir() },
   BrowserWindow: { getAllWindows: () => [] },
   ipcMain: {
     handle: (channel: string, handler: Handler) => {
@@ -46,13 +26,45 @@ const electronStub = {
 const origRequire = Module.prototype.require;
 Module.prototype.require = function (this: unknown, id: string) {
   if (id === "electron") return electronStub;
-  if (id === "electron-updater") return { autoUpdater: fakeAutoUpdater };
   return origRequire.apply(this, arguments as unknown as Parameters<typeof origRequire>);
 };
 
 const req = createRequire(__filename);
-const { registerUpdateIpc } = req("../dist/main/updater.js") as {
-  registerUpdateIpc: () => void;
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const updater = req("../dist/main/updater.js") as typeof import("../src/main/updater.ts");
+
+function makeStubManager(overrides: Record<string, unknown> = {}) {
+  let state = { status: "idle", version: null, progress: 0, error: null };
+  return {
+    get: () => ({ ...state }),
+    set: (patch: Record<string, unknown>) => {
+      state = { ...state, ...patch };
+      return { ...state };
+    },
+    subscribe: () => () => true,
+    configure: () => undefined,
+    checkForUpdates: async () => ({ ...state, status: "up-to-date" }),
+    downloadUpdate: async () => state,
+    installUpdate: async () => ({ ok: false, error: updater.FRIENDLY_INSTALL_FAILED }),
+    rollbackToStable: async () => ({ ...state, status: "available", version: "1.4.0" }),
+    currentVersion: () => "1.4.0",
+    currentChannel: () => "stable",
+    ...overrides,
+  } as any;
+}
+
+let active = makeStubManager();
+const proxy = {
+  get: (...a: unknown[]) => (active.get as (...x: unknown[]) => unknown)(...a),
+  set: (...a: unknown[]) => (active.set as (...x: unknown[]) => unknown)(...a),
+  subscribe: (...a: unknown[]) => (active.subscribe as (...x: unknown[]) => unknown)(...a),
+  configure: (...a: unknown[]) => (active.configure as (...x: unknown[]) => unknown)(...a),
+  checkForUpdates: (...a: unknown[]) => (active.checkForUpdates as (...x: unknown[]) => unknown)(...a),
+  downloadUpdate: (...a: unknown[]) => (active.downloadUpdate as (...x: unknown[]) => unknown)(...a),
+  installUpdate: (...a: unknown[]) => (active.installUpdate as (...x: unknown[]) => unknown)(...a),
+  rollbackToStable: (...a: unknown[]) => (active.rollbackToStable as (...x: unknown[]) => unknown)(...a),
+  currentVersion: (...a: unknown[]) => (active.currentVersion as (...x: unknown[]) => unknown)(...a),
+  currentChannel: (...a: unknown[]) => (active.currentChannel as (...x: unknown[]) => unknown)(...a),
 };
 
 async function invoke(channel: string, ...args: unknown[]) {
@@ -62,67 +74,77 @@ async function invoke(channel: string, ...args: unknown[]) {
 }
 
 test("registerUpdateIpc registra os canais que o preload expõe", () => {
-  registerUpdateIpc();
+  updater.registerUpdateIpc(proxy as never);
   assert.deepEqual([...handlers.keys()].sort(), [
     "update:check",
     "update:info",
     "update:install",
+    "update:rollback",
     "update:state",
   ]);
 });
 
 test("registerUpdateIpc é idempotente (segunda chamada não duplica nem lança)", () => {
-  registerUpdateIpc();
-  registerUpdateIpc();
-  assert.equal(handlers.size, 4);
+  updater.registerUpdateIpc(proxy as never);
+  updater.registerUpdateIpc(proxy as never);
+  assert.equal(handlers.size, 5);
 });
 
 test("update:state devolve o estado inicial completo", async () => {
+  active = makeStubManager();
   const state = (await invoke("update:state")) as Record<string, unknown>;
   assert.equal(state.status, "idle");
   assert.equal(state.version, null);
   assert.equal(state.progress, 0);
   assert.equal(state.error, null);
-  // Identificação da instalação: o stub de electron não tem getVersion, então
-  // o contrato é `null` explícito — nunca uma versão inventada.
-  assert.equal(state.currentVersion, null);
-  assert.equal(typeof state.channel, "string");
+  assert.equal(state.currentVersion, "1.4.0");
+  assert.equal(state.channel, "stable");
 });
 
 test("update:info devolve versão instalada + canal sem exigir atualização", async () => {
+  active = makeStubManager();
   const info = (await invoke("update:info")) as Record<string, unknown>;
-  assert.deepEqual(Object.keys(info).sort(), ["channel", "currentVersion"]);
-  assert.equal(info.currentVersion, null);
-  assert.equal(typeof info.channel, "string");
+  assert.deepEqual(info, { currentVersion: "1.4.0", channel: "stable" });
 });
 
-test("update:check devolve { ok:true, state } quando o electron-updater responde", async () => {
-  checkResult = {};
+test("update:check devolve { ok:true, state }", async () => {
+  active = makeStubManager();
   const res = (await invoke("update:check")) as { ok: boolean; state: Record<string, unknown> };
   assert.equal(res.ok, true);
-  assert.equal(typeof res.state, "object");
-  assert.equal(checkCalls.length, 1, "deve chamar autoUpdater.checkForUpdates");
+  assert.equal(res.state.status, "up-to-date");
 });
 
-test("update:check converte erro do updater em { ok:false, error } (não lança p/ renderer)", async () => {
-  checkResult = { fail: "net offline" };
+test("update:check converte erro inesperado em { ok:false, error } amigável", async () => {
+  active = makeStubManager({
+    checkForUpdates: async () => {
+      throw new Error("stack trace interna");
+    },
+  });
   const res = (await invoke("update:check")) as { ok: boolean; error: string };
-  assert.deepEqual(res, { ok: false, error: "net offline" });
-  checkResult = {};
+  assert.deepEqual(res, { ok: false, error: updater.FRIENDLY_CHECK_FAILED });
+  assert.ok(!res.error.includes("stack"));
 });
 
-test("update:install chama quitAndInstall(false, true) e responde { ok:true }", async () => {
-  installResult = {};
-  const before = installCalls.length;
-  const res = (await invoke("update:install")) as { ok: boolean };
-  assert.deepEqual(res, { ok: true });
-  assert.equal(installCalls.length, before + 1);
-  assert.deepEqual(installCalls[installCalls.length - 1], [false, true]);
-});
-
-test("update:install propaga falha como { ok:false, error }", async () => {
-  installResult = { fail: "sem permissão" };
+test("update:install sem pacote pronto responde { ok:false, error } amigável", async () => {
+  active = makeStubManager();
   const res = (await invoke("update:install")) as { ok: boolean; error: string };
-  assert.deepEqual(res, { ok: false, error: "sem permissão" });
-  installResult = {};
+  assert.deepEqual(res, { ok: false, error: updater.FRIENDLY_INSTALL_FAILED });
+});
+
+test("update:install propaga falha como { ok:false, error } amigável", async () => {
+  active = makeStubManager({
+    installUpdate: async () => {
+      throw new Error("EACCES");
+    },
+  });
+  const res = (await invoke("update:install")) as { ok: boolean; error: string };
+  assert.deepEqual(res, { ok: false, error: updater.FRIENDLY_INSTALL_FAILED });
+});
+
+test("update:rollback devolve { ok:true, state } com o release estável", async () => {
+  active = makeStubManager();
+  const res = (await invoke("update:rollback")) as { ok: boolean; state: Record<string, unknown> };
+  assert.equal(res.ok, true);
+  assert.equal(res.state.status, "available");
+  assert.equal(res.state.version, "1.4.0");
 });

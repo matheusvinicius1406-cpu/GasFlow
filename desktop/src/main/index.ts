@@ -910,7 +910,7 @@ function createWindow() {
             (0, updater_1.registerUpdateIpc)();
             updaterRegistered = true;
         }
-        (0, updater_1.setupAutoUpdate)(() => settings.updateChannel);
+        (0, updater_1.setupAutoUpdate)(() => settings.updateChannel, () => backendUrl());
     });
     mainWindow.once("ready-to-show", () => mainWindow?.show());
     // Boot: página local de splash + login nativo (nunca o storefront público).

@@ -1,6 +1,6 @@
 {
   "name": "gasflow-desktop",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "private": true,
   "author": "GasFlow",
   "description": "GasFlow Desktop — container Electron do frontend original, com backend FastAPI, agente de integração e WhatsApp rodando localmente.",
@@ -21,7 +21,6 @@
     "typescript": "^6.0.3"
   },
   "dependencies": {
-    "electron-log": "^5.4.4",
-    "electron-updater": "^6.8.9"
+    "electron-log": "^5.4.4"
   }
 }

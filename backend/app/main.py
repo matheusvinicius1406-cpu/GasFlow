@@ -72,6 +72,10 @@ from app.presentation.api.reorder import router as reorder_router
 from app.presentation.api.whatsapp.automation import router as whatsapp_automation_router
 from app.presentation.api.mobile_version import router as mobile_version_router
 from app.presentation.api.release_manifest import router as release_manifest_router
+from app.presentation.api.system_updates import (
+    router as system_updates_router,
+    updates_static_router,
+)
 from app.api.v1.router import api_v1_router
 from app.core.config import env_flag, settings
 from app.core.logging import LoggingMiddleware, setup_logging
@@ -448,9 +452,13 @@ _root_api_routers = [
     purchase_notes_router,
     mobile_version_router,
     release_manifest_router,
+    system_updates_router,
 ]
 for _r in _root_api_routers:
     app.include_router(_r)
+
+# Store próprio de atualizações (manifestos, checksums e pacotes).
+app.include_router(updates_static_router)
 
 # Seed das configurações padrão (idempotente)
 from sqlalchemy.orm import Session as DBSession
@@ -507,6 +515,8 @@ if _frontend_dist and _Path(_frontend_dist).is_dir():
         "/openapi.json",
         "/redoc",
         "/payments/webhook",
+        "/updates",
+        "/system",
     )
 
     def _spa_path_excluded(path: str) -> bool:

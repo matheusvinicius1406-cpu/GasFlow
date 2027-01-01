@@ -131,6 +131,27 @@ describe('UpdateScreen', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 
+  it('mostra os estados de verificação e preparação sem bloquear o app', async () => {
+    stubUpdater({ status: 'verifying', version: '1.1.8', progress: 100, error: null })
+    const first = renderScreen()
+    expect(await screen.findByText(/verificando integridade/i)).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    first.unmount()
+
+    stubUpdater({ status: 'preparing', version: '1.1.8', progress: 100, error: null })
+    renderScreen()
+    expect(await screen.findByText(/preparando instalação/i)).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('mostra atualização concluída quando o instalador é iniciado', async () => {
+    stubUpdater({ status: 'installed', version: '1.1.8', progress: 100, error: null })
+
+    renderScreen()
+
+    expect(await screen.findByText(/atualização concluída/i)).toBeInTheDocument()
+  })
+
   it('não sobrepõe avisos: o banner de "pronta" só aparece após o adiamento', async () => {
     stubUpdater(READY)
 

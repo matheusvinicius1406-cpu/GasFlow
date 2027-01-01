@@ -50,9 +50,11 @@ export type UpdatePhase =
   | "available"
   | "downloading"
   | "verifying"
+  | "preparing"
   | "permission"
   | "awaiting_install"
   | "done"
+  | "check_failed"
   | "error";
 
 export interface AppUpdateState {
@@ -111,7 +113,7 @@ export function useAppUpdate(): UseAppUpdate {
     };
   }, []);
 
-  const check = useCallback(async () => {
+  const check = useCallback(async (manual = false) => {
     const outcome = await checkForAppUpdate(
       {
         versionName: APP_VERSION.versionName,
@@ -139,7 +141,18 @@ export function useAppUpdate(): UseAppUpdate {
     const manifest = outcome.manifest;
     const evaluation = outcome.evaluation;
     if (outcome.status !== "update" || !manifest || !evaluation?.available) {
-      // Sem atualização (ou offline/erro): não cobre a tela.
+      if (manual && (outcome.status === "offline" || outcome.status === "error")) {
+        // Checagem manual: mostra estado claro sem bloquear o app.
+        setState((prev) => ({
+          ...prev,
+          phase: "check_failed",
+          error: "Não foi possível verificar atualizações agora. Tente novamente mais tarde.",
+          manifest: null,
+          lastCheckedAt: checkedAt,
+        }));
+        return;
+      }
+      // Sem atualização (ou offline/erro no boot): não cobre a tela.
       setState((prev) => ({ ...prev, phase: "idle", lastCheckedAt: checkedAt }));
       return;
     }
@@ -279,6 +292,9 @@ export function useAppUpdate(): UseAppUpdate {
         return;
       }
 
+      if (!mounted.current) return;
+      setState((prev) => ({ ...prev, phase: "preparing" }));
+
       const allowed = await canRequestPackageInstalls();
       if (!allowed) {
         if (mounted.current) setState((prev) => ({ ...prev, phase: "permission" }));
@@ -322,6 +338,12 @@ export function useAppUpdate(): UseAppUpdate {
   }, [start]);
 
   const dismiss = useCallback(async () => {
+    if (state.phase === "check_failed") {
+      if (mounted.current) {
+        setState((prev) => ({ ...prev, phase: "idle", manifest: null, error: null }));
+      }
+      return;
+    }
     // Só a atualização opcional pode ser adiada — exceto depois de instalar,
     // quando "Fechar" precisa sempre funcionar (mesmo em release obrigatória).
     if (!state.manifest || (state.required && state.phase !== "done")) return;
@@ -394,5 +416,9 @@ export function useAppUpdate(): UseAppUpdate {
     }
   }, [start, state.manifest]);
 
-  return { state, checkNow: check, start, cancel, retry, dismiss, openSettings, resumeInstall };
+  const checkNow = useCallback(async () => {
+    await check(true);
+  }, [check]);
+
+  return { state, checkNow, start, cancel, retry, dismiss, openSettings, resumeInstall };
 }

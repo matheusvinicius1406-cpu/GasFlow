@@ -10,9 +10,12 @@
  * Uso:
  *   node scripts/generate-manifest.mjs \
  *     --apk android/app/build/outputs/apk/release/app-release.apk \
- *     --apk-url https://github.com/OWNER/REPO/releases/download/mobile-v1.2.2/GasFlowDriver-1.2.2.apk \
+ *     --apk-url https://gasflow-server.example/updates/releases/stable/GasFlowDriver-1.2.2.apk \
  *     --changelog-file release-notes/1.2.2.md \
  *     --out dist/mobile/stable.json
+ *
+ * Sem `--apk-url`, a URL é derivada de `publicBaseUrl` do version.json +
+ * `/updates/releases/{channel}/GasFlowDriver-{versionName}.apk`.
  *
  * Opcionais: --release-date YYYY-MM-DD, --mandatory, --out -
  *
@@ -108,7 +111,6 @@ function readChangelog(args, versionName) {
 
 const args = parseArgs(process.argv.slice(2));
 if (!args.apk) fail("--apk <caminho do APK> é obrigatório");
-if (!args["apk-url"]) fail("--apk-url <URL https do APK> é obrigatório");
 
 const apkPath = args.apk;
 if (!existsSync(apkPath)) fail(`APK não encontrado: ${apkPath}`);
@@ -121,6 +123,16 @@ try {
   fail(`não foi possível ler version.json: ${error.message}`);
 }
 
+const publicBaseUrl = String(
+  process.env.GASFLOW_PUBLIC_BASE_URL ?? version.publicBaseUrl ?? "",
+).replace(/\/+$/, "");
+const apkUrl =
+  args["apk-url"] ??
+  (publicBaseUrl
+    ? `${publicBaseUrl}/updates/releases/${version.releaseChannel}/GasFlowDriver-${version.versionName}.apk`
+    : "");
+if (!apkUrl) fail("--apk-url <URL https do APK> é obrigatório (ou defina publicBaseUrl no version.json)");
+
 const apkBuffer = readFileSync(apkPath);
 const manifest = {
   schema_version: 1,
@@ -130,7 +142,7 @@ const manifest = {
   version_code: version.versionCode,
   minimum_supported_version_code: version.minimumSupportedVersionCode,
   runtime_version: version.runtimeVersion,
-  apk_url: args["apk-url"],
+  apk_url: apkUrl,
   apk_sha256: createHash("sha256").update(apkBuffer).digest("hex"),
   apk_size_bytes: apkBuffer.length,
   release_date: args["release-date"] ?? todayUtc(),
@@ -160,7 +172,7 @@ for (const mirrorPath of args.mirrors ?? []) {
     renderMirror(version, previous, {
       applicationId: resolve(mirrorAbsolute) !== join(MOBILE_ROOT, "..", "mobile_version.json"),
       apk: apkMeta,
-      downloadUrl: String(args["apk-url"]),
+      downloadUrl: apkUrl,
       changelog: readChangelog(args, version.versionName).join(" "),
       releaseDate: validation.manifest.release_date,
     }),

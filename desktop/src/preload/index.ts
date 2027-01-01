@@ -51,6 +51,7 @@ electron_1.contextBridge.exposeInMainWorld("gasflow", api);
 const updaterApi = {
     check: () => electron_1.ipcRenderer.invoke("update:check"),
     install: () => electron_1.ipcRenderer.invoke("update:install"),
+    rollback: () => electron_1.ipcRenderer.invoke("update:rollback"),
     getState: () => electron_1.ipcRenderer.invoke("update:state"),
     info: () => electron_1.ipcRenderer.invoke("update:info"),
     onStateChange: (cb) => subscribe("update:state", cb),

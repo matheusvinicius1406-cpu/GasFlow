@@ -15,6 +15,7 @@ import { evaluateUpdate, parseUpdateManifest } from "../src/logic/updateManifest
 import {
   canonicalManifestPayload,
   evaluateManifestSignature,
+  OTA_MANIFEST_KEY_ID,
   OTA_MANIFEST_PUBLIC_KEY_SPKI_BASE64,
   REQUIRE_MANIFEST_SIGNATURE,
   type ManifestSignatureConfig,
@@ -61,7 +62,7 @@ const BASE: UpdateManifest = {
   minimum_supported_version_code: 4,
   runtime_version: "gasflow-rn076-1",
   apk_url:
-    "https://github.com/matheusvinicius1406-cpu/GasFlow/releases/download/mobile-v1.2.2/GasFlowDriver-1.2.2.apk",
+    "https://gasflow-server.shares.zrok.io/updates/releases/stable/GasFlowDriver-1.2.2.apk",
   apk_sha256: "a".repeat(64),
   apk_size_bytes: 52_000_000,
   release_date: "2026-12-19",
@@ -82,9 +83,20 @@ function signedManifest(overrides: Partial<UpdateManifest> = {}): UpdateManifest
   };
 }
 
-test("constante de produção nasce sem chave e sem exigência (legado preservado)", () => {
-  assert.equal(OTA_MANIFEST_PUBLIC_KEY_SPKI_BASE64, "");
+test("chave pública de produção embutida é EC P-256 SPKI válida e key_id definido", () => {
+  assert.match(OTA_MANIFEST_PUBLIC_KEY_SPKI_BASE64, /^MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE/);
+  assert.equal(OTA_MANIFEST_PUBLIC_KEY_SPKI_BASE64.length, 124);
+  assert.ok(OTA_MANIFEST_PUBLIC_KEY_SPKI_BASE64.endsWith("=="));
+  assert.equal(OTA_MANIFEST_KEY_ID, "ota-2027-1");
   assert.equal(REQUIRE_MANIFEST_SIGNATURE, false);
+  // A chave embutida precisa derivar uma chave pública EC P-256 carregável.
+  const key = createPublicKey({
+    key: Buffer.from(OTA_MANIFEST_PUBLIC_KEY_SPKI_BASE64, "base64"),
+    format: "der",
+    type: "spki",
+  });
+  assert.equal(key.asymmetricKeyType, "ec");
+  assert.equal(key.asymmetricKeyDetails?.namedCurve, "prime256v1");
 });
 
 test("manifesto assinado válido verifica", async () => {

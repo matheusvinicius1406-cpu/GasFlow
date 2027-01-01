@@ -70,6 +70,13 @@ services:
       - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - SESSION_TTL_MINUTES=${SESSION_TTL_MINUTES:-60}
+      # Store próprio de atualizações: persistente (bind mount ro) para que
+      # publicar um pacote/manifesto não exija rebuild da imagem. O espelho
+      # embutido em app/presentation/api/updates_store continua como fallback.
+      - UPDATES_DIR=${UPDATES_DIR:-/app/updates}
+      # URL pública exibida/documentada pelo backend (ex.: https://gasflow.exemplo.com).
+      # O host real é definido no .env.production; vazio não quebra o boot.
+      - GASFLOW_PUBLIC_BASE_URL=${GASFLOW_PUBLIC_BASE_URL:-}
       - MARCOS_GAS_API_KEY=${MARCOS_GAS_API_KEY:?Set MARCOS_GAS_API_KEY}
       # Chave service-to-service (whatsapp → backend, header X-GasFlow-Key)
       - WHATSAPP_SERVICE_KEY=${MARCOS_GAS_API_KEY:?Set MARCOS_GAS_API_KEY}
@@ -181,6 +188,10 @@ services:
         condition: service_healthy
     volumes:
       - backups_data:/app/backups
+      # Store próprio de atualizações (updates/{manifest,versions,changelog}.json,
+      # mobile/*.json, releases/*). Somente leitura no container: a publicação
+      # é feita no host (script atômico) ou via deploy SSH, nunca pela API.
+      - ${UPDATES_HOST_DIR:-./updates}:/app/updates:ro
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost:8000/health || exit 1"]
       interval: 30s
